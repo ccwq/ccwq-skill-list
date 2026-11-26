@@ -28,6 +28,7 @@
     "./skills/skill-to-prompt",
     "./skills/advise-motion-effects",
     "./skills/reptlite",
-    "./skills/txsum"
+    "./skills/txsum",
+    "./skills/prompt-refine"
   ]
 }

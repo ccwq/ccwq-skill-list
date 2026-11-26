@@ -256,6 +256,13 @@
       "description": "仅用户显式调用的轻量任务简报工具：支持周期简报、立即简报、状态查询和所属调度停止，简报含耗时、预计剩余时间与子 Agent 模型信息",
       "version": "1.1.0",
       "category": "productivity"
+    },
+    {
+      "name": "prompt-refine",
+      "source": "./skills/prompt-refine",
+      "description": "仅用户显式调用的提示词优化器：对提示词与 Agent 规则做语义去重、分层归并与结构重构，并以深度文言凝练；默认保义，不擅自增补要求，文件覆盖须获明确授权",
+      "version": "1.0.0",
+      "category": "writing"
     }
   ]
 }
