@@ -1,7 +1,7 @@
 interface:
   display_name: reptlite
-  short_description: 显式启用的轻量任务简报，支持周期汇报、手动查询与子 Agent 状态检查
-  default_prompt: 使用 $reptlite，为当前任务启用默认每 2 分钟的简报，并核对当前环境的定时能力。
+  short_description: 显式调用的轻量任务简报，支持帮助、周期汇报、状态查询与子 Agent 检查
+  default_prompt: 使用 $reptlite，显示功能、参数、实例及当前调度状态；只读查询，不创建或修改调度。
   icon_small: assets/icon.svg
   icon_large: assets/icon.svg
 policy:

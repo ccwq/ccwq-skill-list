@@ -253,8 +253,8 @@
     {
       "name": "reptlite",
       "source": "./skills/reptlite",
-      "description": "仅用户显式调用的轻量任务简报工具：支持周期简报、立即简报、状态查询和所属调度停止，简报含耗时、预计剩余时间与子 Agent 模型信息",
-      "version": "1.1.0",
+      "description": "仅用户显式调用的轻量任务简报工具：无参数显示功能、参数、实例和当前状态；以 -u 启动周期简报，支持立即简报、状态查询与所属调度停止，含耗时、预计剩余时间和子 Agent 模型信息",
+      "version": "2.0.0",
       "category": "productivity"
     },
     {
