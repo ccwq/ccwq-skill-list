@@ -1,5 +1,6 @@
 ---
 name: project-self-memory
+argument-hint: "[-g] [-r] [-t] [-c] [-a] [-l] [--no-load] [--no-save] [--no-rate]"
 description: 维护项目级、可自进化的结论记忆。用于非简单仓库调查、诊断、实现、验证、维护或确定长期项目决策；开始时加载相关记忆，结束时用 CLI 保存已验证、可复用的事实、约束、决策和避坑。用户要求盘点经验时进入逐问 Grilling，要求整理或清理时进入 Trim。
 ---
 

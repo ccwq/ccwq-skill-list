@@ -1,5 +1,6 @@
 ---
 name: agent-human-debug
+argument-hint: "[待处理事项]"
 summary: 跨平台的人机协作故障诊断框架；Agent 最小化取证，用户低成本执行，结果经脱敏后回传。
 description: >-
   用于本机、SSH、容器、CI/CD、服务器、云服务、代码与接口的联调排障。

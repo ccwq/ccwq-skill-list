@@ -1,5 +1,6 @@
 ---
 name: prompt-refine
+argument-hint: "[待优化材料] [精炼强度] [文体要求] [输出方式]"
 description: "提示词优化器。优化用户提供的提示词与 Agent 规则：去冗、语义去重、分层归并、重构结构，并以深度文言凝练。默认保义，不擅自增补要求；支持粘贴文本、上传文件与指定路径。仅显式调用。"
 disable-model-invocation: true
 metadata:

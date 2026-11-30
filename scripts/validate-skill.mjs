@@ -20,6 +20,31 @@ const SKILLS_DIR = path.join(ROOT, 'skills');
 const OFFICIAL_FIELDS = new Set(['name', 'description', 'license', 'compatibility', 'metadata', 'allowed-tools']);
 const EXT_FIELDS = new Set(['argument-hint', 'disable-model-invocation', 'summary']);
 
+// argument-hint 强制清单：这些 Skill 必须配置 argument-hint，且符合 AGENTS.md 的格式规范
+// 规范见 AGENTS.md「argument-hint 规范」
+const ARGUMENT_HINT_SKILLS = new Set([
+  'git-up',
+  'tutor-man',
+  'project-self-memory',
+  'reptlite',
+  'subagent-router',
+  'git-history-cleaner',
+  'rd-mode',
+  'chatgpt-web-skill',
+  'advise-motion-effects',
+  'agent-human-debug',
+  'txsum',
+  'deep-investigation',
+  'engineering-method-selector',
+  'handoff-portable',
+  'joint-debugging',
+  'pro-grilling',
+  'progressive-doc',
+  'prompt-refine',
+  'skill-to-prompt',
+  'tool-evaluator',
+]);
+
 const args = process.argv.slice(2);
 const strict = args.includes('--strict');
 const targets = args.filter((a) => !a.startsWith('--'));
@@ -81,10 +106,113 @@ function parseFrontmatter(text) {
       continue;
     }
     const quoted = /^["'].*["']$/.test(rest);
-    top[key] = { type: 'scalar', value: quoted ? rest.slice(1, -1) : rest, quoted };
+    top[key] = { type: 'scalar', value: quoted ? rest.slice(1, -1) : rest, quoted, quoteChar: quoted ? rest[0] : '' };
     i += 1;
   }
   return { top, issues };
+}
+
+// ---------- argument-hint 格式校验 ----------
+// 规范见 AGENTS.md「argument-hint 规范」：
+//   一行双引号字符串；槽位形态为 <必填>、[可选]、--必填选项、[-a|--all] 可选选项。
+// 这里只做结构性的机械校验，不判断参数语义，也不从 README 反推。
+const ARG_HINT_FLAG_RE = /^-{1,2}[A-Za-z0-9][A-Za-z0-9_-]*$/;
+const ARG_HINT_MAX_DEPTH = 3;
+
+// 按分隔符切分，跳过括号与尖括号内部；depth 记录嵌套层数
+function splitTopLevel(text, sep) {
+  const parts = [];
+  let depth = 0;
+  let cur = '';
+  for (const ch of text) {
+    if (ch === '[' || ch === '<') depth += 1;
+    else if (ch === ']' || ch === '>') depth -= 1;
+    if (ch === sep && depth === 0) { parts.push(cur); cur = ''; continue; }
+    cur += ch;
+  }
+  parts.push(cur);
+  return parts;
+}
+
+// 校验单个候选项（可选槽位内用 | 分隔的每项，或选项后跟的取值槽位）
+function parseArgumentHintAlt(alt, depth) {
+  if (!alt) return '可选槽位存在空候选项';
+  const m = /^(-{1,2}[A-Za-z0-9][A-Za-z0-9_-]*)(?:\s+(.+))?$/.exec(alt);
+  if (m) {
+    const rest = m[2];
+    if (rest === undefined) return null;
+    if (depth >= ARG_HINT_MAX_DEPTH) return '槽位嵌套过深';
+    if (rest[0] === '<') {
+      const inner = rest.slice(1, -1);
+      if (!rest.endsWith('>') || !inner.trim() || inner.includes('<') || inner.includes('>')) {
+        return `取值槽位格式非法: ${alt}`;
+      }
+      return null;
+    }
+    if (rest[0] === '[') {
+      if (!rest.endsWith(']')) return `可选槽位未闭合: ${alt}`;
+      return parseArgumentHintToken(rest, depth + 1);
+    }
+    return `选项后只允许取值槽位或可选槽位: ${alt}`;
+  }
+  if (/[<>[\]|]/.test(alt)) return `候选项含非法字符: ${alt}`;
+  return null;
+}
+
+// 校验单个顶层槽位
+function parseArgumentHintToken(token, depth = 0) {
+  if (!token) return '存在空槽位';
+  if (depth >= ARG_HINT_MAX_DEPTH) return '槽位嵌套过深';
+  const c = token[0];
+  if (c === '<') {
+    const inner = token.slice(1, -1);
+    if (!token.endsWith('>') || !inner.trim() || inner.includes('<') || inner.includes('>')) {
+      return `取值槽位格式非法: ${token}`;
+    }
+    return null;
+  }
+  if (c === '[') {
+    if (!token.endsWith(']')) return `可选槽位未闭合: ${token}`;
+    const body = token.slice(1, -1);
+    if (!body.trim()) return `可选槽位内容为空: ${token}`;
+    for (const alt of splitTopLevel(body, '|')) {
+      const err = parseArgumentHintAlt(alt.trim(), depth + 1);
+      if (err) return err;
+    }
+    return null;
+  }
+  if (c === '-') {
+    const idx = token.search(/\s/);
+    const head = idx === -1 ? token : token.slice(0, idx);
+    if (!ARG_HINT_FLAG_RE.test(head)) return `选项格式非法: ${token}`;
+    return idx === -1 ? null : parseArgumentHintAlt(token, depth + 1);
+  }
+  if (/[<>[\]|]/.test(token)) return `槽位含非法字符: ${token}`;
+  return null;
+}
+
+// 返回 error 列表；空数组表示通过
+function validateArgumentHintFormat(value) {
+  const errors = [];
+  if (!value.trim()) { errors.push('argument-hint 为空字符串'); return errors; }
+  if (/[\r\n]/.test(value)) errors.push('argument-hint 不得包含换行');
+  if (value.includes('"')) errors.push('argument-hint 值内含双引号，必须写成一行双引号字符串');
+  if (value.includes('\\')) errors.push('argument-hint 值内含反斜杠');
+  // 括号配平
+  let depth = 0;
+  for (const ch of value) {
+    if (ch === '[' || ch === '<') depth += 1;
+    else if (ch === ']' || ch === '>') {
+      depth -= 1;
+      if (depth < 0) { errors.push('argument-hint 括号不配对'); return errors; }
+    }
+  }
+  if (depth !== 0) { errors.push('argument-hint 括号不配对'); return errors; }
+  for (const slot of splitTopLevel(value, ' ')) {
+    const err = parseArgumentHintToken(slot);
+    if (err) errors.push(`argument-hint ${err}`);
+  }
+  return errors;
 }
 
 // ---------- 单个 skill 校验 ----------
@@ -130,6 +258,22 @@ function validateSkill(dir) {
 
   if (t.compatibility && t.compatibility.value.length > 500) {
     errors.push(`compatibility 超长 ${t.compatibility.value.length} > 500`);
+  }
+
+  // argument-hint：清单内 Skill 必填，且必须符合 AGENTS.md 的格式规范
+  if (ARGUMENT_HINT_SKILLS.has(dir)) {
+    if (!t['argument-hint']) {
+      errors.push('缺少 argument-hint（该 Skill 在强制清单内）');
+    } else {
+      const hint = t['argument-hint'];
+      if (hint.type !== 'scalar') {
+        errors.push(`argument-hint 必须是单行标量，实际 ${hint.type}`);
+      } else if (hint.quoteChar !== '"') {
+        errors.push('argument-hint 必须写成一行双引号字符串');
+      } else {
+        validateArgumentHintFormat(hint.value).forEach((e) => errors.push(e));
+      }
+    }
   }
 
   for (const k of Object.keys(t)) {

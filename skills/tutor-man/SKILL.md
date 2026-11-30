@@ -2,7 +2,7 @@
 name: tutor-man
 description: Quickly master a tool, concept, or method with adaptive Feynman-style mastery levels.
 disable-model-invocation: true
-argument-hint: "[L1-L5 or Lx+Ly] what you want to master, e.g. L4 Docker or L3+L5 Git rebase"
+argument-hint: "[掌握等级] <主题>"
 ---
 
 The user wants to quickly master a tool, concept, method, or hybrid topic. Tutor-Man optimizes for a correct mental model, the shortest useful path, real-world transfer, and evidence of mastery—not encyclopedic coverage.

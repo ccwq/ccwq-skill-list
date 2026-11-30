@@ -1,5 +1,6 @@
 ---
 name: handoff-portable
+argument-hint: "[模式] [输出路径] [语言]"
 description: 将当前任务交接给普通聊天 AI，生成 Markdown 与标签块组成的单个文件。用于切换平台或保存接续状态；默认 portable 模式提炼任务相关技能、全局和项目约束并内嵌必要资料，skill name 模式仅列技能名。接收方先核对理解，再等待用户指示。
 ---
 

@@ -1,5 +1,6 @@
 ---
 name: joint-debugging
+argument-hint: "[待处理事项]"
 description: 手动协调技术联调、故障诊断、验证与修复：以单主线轮次推进，建立可复用环境基线，严格区分证据、授权、修改与验证。
 disable-model-invocation: true
 metadata:

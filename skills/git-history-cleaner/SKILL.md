@@ -1,5 +1,6 @@
 ---
 name: git-history-cleaner
+argument-hint: "[--repo <路径>] --path <模式> [--dry-run] [--auto]"
 description: |
   清理 Git 仓库历史中的特定文件或目录以减小仓库体积，或移除误提交到历史中的敏感/二进制文件。用户提到以下需求时使用：
   - "清理 git 仓库"、"减小仓库大小"、"清理历史文件"

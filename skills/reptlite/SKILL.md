@@ -1,5 +1,6 @@
 ---
 name: reptlite
+argument-hint: "[-u|--up] [-d|--down] [-k|--kill] [-r <N>|--reset-interval <N>] [-i|--immediate] [-s|--status]"
 description: 仅用户显式调用 /reptlite 或点名启用时，显示功能帮助与当前调度状态，或管理当前任务的轻量周期简报、立即简报及子 Agent 状态检查。内置 STE 表达规则、耗时估算与停滞催办；不因长任务或出现子 Agent 自动启用。
 disable-model-invocation: true
 metadata:

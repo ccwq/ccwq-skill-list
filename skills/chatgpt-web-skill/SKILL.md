@@ -1,5 +1,6 @@
 ---
 name: chatgpt-web-skill
+argument-hint: "[任务] [-t [主题]|--trim [主题]] [visual-review]"
 description: 通过 ChatGPT Web 进行信息搜集、Deep Research、图片生成编辑、结构化视觉审查和统一经验整理。
 license: MIT
 metadata:

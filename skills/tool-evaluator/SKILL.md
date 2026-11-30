@@ -1,5 +1,6 @@
 ---
 name: tool-evaluator
+argument-hint: "<候选工具或需求>"
 description: 面向软件、服务与开发工具的证据驱动比较、筛选和决策分析。
 disable-model-invocation: true
 ---
