@@ -33,6 +33,7 @@ $git-up -p                         # 只生成 YAML 提交计划
 $git-up -pc                        # 规划后立即提交
 $git-up -s 仅提交 skills/git-up    # 完全委派一个子智能体规划并提交
 $git-up -i                         # 增量维护 .gitignore
+$git-up -iv                        # 校验并取消跟踪被 .gitignore 命中的已跟踪路径
 ```
 
 [查看参数与模式](../../README.md#git-up)。
@@ -80,6 +81,8 @@ Grilling 的审查范围、提问轮次与停止条件见 [references/grilling.m
 
 `.gitignore` 默认不会添加 `.env`；清理 Git-up 管理区块需要先预览，再以 `--clean --apply` 明确确认。
 
+`-iv` / `--ignore-verify` 找出被仓库内各级 `.gitignore` 命中、但仍被 Git 跟踪的路径。候选排除 `.git/info/exclude` 与全局 `core.excludesFile`。普通候选一次批量确认，风险候选逐文件确认，submodule 只提示不取消跟踪。执行只改索引，工作区文件内容与存在性不变，不提交、不 push。规则来源、确认粒度与结果契约见 [references/ignore.md](references/ignore.md)。
+
 ## 脚本入口
 
 ```powershell
@@ -88,6 +91,7 @@ node skills/git-up/scripts/commit_plan.mjs --help
 node skills/git-up/scripts/inspect_fast_path.mjs --cwd . --ez-fast
 node skills/git-up/scripts/split_patch.mjs --diff .scratch/git-up/full.patch --out .scratch/git-up/patches
 node skills/git-up/scripts/gitignore_manager.mjs --cwd . --dry-run
+node skills/git-up/scripts/ignore_verify.mjs scan --cwd .
 ```
 
 `plan_context.mjs` 一次返回规划所需的全部输入：改动文件清单（已跟踪与未跟踪分组）、工作区与暂存区的 diff 统计、当前分支、以及最近若干条提交标题。提交信息惯例从 `recent_subjects` 推断，不必再单独翻 `git log`。

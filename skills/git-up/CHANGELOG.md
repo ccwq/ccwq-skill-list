@@ -4,6 +4,19 @@ All notable changes to this skill will be documented in this file.
 
 ## Unreleased
 
+### 新增
+- 新增独立主模式 `-iv` / `--ignore-verify`：找出被仓库内各级 `.gitignore` 命中、但仍处于 Git tracked 状态的路径，经用户确认后只从 Git 索引取消跟踪，不删除或改写工作区文件。`-iv` 是独立主模式，不解释为 `-i -v`，继承 `-i` 的互斥边界，不与 `-p/-c/-d/-g/-s/-z/--modify` 混用，不授权 commit 或 push。
+- 新增 `scripts/ignore_verify.mjs`（Node.js ESM，`.mjs`）：`scan` 子命令只读扫描并输出候选清单（路径、命中的 `.gitignore` 文件、规则行号、规则文本、工作区状态、暂存区状态、分类）；`apply` 子命令重新扫描并按 Agent 层已经确认的决策清单执行取消跟踪。完整 `-iv` 模式由 Skill 层在一次调用内编排扫描、预览、确认与执行，不需要用户第二次调用 `--apply`。
+- 候选来源只取仓库内各级 `.gitignore`：用空 `--exclude-from` 覆盖额外排除源并配 `--exclude-per-directory=.gitignore`，在机制上排除 `.git/info/exclude` 与全局 `core.excludesFile`；负规则 `!` 按 Git 实际判定生效。
+
+### 约束
+- 确认粒度按分类固定：普通候选一次批量确认，风险候选（有工作区修改或暂存变更）逐文件确认。`apply` 校验决策清单的粒度，粒度不符记入 `rejected` 不执行。
+- `-f` 只用于已逐文件确认、且扫描标记 `needs_force`（暂存内容与 HEAD、工作区三者都不同）的单个风险文件；判定不依赖 Git 报错文案，不得把单文件强制授权扩张到其他文件。
+- submodule（索引 mode `160000`）只提示「已跳过（submodule）」，不允许本模式取消跟踪。
+- 只修改 Git 索引；不删除、覆盖或改写工作区文件；不自动创建 commit，不自动 push。
+- 普通候选作为一个确认与执行单元，每个风险候选作为独立单元；一个单元失败时保留此前成功单元的结果，不做全局回滚，避免恢复到 HEAD 时破坏用户原有 staged 状态。
+- 含 `[`、`]`、`*` 等 pathspec 特殊字符的路径统一用 `:(literal)` 前缀按字面匹配；批量场景每条 pathspec 都带该前缀，pathspec 文件内容本身用 NUL 分隔。
+
 ### 3.0.0 模式迁移
 - 默认规划改为文件级：`-p` 等价旧 `-zp`，不生成同文件语义补丁；旧 `-z` 参数保留兼容。无参数仍仅生成单条提交信息。
 - **不兼容变更**：`-d` / `--deep` 启用深度规划，单独使用等价 `-dp`，不授权提交。原讨论功能迁移为 `-g` / `--grilling`；`--discuss` 保留为旧长参数兼容别名，反馈直接调整仍使用 `--modify`。
@@ -33,6 +46,7 @@ All notable changes to this skill will be documented in this file.
 
 ### 文档
 - `references/ignore.md` 补 Linux 与 macOS 的系统 shell 示例。原文只有 PowerShell 写法，Linux 用户照抄会因路径不存在而失败。
+- `references/ignore.md` 补 `-iv` / `--ignore-verify` 章节：规则来源、候选分类、确认粒度、脚本接口、结果契约与路径安全。
 - 补充 Windows 下的执行注意。bash 的 `for ... do ... done` 在 PowerShell 里是语法错误；切换工具时 shell 工作目录会保留，PowerShell 里的相对路径可能落到子目录而找不到脚本。两处都写明应在仓库根目录执行。
 - 补充计划文件的推荐写法。用文件写入工具直接落 UTF-8 文件再传 `--plan-file`，避免在 PowerShell 里拼接多行字符串引入编码问题。
 - 补充语义模式的委派契约：子 Agent 读同一份 SKILL.md，适用同一套补丁暂存、目标快照校验与错误码。委派只改变执行者，不改变提交边界。

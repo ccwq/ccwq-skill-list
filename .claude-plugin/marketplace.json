@@ -15,8 +15,8 @@
     {
       "name": "git-up",
       "source": "./skills/git-up",
-      "description": "Git 提交与 .gitignore 维护工具：-p 默认按文件规划（等价旧 -zp）；-d/--deep 启用增强语义规划；-g/--grilling 逐问审查计划且不提交（兼容旧 --discuss）；--modify 按反馈调整；-pc 对简单安全任务走快车道，支持中文删除路径，保留受控 push、子智能体委派与旧 -z 兼容。",
-      "version": "3.0.0",
+      "description": "Git 提交与 .gitignore 维护工具：-p 默认按文件规划；-d/--deep 启用增强语义规划；-g/--grilling 逐问审查计划；-iv/--ignore-verify 校验并取消跟踪已被仓库 .gitignore 命中的路径；支持受控提交、push 与子智能体委派。",
+      "version": "3.1.0",
       "category": "git"
     },
     {

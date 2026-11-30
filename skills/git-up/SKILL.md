@@ -1,11 +1,11 @@
 ---
 name: git-up
-argument-hint: "[-p|-c|-pc|-g|--grilling|--modify <内容>|-s|-i] [-d|--deep|-z] [-P] [-l zh|en] [提交约束]"
+argument-hint: "[-p|-c|-pc|-g|--grilling|--modify <内容>|-s|-i|-iv] [-d|--deep|-z] [-P] [-l zh|en] [提交约束]"
 description: |
   Git 提交工具：生成 commit message、规划或执行提交、语义拆分、push、委派和维护 .gitignore。
-  用户要求提交、规划、生成提交信息、按文件或深度拆分、逐问审查提交计划时使用；支持 -p、-c、-pc、-d、--deep、-g、--grilling、-s、-z 和 -i。
+  用户要求提交、规划、生成提交信息、按文件或深度拆分、逐问审查提交计划时使用；支持 -p、-c、-pc、-d、--deep、-g、--grilling、-s、-z、-i 和 -iv。
 metadata:
-  version: "3.0.0"
+  version: "3.1.0"
 ---
 
 # Git-up
@@ -22,6 +22,7 @@ metadata:
 - `-g` 不与 `-p`、`-c`、`-s`、`-i`、`--modify` 等其他主动作混用；可带深度与语言修饰。`-d -g` 审查深度计划，不隐含 `-p` 主动作、不隐含提交；`-z -g` 仅讨论文件级分组、范围与顺序，不展开语义拆分，遇已有 deep 计划拒绝降级。冲突时解释并停止。
 - `--modify <内容>` 按直接反馈调整当前计划，输出完整 YAML，不提交；继承当前深度，改为 deep 必须有用户显式授权。无计划先按当前深度规划后调整。
 - `-s/-sP` 只委派一个子 Agent 执行规划和提交；可用 `-d` 修饰，不能混入其他主模式。`-i` 只维护 `.gitignore`，不得与深度、规划、提交、委派或讨论组合；也不与 `--modify`、`-z` 组合。冲突时解释并停止。
+- `-iv` / `--ignore-verify` 是独立主模式，不解释为 `-i -v`。找出被仓库内各级 `.gitignore` 命中但仍被 Git 跟踪的路径，经确认后只从索引取消跟踪，不改工作区文件。不与 `-p/-c/-d/-g/-s/-z/--modify` 混用，不授权 commit 或 push。
 
 ## 规划
 
@@ -49,6 +50,8 @@ metadata:
 `-s/-sP` 父 Agent 只创建一个子 Agent 并等待，传递当前深度、动作和自然语言范围；默认子 Agent 执行 `-pc`，deep 执行 `-dpc`，带 push 时相应使用 `-pcP/-dpcP`。自然语言约束是硬提交边界。子 Agent 失败、边界不满足或 commit 未成功时父 Agent 只报告，不接管 Git 操作。
 
 `-i` 调用 `gitignore_manager.mjs`，不读取或修改暂存区；默认不加入 `.env`，清理先预览，只有 `--clean --apply` 才删除管理区块的重复规则。见 [references/ignore.md](references/ignore.md)。
+
+`-iv` / `--ignore-verify` 调用 `ignore_verify.mjs` 的 `scan` 子命令扫描候选，展示预览；普通候选一次批量 `AskUserQuestion` 确认，风险候选逐文件 `AskUserQuestion` 确认。确认结果写成 JSON 决策文件后调用 `apply` 子命令执行，一次调用内完成扫描、预览、确认与执行，不需要第二次 `--apply`。只改 Git 索引，不删除或改写工作区文件，不提交、不 push。`-f` 只用于已逐文件确认且扫描标记 `needs_force` 的单个风险文件。执行后按已取消跟踪、强制取消跟踪、用户跳过、submodule 跳过、失败分类汇总。详见 [references/ignore.md](references/ignore.md)。
 
 ## 输出
 
