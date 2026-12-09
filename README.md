@@ -1151,9 +1151,11 @@ host/server 架构、`abc` 用法与故障排查见 [README.md](skills/rd-mode/R
 /reptlite --status
 /reptlite --reset-interval 5
 /reptlite --down
+/reptlite -u 只看票据进度
+/reptlite 只看票据进度
 ```
 
-默认启动周期为 2 分钟。`--reset-interval N` 的 `N` 为正数分钟，可为小数；宿主不支持请求精度时，必须先说明实际精度，不得静默取整。
+默认启动周期为 2 分钟。`--reset-interval N` 的 `N` 为正数分钟，可为小数；宿主不支持请求精度时，必须先说明实际精度，不得静默取整。斜杠命令后的尾随文本是「报告重点」：无参数、`-u/--up`、`-i/--immediate` 接受重点（无参数加重点只立即简报一次），`-r/-d/-k/-s` 带文本仍显示帮助；空白重点忽略，超长截断到 200 字并告知原长度。
 
 <details>
 <summary>参数</summary>
@@ -1167,6 +1169,7 @@ host/server 架构、`abc` 用法与故障排查见 [README.md](skills/rd-mode/R
 | `--reset-interval N` / `-r N` | 修改已有调度的周期，并从修改时重新计时 | 不修改 |
 | `--immediate` / `-i` | 立即报告一次，不改变周期调度 | 不执行 |
 | `--status` / `-s` | 查询简报调度状态 | 不创建调度 |
+| 重点（尾随文本） | 报告重点：无参数、`-u`、`-i` 时生效，随调度保存并在简报末尾「重点」段输出；以 `-` 开头的 token 算参数 | 不设置 |
 
 </details>
 
