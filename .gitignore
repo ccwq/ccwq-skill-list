@@ -61,3 +61,4 @@ __tmp*
 /.project-self-memory/backups/
 /.project-self-memory/cache.jsonl
 /test-space
+docs/segments.md
