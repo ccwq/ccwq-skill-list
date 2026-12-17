@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseInvocation } from '../scripts/dispatch.mjs';
 
 /**
@@ -219,4 +222,34 @@ test('-l alone dispatches to load maintenance', () => {
 
   assert.equal(result.kind, 'maintenance');
   assert.deepEqual(result.modes, ['load']);
+});
+
+// ---------- 文档一致性（工单 04 验收第 5 条） ----------
+
+const skillRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+/**
+ * Given：SKILL.md 的 frontmatter argument-hint
+ * When：逐槽位与已实现的前缀解析行为对照
+ * Then：提示中每个开关都被解析器认识，且不含已停用的 -a/-c
+ * 防回归：参数提示引入解析器不认识或已停用的开关
+ */
+test('the frontmatter argument hint lists only switches the parser knows', () => {
+  const frontmatter = fs.readFileSync(path.join(skillRoot, 'SKILL.md'), 'utf8')
+    .match(/^---\r?\n([\s\S]*?)\r?\n---/)[1];
+  const hint = frontmatter.match(/^argument-hint:\s*"(.*)"$/m)[1];
+
+  const slots = hint.split(/\s+/);
+  const knownSwitches = ['setup', 'grilling', 'rate', 'trim', 'load', 'no-load', 'no-save', 'no-rate',
+    'no-load-session', 'no-save-session', 'no-rate-session'];
+  let switchCount = 0;
+  for (const slot of slots) {
+    const name = slot.replace(/^[[]?|\]$/g, '').match(/^-{1,2}[a-z-]+/)?.[0];
+    if (!name) continue;
+    switchCount++;
+    const long = { '-g': 'grilling', '-r': 'rate', '-t': 'trim', '-l': 'load' }[name] ?? name.replace(/^--/, '');
+    assert.ok(knownSwitches.includes(long), `argument-hint 含未定义槽位 ${name}`);
+    assert.ok(!['a', 'c'].includes(long), `argument-hint 含已停用开关 -${long}`);
+  }
+  assert.ok(switchCount >= 11, `argument-hint 应至少列出 11 个开关，实际 ${switchCount}`);
 });
