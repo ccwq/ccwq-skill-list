@@ -15,6 +15,7 @@ import {
   parseStructuredStore,
   selectMemoryContext,
 } from './memory-retrieval.mjs';
+import { buildWikiRecall } from './wiki-recall.mjs';
 import { recordVersion } from './evidence-ledger.mjs';
 
 const DEFAULT_POLICY = Object.freeze({ auto_load: true, auto_save: true, auto_rate: true });
@@ -350,9 +351,34 @@ export class MemorySession {
     // 结构化计量结果随 payload 冻结交付：未检查时表达 checked:false，
     // 不伪装为执行后测得零；宿主从 payload.recallUsage 读取，无需解析 audit。
     payload.recallUsage = Object.freeze(this.recallUsage);
+    // 只读 Wiki 线索随 payload 交付（工单 06）：默认 short 模式只解析短判断
+    // 末尾链接、不读页正文；--no-load（probeSkipped）不提供任何 Wiki 入口。
+    // 独立 Wiki 按需入口仅在短记忆未命中、缺库或损坏时提供（onDemand）；
+    // 缺库/损坏时 psmUsed:false，明确未使用 PSM 记忆。页线索 executionAuthorized
+    // 恒为 false，历史步骤不授权执行；need 由宿主显式传入，本 seam 不猜测重大变更。
+    const libraryUsable = this.library !== null && this.library.state === 'valid';
+    if (this.probeSkipped) {
+      payload.wiki = Object.freeze(buildWikiRecall({ memoryPath: this.memoryPath(), records: [], need: 'short', projectRoot: this.projectRoot, skipped: true }));
+    } else {
+      const wiki = buildWikiRecall({
+        memoryPath: this.memoryPath(),
+        records: this.policy.auto_load ? records : [],
+        projectRoot: this.projectRoot,
+        need: task.wikiNeed === 'major-change' ? 'major-change' : (task.wikiNeed === 'procedure' ? 'procedure' : 'short'),
+      });
+      // 按需入口：未命中（records 空）或库不可用时提供；不自动展开页内容。
+      wiki.onDemand = true;
+      wiki.psmUsed = libraryUsable;
+      payload.wiki = Object.freeze(wiki);
+    }
     const tools = Object.freeze({ capabilities, invokeMemory: undefined });
     if (this.agent?.run) this.agentResult = await this.agent.run(Object.freeze(payload), tools);
     return Object.freeze(payload);
+  }
+
+  /** 记忆正文文件路径（Wiki 链接相对它解析；只读用途）。 */
+  memoryPath() {
+    return path.join(this.projectRoot, '.project-self-memory', 'memory.md');
   }
 
   /** Record structured evidence; durable idempotency is delegated to the ledger. */
