@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, execFile } from 'node:child_process';
 import fs from 'node:fs';
@@ -8,7 +8,17 @@ import { fileURLToPath } from 'node:url';
 
 const cli = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../scripts/memory.mjs');
 const run = (root, ...argv) => execFileSync(process.execPath, [cli, '--project-root', root, ...argv], { encoding: 'utf8', env: { ...process.env, PSM_QUIET: '1' } });
-const temp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'psm-lock-'));
+const tempRoots = new Set();
+const temp = () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'psm-lock-'));
+  tempRoots.add(root);
+  return root;
+};
+// 每个用例结束后清掉自己的临时项目根：夹具不留在系统临时目录里（同 library-guard 惯例）。
+afterEach(() => {
+  for (const root of tempRoots) fs.rmSync(root, { recursive: true, force: true });
+  tempRoots.clear();
+});
 const memory = (root) => path.join(root, '.project-self-memory', 'memory.md');
 const lock = (root) => path.join(root, '.project-self-memory', 'memory.lock');
 const body = (root, text) => { const f = path.join(root, 'body.txt'); fs.writeFileSync(f, text); return f; };
@@ -110,20 +120,48 @@ test('no-change save skips backup and rewrite', () => {
 });
 
 /**
- * Given：两个并发 add 进程
+ * Given：两个并发 add 进程，各自持有独立的不可变正文文件
  * When：同时写入同一库
- * Then：两个都成功且产生两条不同 ID 的记录（串行化生效）
- * 防回归：并发写造成丢失更新
+ * Then：持久终态必属两者之一——(a) 双方成功且 ID 不同、两条正文各在库中出现一次；
+ *       (b) 恰一方成功，败者得到显式 PSM_CONFLICT；此时用原正文重试败者，终态仍回到
+ *       两条不同 ID 记录。同 ID 双成功（丢失已确认写入）或任何其它错误码都不可接受。
+ * 防回归：并发写造成丢失更新；或锁序列化把「基线撞车」伪装成静默覆盖
+ * 备注：原用例让两个子进程共用同一 body.txt 并断言「必然双成功」，实际依赖
+ *       「B 在 A rename 之后才加载基线」的时序运气；两进程都早加载时，契约的正确
+ *       结果是败者 PSM_CONFLICT（基线 021cd15 与本分支同样如此），而不是丢失更新。
  */
 test('concurrent CLI writers serialize through the lock', async () => {
   const root = temp(); run(root, 'init');
-  const add = (text) => new Promise((resolve, reject) => {
-    execFile(process.execPath, [cli, '--project-root', root, 'add', '--type', 'fact', '--content-file', body(root, text)], { env: { ...process.env, PSM_QUIET: '1' } }, (error, stdout) => error ? reject(error) : resolve(stdout.trim()));
+  // 独立不可变正文文件：每个子进程一个专属文件，启动后不再改写，消除覆写竞态。
+  const fileOf = (name, text) => { const f = path.join(root, name); fs.writeFileSync(f, text); return f; };
+  const fileA = fileOf('body-a.txt', '并发甲');
+  const fileB = fileOf('body-b.txt', '并发乙');
+  const add = (file) => new Promise((resolve) => {
+    execFile(process.execPath, [cli, '--project-root', root, 'add', '--type', 'fact', '--content-file', file],
+      { env: { ...process.env, PSM_QUIET: '1' } },
+      (error, stdout, stderr) => resolve({ code: error ? (error.code ?? 1) : 0, stdout: stdout.trim(), stderr: stderr.trim() }));
   });
-  const [a, b] = await Promise.all([add('并发甲'), add('并发乙')]);
-  assert.notEqual(a, b);
+  const [a, b] = await Promise.all([add(fileA), add(fileB)]);
+
+  const winners = [a, b].filter((r) => r.code === 0);
+  const losers = [a, b].filter((r) => r.code !== 0);
+  assert.equal(winners.length + losers.length, 2, '两个子进程都应给出明确终态');
+  for (const loser of losers) {
+    assert.match(loser.stderr, /PSM_CONFLICT/, `失败方必须得到显式 PSM_CONFLICT，实际 stderr: ${loser.stderr}`);
+  }
+  if (winners.length === 2) {
+    assert.notEqual(a.stdout, b.stdout, '双成功时 ID 必须不同（不得同 ID 双成功）');
+  } else {
+    assert.equal(winners.length, 1, '非双成功时必须恰一方成功');
+    // 败者按原正文重试：锁序列化应让它拿到自己的 ID，终态仍是两条记录。
+    const retry = await add(losers[0].code === a.code ? fileA : fileB);
+    assert.equal(retry.code, 0, `败者重试应成功：${retry.stderr}`);
+  }
   const model = JSON.parse(run(root, 'inspect'));
-  assert.equal(model.records.length, 2);
+  assert.equal(model.records.length, 2, '终态必须存续两条不同 ID 记录（无丢失更新）');
+  assert.equal(new Set(model.records.map((r) => r.id)).size, 2);
+  const contents = model.records.map((r) => r.content).sort().join('|');
+  assert.equal(contents, '并发乙|并发甲', '两条原正文必须各存续一次');
 });
 
 /**
