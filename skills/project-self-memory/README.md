@@ -27,11 +27,14 @@ npx -y skills add https://github.com/ccwq/ccwq-skill-list --agent claude-code --
 从目标项目根目录调用 Skill 随附的运行时。`<skill-path>` 是本 Skill 自身目录（`SKILL.md` 所在处）：Codex 装在 `.agents/skills/project-self-memory/`，Claude Code 装在 `.claude/skills/project-self-memory/`。
 
 ```bash
+node <skill-path>/runtime-dist/psm-cli.js library-status
 node <skill-path>/runtime-dist/psm-cli.js init
 node <skill-path>/runtime-dist/psm-cli.js config validate
 node <skill-path>/runtime-dist/psm-cli.js validate
 node <skill-path>/runtime-dist/psm-cli.js read
 ```
+
+`library-status` 是只读的库状态查询：目录不存在或为空时报「未使用项目记忆」，库不完整或损坏时报出失败点。普通任务不自动建库——`init` 是显式接入手段。
 
 常用人工操作：
 

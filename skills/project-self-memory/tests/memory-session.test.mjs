@@ -380,7 +380,10 @@ test('task capabilities reject direct store and memory CLI access', async () => 
  */
 test('invalid configuration or unsafe store resolves all automation disabled', async () => {
   const root = temp();
-  init(root, { auto_load: 'maybe', auto_save: 'true', auto_rate: 'true' });
+  // 先在库还健康时写入 sentinel 记录，再破坏配置：配置损坏后整库停读停写，
+  // 因此不能在配置已损坏的状态下准备夹具。测试意图（配置无效 → fail-closed）
+  // 不变，只是夹具顺序与「配置损坏即停写」的新契约对齐。
+  init(root);
   addRecord(root, 'FAIL_CLOSED_SENTINEL_a812');
   fs.writeFileSync(config(root), 'version: 1\nauto_load: maybe\nauto_save: true\nauto_rate: true\n');
   const before = snapshot(root);

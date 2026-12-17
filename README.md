@@ -988,6 +988,8 @@ $project-self-memory -l
 
 Codex 用 `$` 前缀显式调用；Claude Code 用 `/` 前缀（`/project-self-memory -c`）。自然语言请求同样生效。
 
+普通任务不自动接入记忆库：项目还没有记忆库时，任务说明「未使用项目记忆」并给出接入方法（显式 `init`），本次任务独立继续，不猜测历史结论；库损坏时整库停读停写，只报告失败点。
+
 | 参数 | 说明 | 默认值 |
 |------|------|--------|
 | `-g` / `--grilling` | 逐问盘点新增、修订、合并、冲突和迁移候选 | 显式调用或自然语言要求盘点时进入 |
@@ -1018,6 +1020,7 @@ node <skill-path>/runtime-dist/psm-cli.js <command> [options]
 源码入口 `scripts/memory.mjs` 是同一份实现的薄兼容层，供宿主适配器与源码调试使用。
 
 ```text
+node <skill-path>/runtime-dist/psm-cli.js library-status
 node <skill-path>/runtime-dist/psm-cli.js init
 node <skill-path>/runtime-dist/psm-cli.js read --type pitfall
 node <skill-path>/runtime-dist/psm-cli.js add --type fact --content-file conclusion.txt
@@ -1043,6 +1046,7 @@ node <skill-path>/runtime-dist/psm-cli.js tags set 0001 --add component:api --re
 | 命令 | 说明 | 默认值 |
 |------|------|--------|
 | `init` / `validate` / `diagnose` | 初始化、严格校验、输出库健康摘要 | 当前项目根目录 |
+| `library-status` | 只读输出库状态：缺库 / 有效库 / 半初始化 / 核心损坏，含失败点与接入方法 | 缺库或空目录时只说明未使用项目记忆，不建库 |
 | `read` / `catalog` / `inspect` | 人读的 active 经验、分类目录、维护 JSON | `read` 仅 active；`catalog` 默认返回旧分组数组；无 group 时向 stderr 提示 `catalog --by tag` |
 | `tags show` / `tags suggest` / `tags stats` | 只读查看分类标准、生成前缀与词频提案、统计覆盖率 | 不联网、不自动采纳提案 |
 | `tags apply --plan-file <file>` | 显式应用完整 taxonomy JSON（取提案的 `taxonomy` 对象，不是整个提案） | 用户授权后加锁、备份旧文件、原子替换 |

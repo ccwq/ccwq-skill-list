@@ -51,6 +51,10 @@ test('live lock blocks writers instead of being deleted by age', () => {
  * When：该进程基于旧模型完成写入
  * Then：返回 PSM_CONFLICT，不自动合并基线外字段
  * 防回归：保守策略退化——外部改分组/next_id 时旧模型静默覆盖
+ * 同步说明：原先用固定 300ms 等待子进程进入 stdin 读取，属于时间竞态——机器
+ * 稍慢时外部改动会排在「基线加载」之前，测试随即偶发失败（基线 4325aa4 亦然）。
+ * 改为写入超过管道缓冲区的内容，等写回调返回（子进程已开始消费 stdin，
+ * 即基线已加载）后再做外部改动，窗口变成确定的「加载后、保存前」。
  */
 test('baseline divergence in groups or next_id is a conflict, not a merge', async () => {
   const root = temp(); run(root, 'init');
@@ -58,11 +62,13 @@ test('baseline divergence in groups or next_id is a conflict, not a merge', asyn
   // loadStore（已打基线）之后、save 之前。
   const child = execFile(process.execPath, [cli, '--project-root', root, 'add', '--type', 'fact'],
     { env: { ...process.env, PSM_QUIET: '1' } }, () => {});
-  await new Promise((r) => setTimeout(r, 300)); // 等子进程完成加载并阻塞在 stdin
+  await new Promise((resolve, reject) => {
+    child.stdin.write(Buffer.alloc(1024 * 1024, 'x'), (error) => (error ? reject(error) : resolve()));
+  });
   const text = fs.readFileSync(memory(root), 'utf8').replace('group_dimension=""', 'group_dimension="topic"')
     + '\n## 主题甲\n<!-- <psm-group id="topic-a" scope="测试" /> -->\n';
   fs.writeFileSync(memory(root), text);
-  child.stdin.end('冲突正文');
+  child.stdin.end();
   const exit = await new Promise((resolve) => {
     let stderr = '';
     child.stderr.on('data', (c) => { stderr += c; });

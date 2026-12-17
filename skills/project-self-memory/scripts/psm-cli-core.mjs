@@ -104,6 +104,9 @@ export function createCli(deps) {
    */
   function save(model) {
     mustWritable(model);
+    // 写前复核：真正落盘前重新判定库状态。库在检查之后被替换或损坏时拒绝写入，
+    // 不落任何文件，也不补缺、不重置。
+    requireWritableLibrary();
     syncProjections(model);
     const root = paths().root;
     const file = paths().memory;
@@ -289,7 +292,174 @@ min_freshness: ${config.min_freshness}
     return { config: { ...CONFIG_DEFAULT, ...out }, errors, missing };
   }
   function loadConfig() { const file = paths().config; if (!fs.existsSync(file)) return { config: CONFIG_DEFAULT, errors: [issue('config', '缺少 config.yaml', { impact: 'repairable' })], missing: Object.keys(CONFIG_DEFAULT) }; return parseConfig(fs.readFileSync(file, 'utf8')); }
-  function initialize() { const p = paths(); fs.mkdirSync(p.base, { recursive: true }); if (!fs.existsSync(p.config)) fs.writeFileSync(p.config, configText(CONFIG_DEFAULT)); if (!fs.existsSync(p.memory)) fs.writeFileSync(p.memory, '<!-- <psm-store version="1" next_id="0001" group_dimension="" /> -->\n'); initializeLedger(p.root); ensureCacheIgnored(p.root); console.log('PSM_INITIALIZED'); }
+
+  // --- 库状态判定（只读）--------------------------------------------------
+  // 普通路径既不建库也不修库：判定只读取已存在的文件，不创建目录、不写文件。
+  // 状态供读路径降级（说明「未使用项目记忆」或只读诊断）与写路径门禁使用。
+  const LIBRARY_CORE_FILES = ['config.yaml', 'memory.md', 'evidence.jsonl'];
+  // 记忆库目录里允许出现的已知产物；其余条目视为「来源不明」。
+  const LIBRARY_KNOWN_ENTRIES = new Set([
+    'config.yaml', 'memory.md', 'evidence.jsonl', 'tags.json',
+    'cache.jsonl', 'cache.lock', 'memory.lock', 'evidence.lock',
+    'backups', 'psm-cli.js', 'view-memoery.js',
+  ]);
+  const LIBRARY_LABELS = {
+    missing: '缺库',
+    half_initialized: '半初始化',
+    corrupt: '核心损坏',
+    valid: '有效库',
+  };
+  const LIBRARY_NEXT_STEP = {
+    missing: '接入方法：显式运行 init 完成接入；本次任务继续独立进行，不猜测历史结论。',
+    half_initialized: '只读诊断：记忆库不完整，维护操作停止；请显式修复或清理该目录。',
+    corrupt: '停用整库读写：不补缺、不重置；请用 diagnose 查看失败点。',
+    valid: '记忆库可用。',
+  };
+
+  /**
+   * 判定当前项目的记忆库状态。
+   * - missing：目录不存在或完全为空（两者都表示「未使用项目记忆」）。
+   * - half_initialized：必要文件不全、配置键不全，或目录含来源不明的内容。
+   * - corrupt：配置、正文或证据账本损坏；指出失败点，不补缺、不重置。
+   * - valid：核心校验通过（零记录也算有效）；仅标签异常时只停用标签检索。
+   */
+  function libraryState() {
+    const p = paths();
+    const state = {
+      state: 'missing', label: LIBRARY_LABELS.missing, failure_point: null,
+      reasons: [], missing_files: [], unknown_entries: [],
+      tags_enabled: true, tags_diagnostics: [], writable: false,
+    };
+    if (!fs.existsSync(p.base)) {
+      state.reasons.push('记忆库目录不存在');
+      state.missing_files = [...LIBRARY_CORE_FILES];
+      return state;
+    }
+    let entries = [];
+    try { entries = fs.readdirSync(p.base); }
+    catch (error) {
+      state.state = 'corrupt'; state.label = LIBRARY_LABELS.corrupt; state.failure_point = '目录';
+      state.reasons.push(`记忆库目录不可读: ${error.message}`);
+      return state;
+    }
+    if (!entries.length) {
+      // 完全为空等同缺库：任务继续独立进行，维护停止。
+      state.reasons.push('记忆库目录为空');
+      state.missing_files = [...LIBRARY_CORE_FILES];
+      return state;
+    }
+    state.unknown_entries = entries.filter((name) => !LIBRARY_KNOWN_ENTRIES.has(name));
+    state.missing_files = LIBRARY_CORE_FILES.filter((name) => !fs.existsSync(path.join(p.base, name)));
+
+    const config = loadConfig();
+    const configFatal = config.errors.filter((x) => x.impact === 'fatal');
+    const configIncomplete = config.errors.filter((x) => x.impact !== 'fatal' && x.message !== '缺少 config.yaml');
+    let storeBroken = null;
+    let ledgerBroken = null;
+    if (!state.missing_files.includes('memory.md')) {
+      try {
+        const model = parseStore(fs.readFileSync(p.memory, 'utf8'));
+        const fatal = validateModel(model).filter((x) => x.kind === 'store' && x.impact === 'fatal');
+        if (!model.store) storeBroken = '正文缺少可解析的 psm-store 结构';
+        else if (fatal.length) storeBroken = fatal.map((x) => x.message).join('；');
+      } catch (error) { storeBroken = error.message; }
+    }
+    if (!state.missing_files.includes('evidence.jsonl')) {
+      try {
+        const ledgerState = readLedger(p.root, { required: false });
+        if (ledgerState.errors?.length) ledgerBroken = ledgerState.errors.map((x) => x.message).join('；');
+      } catch (error) { ledgerBroken = error.message; }
+    }
+    const corruptSignals = [];
+    if (configFatal.length) corruptSignals.push({ point: '配置', message: configFatal.map((x) => x.message).join('；') });
+    if (storeBroken) corruptSignals.push({ point: '正文', message: storeBroken });
+    if (ledgerBroken) corruptSignals.push({ point: '证据账本', message: ledgerBroken });
+    const halfSignals = [];
+    if (state.missing_files.length) halfSignals.push(`必要文件不全：缺少 ${state.missing_files.join('、')}`);
+    if (configIncomplete.length) halfSignals.push(`配置键不全：${configIncomplete.map((x) => x.message).join('；')}`);
+    if (state.unknown_entries.length) halfSignals.push(`记忆库目录含来源不明的内容：${state.unknown_entries.join('、')}`);
+    if (corruptSignals.length) {
+      state.state = 'corrupt'; state.label = LIBRARY_LABELS.corrupt;
+      state.failure_point = corruptSignals[0].point;
+      state.reasons = corruptSignals.map((x) => `${x.point}：${x.message}`);
+    } else if (halfSignals.length) {
+      state.state = 'half_initialized'; state.label = LIBRARY_LABELS.half_initialized;
+      state.reasons = halfSignals;
+    } else {
+      state.state = 'valid'; state.label = LIBRARY_LABELS.valid;
+    }
+    // 仅可选标签异常：只停用标签检索，普通检索与读写照常。
+    const taxonomy = loadTagTaxonomy(p.root);
+    state.tags_enabled = taxonomy.enabled !== false;
+    state.tags_diagnostics = taxonomy.diagnostics || [];
+    state.writable = state.state === 'valid';
+    return state;
+  }
+
+  /** 库状态的用户可见说明（缺库时给出接入方法，其余状态指出停用范围）。 */
+  function libraryNotice(state) {
+    if (state.state === 'missing') {
+      return '未使用项目记忆库（目录不存在或为空）。接入方法：显式运行 init 完成接入；本次任务继续独立进行，不猜测历史结论。';
+    }
+    if (state.state === 'half_initialized') {
+      return `记忆库不完整，仅提供只读诊断：${state.reasons.join('；')}。维护操作已停止。`;
+    }
+    if (state.state === 'corrupt') {
+      return `记忆库已停用（失败点 ${state.failure_point}）：${state.reasons.join('；')}。不补缺、不重置。`;
+    }
+    return '记忆库可用。';
+  }
+
+  /** 库不可用时的统一措辞：指出失败点与停用范围，不补缺、不重置。 */
+  function libraryGateError(state, action) {
+    if (state.state === 'missing') {
+      return Error(`${action}：未使用项目记忆库（记忆库目录不存在或为空）。${LIBRARY_NEXT_STEP.missing} 维护操作已停止。`);
+    }
+    if (state.state === 'half_initialized') {
+      return Error(`${action}：记忆库不完整（只读诊断）。${state.reasons.join('；')}。不补缺、不重置；请先显式修复或清理该目录。`);
+    }
+    return Error(`${action}：记忆库已损坏（失败点 ${state.failure_point}）。${state.reasons.join('；')}。不补缺、不重置；请用 diagnose 查看失败点。`);
+  }
+
+  /**
+   * 写路径门禁：只有「有效库」允许写入记忆正文、证据账本、暂存区与配置键。
+   * 其它状态一律拒绝，并且拒绝发生在任何落盘动作之前。
+   * 写前复核（save 等真正落盘的入口）会重新判定状态，库被替换或损坏时同样拒绝。
+   */
+  function requireWritableLibrary() {
+    const state = libraryState();
+    if (state.state === 'valid') return state;
+    throw libraryGateError(state, '拒绝写入');
+  }
+
+  /** 显式维护命令的前置门禁：库必须已存在，维护命令不得顺带建库。 */
+  function requireLibraryPresent(command) {
+    const state = libraryState();
+    if (state.state === 'missing') throw libraryGateError(state, `拒绝${command}`);
+    return state;
+  }
+
+  /**
+   * 显式修复类命令（init / evidence migrate）的门禁：
+   * 缺库只允许 init 接入，半初始化允许补齐缺失文件，核心损坏一律拒绝。
+   */
+  function requireRepairableLibrary(command) {
+    const state = libraryState();
+    if (state.state === 'missing') {
+      if (command === 'init') return state;
+      throw libraryGateError(state, `拒绝${command}`);
+    }
+    if (state.state === 'corrupt') throw libraryGateError(state, `拒绝${command}`);
+    return state;
+  }
+
+  function initialize() {
+    const p = paths();
+    // 显式初始化只在缺库（接入）或半初始化（补齐缺失文件）时补文件；
+    // 核心损坏时拒绝，不补缺、不重置。
+    requireRepairableLibrary('init');
+    fs.mkdirSync(p.base, { recursive: true }); if (!fs.existsSync(p.config)) fs.writeFileSync(p.config, configText(CONFIG_DEFAULT)); if (!fs.existsSync(p.memory)) fs.writeFileSync(p.memory, '<!-- <psm-store version="1" next_id="0001" group_dimension="" /> -->\n'); initializeLedger(p.root); ensureCacheIgnored(p.root); console.log('PSM_INITIALIZED');
+  }
 
   // --- 项目运行时部署与升级 -----------------------------------------------
   // 运行时是单个自包含文件 psm-cli.js，承载全部业务命令与 preview。部署与升级
@@ -493,10 +663,41 @@ min_freshness: ${config.min_freshness}
   }
 
   function validate() { const config = loadConfig(); let store; try { store = loadStore(); validateLedger(paths().root); } catch (e) { die(e.message); } const errors = [...config.errors, ...validateModel(store)]; if (errors.length) die(errors.map((x) => `${x.kind}: ${x.message}`).join('\n')); console.log('PSM_VALID'); }
-  function diagnose() { const config = loadConfig(); let model; let evidenceError = null; try { model = loadStore(); try { validateLedger(paths().root); } catch (error) { evidenceError = issue('evidence', error.message, { impact: 'fatal' }); } } catch (e) { return json({ config: config.errors, store: [issue('store', e.message, { impact: 'fatal' })], group: [], record: [], legacy: [], evidence: [], valid_records: 0, write_safe: false }); } const errors = writeErrors(model); if (evidenceError) errors.push(evidenceError); const by = (kind) => errors.filter((x) => x.kind === kind); const badIds = new Set(by('record').map((x) => x.id)); json({ config: config.errors, store: by('store'), group: by('group'), record: by('record'), legacy: model.legacy.map((content, index) => ({ line: index + 1, content })), evidence: by('evidence'), tags: loadTagTaxonomy(paths().root).diagnostics, valid_records: Math.max(0, model.records.filter((x) => !badIds.has(x.id)).length), write_safe: errors.length === 0 }); }
-  function read() { const model = loadStore(); const ledger = readLedger(paths().root); const errors = validateModel(model); if (errors.some((x) => x.impact === 'fatal')) die(errors.map((x) => x.message).join('；')); const invalid = new Set(errors.filter((x) => x.kind === 'record').map((x) => x.id)); const wanted = new Set((opt('--ids') || '').split(',').filter(Boolean)); const wantedGroups = new Set((opt('--group') || '').split(',').filter(Boolean)); const wantedTags = new Set((opt('--tag') || '').split(',').filter(Boolean)); const type = opt('--type'); const visible = model.records.filter((x) => x.status === 'active' && !invalid.has(x.id) && (!wantedTags.size || x.tags.some((tag) => wantedTags.has(tag))) && (!wanted.size || wanted.has(x.id)) && (!wantedGroups.size || wantedGroups.has(x.group)) && (!type || x.type === type)); let lastGroup = Symbol('none'); for (const record of visible) { const version = recordVersion(record); const projection = projectEvents(ledger.events, record.id, version); if (record.group !== lastGroup) { const group = model.groups.find((x) => x.id === record.group); if (group) console.log(`## ${group.title}`); lastGroup = record.group; } console.log(`[${record.id}][${TYPE_LABEL[record.type]}] ${record.content}`); } }
-  function add() { const type = opt('--type'); if (!TYPES.has(type)) throw Error('--type 必须是合法类型'); const model = loadStore(); mustWritable(model); const group = opt('--group'); if (group && !model.groups.some((x) => x.id === group)) throw Error(`未知分组: ${group}`); const id = newId(model); model.records.push({ id, type, status: 'active', positive: 0, negative: 0, created_at: timestamp(), last_scored_at: '', content: contentInput(), group }); save(model); console.log(id); }
+  function diagnose() { const library = libraryState(); const config = loadConfig(); let model; let evidenceError = null; try { model = loadStore(); try { validateLedger(paths().root); } catch (error) { evidenceError = issue('evidence', error.message, { impact: 'fatal' }); } } catch (e) { return json({ library_state: library.state, library_reasons: library.reasons, config: config.errors, store: [issue('store', e.message, { impact: 'fatal' })], group: [], record: [], legacy: [], evidence: [], valid_records: 0, write_safe: false }); } const errors = writeErrors(model); if (evidenceError) errors.push(evidenceError); const by = (kind) => errors.filter((x) => x.kind === kind); const badIds = new Set(by('record').map((x) => x.id)); json({ library_state: library.state, library_reasons: library.reasons, config: config.errors, store: by('store'), group: by('group'), record: by('record'), legacy: model.legacy.map((content, index) => ({ line: index + 1, content })), evidence: by('evidence'), tags: loadTagTaxonomy(paths().root).diagnostics, valid_records: Math.max(0, model.records.filter((x) => !badIds.has(x.id)).length), write_safe: errors.length === 0 && library.state === 'valid' }); }
+  /**
+   * 只读库状态查询：任何时候都可执行，不创建、不修改任何文件。
+   * 宿主与用户据此判断「该继续独立工作」还是「该停用记忆」。
+   */
+  function libraryStatus() {
+    const state = libraryState();
+    json({
+      state: state.state,
+      label: state.label,
+      writable: state.writable,
+      failure_point: state.failure_point,
+      reasons: state.reasons,
+      missing_files: state.missing_files,
+      unknown_entries: state.unknown_entries,
+      tags_enabled: state.tags_enabled,
+      tags_diagnostics: state.tags_diagnostics,
+      notice: libraryNotice(state),
+      next_step: LIBRARY_NEXT_STEP[state.state],
+    });
+  }
+  function read() {
+    // 读路径按库状态降级：缺库说明「未使用项目记忆」并给出接入方法（不中断任务）；
+    // 半初始化与核心损坏都停读——前者只给只读诊断，后者指出失败点。
+    const state = libraryState();
+    if (state.state === 'missing') {
+      console.log(`PSM_LIBRARY_MISSING: ${libraryNotice(state)}`);
+      return;
+    }
+    if (state.state === 'half_initialized') die(libraryNotice(state));
+    if (state.state === 'corrupt') die(libraryNotice(state));
+    const model = loadStore(); const ledger = readLedger(paths().root); const errors = validateModel(model); if (errors.some((x) => x.impact === 'fatal')) die(errors.map((x) => x.message).join('；')); const invalid = new Set(errors.filter((x) => x.kind === 'record').map((x) => x.id)); const wanted = new Set((opt('--ids') || '').split(',').filter(Boolean)); const wantedGroups = new Set((opt('--group') || '').split(',').filter(Boolean)); const wantedTags = new Set((opt('--tag') || '').split(',').filter(Boolean)); const type = opt('--type'); const visible = model.records.filter((x) => x.status === 'active' && !invalid.has(x.id) && (!wantedTags.size || x.tags.some((tag) => wantedTags.has(tag))) && (!wanted.size || wanted.has(x.id)) && (!wantedGroups.size || wantedGroups.has(x.group)) && (!type || x.type === type)); let lastGroup = Symbol('none'); for (const record of visible) { const version = recordVersion(record); const projection = projectEvents(ledger.events, record.id, version); if (record.group !== lastGroup) { const group = model.groups.find((x) => x.id === record.group); if (group) console.log(`## ${group.title}`); lastGroup = record.group; } console.log(`[${record.id}][${TYPE_LABEL[record.type]}] ${record.content}`); } }
+  function add() { requireWritableLibrary(); const type = opt('--type'); if (!TYPES.has(type)) throw Error('--type 必须是合法类型'); const model = loadStore(); mustWritable(model); const group = opt('--group'); if (group && !model.groups.some((x) => x.id === group)) throw Error(`未知分组: ${group}`); const id = newId(model); model.records.push({ id, type, status: 'active', positive: 0, negative: 0, created_at: timestamp(), last_scored_at: '', content: contentInput(), group }); save(model); console.log(id); }
   function update() {
+    requireWritableLibrary();
     const model = loadStore(); mustWritable(model); const record = find(model, args[1]);
     const old = projectRecord(paths().root, record);
     record.content = contentInputFor(model, record.id);
@@ -515,6 +716,7 @@ min_freshness: ${config.min_freshness}
     save(model); console.log(record.id);
   }
   function score(mode) {
+    requireWritableLibrary();
     const model = loadStore();
     mustWritable(model);
     const record = find(model, args[1]);
@@ -537,6 +739,7 @@ min_freshness: ${config.min_freshness}
     json(projectRecord(paths().root, record));
   }
   function merge() {
+    requireWritableLibrary();
     const model = loadStore(); mustWritable(model);
     const keep = opt('--keep'); const remove = opt('--remove');
     if (!keep || !remove || keep === remove) throw Error('merge 的 keep 与 remove 必须为两个不同 ID');
@@ -586,6 +789,7 @@ min_freshness: ${config.min_freshness}
   }
   function tagsCommand() {
     const sub = args[1] || 'show';
+    if (sub === 'apply' || sub === 'set') requireWritableLibrary();
     const model = loadStore();
     const loaded = loadTagTaxonomy(paths().root);
     if (sub === 'show') return json(loaded);
@@ -617,7 +821,7 @@ min_freshness: ${config.min_freshness}
     throw Error('未知 tags 子命令');
   }
 
-  function groups() { const sub = args[1]; const model = loadStore(); mustWritable(model); if (sub === 'show') return json({ dimension: model.store.group_dimension, groups: model.groups }); if (sub === 'apply') { const plan = JSON.parse(fs.readFileSync(path.resolve(opt('--plan-file')), 'utf8')); if (!plan.group_dimension || !Array.isArray(plan.groups) || !plan.assignments || typeof plan.assignments !== 'object') throw Error('分组计划必须包含非空 group_dimension、groups、assignments'); const ids = new Set(); for (const g of plan.groups) { if (!g || !/^[a-z0-9][a-z0-9-]*$/.test(g.id) || !g.title || !g.scope || ids.has(g.id)) throw Error('分组计划含非法或重复 group'); ids.add(g.id); } const old = new Set(model.groups.map((x) => x.id)); if ([...old].some((id) => !ids.has(id))) throw Error('groups apply 不得删除既有稳定 group ID'); const recordIds = new Set(model.records.map((x) => x.id)); if (Object.keys(plan.assignments).length !== recordIds.size || Object.keys(plan.assignments).some((id) => !recordIds.has(id))) throw Error('assignments 必须完整且仅覆盖现存记录'); for (const id of recordIds) { const target = plan.assignments[id]; if (target !== null && !ids.has(target)) throw Error(`记录 ${id} 指向未知分组`); } model.groups = plan.groups; model.store.group_dimension = plan.group_dimension; for (const record of model.records) record.group = plan.assignments[record.id]; save(model); return console.log('PSM_GROUPS_APPLIED'); } if (sub === 'rename') { const group = model.groups.find((x) => x.id === args[2]); if (!group) throw Error('未知分组'); group.title = opt('--title') || group.title; group.scope = opt('--scope') || group.scope; save(model); return console.log('PSM_GROUP_RENAMED'); } if (sub === 'move') { const target = opt('--to'); if (target !== null && !model.groups.some((x) => x.id === target)) throw Error('未知目标分组'); for (const id of (opt('--ids') || '').split(',').filter(Boolean)) find(model, id).group = target; save(model); return console.log('PSM_GROUP_MOVED'); } throw Error('未知 groups 子命令'); }
+  function groups() { const sub = args[1]; requireWritableLibrary(); const model = loadStore(); mustWritable(model); if (sub === 'show') return json({ dimension: model.store.group_dimension, groups: model.groups }); if (sub === 'apply') { const plan = JSON.parse(fs.readFileSync(path.resolve(opt('--plan-file')), 'utf8')); if (!plan.group_dimension || !Array.isArray(plan.groups) || !plan.assignments || typeof plan.assignments !== 'object') throw Error('分组计划必须包含非空 group_dimension、groups、assignments'); const ids = new Set(); for (const g of plan.groups) { if (!g || !/^[a-z0-9][a-z0-9-]*$/.test(g.id) || !g.title || !g.scope || ids.has(g.id)) throw Error('分组计划含非法或重复 group'); ids.add(g.id); } const old = new Set(model.groups.map((x) => x.id)); if ([...old].some((id) => !ids.has(id))) throw Error('groups apply 不得删除既有稳定 group ID'); const recordIds = new Set(model.records.map((x) => x.id)); if (Object.keys(plan.assignments).length !== recordIds.size || Object.keys(plan.assignments).some((id) => !recordIds.has(id))) throw Error('assignments 必须完整且仅覆盖现存记录'); for (const id of recordIds) { const target = plan.assignments[id]; if (target !== null && !ids.has(target)) throw Error(`记录 ${id} 指向未知分组`); } model.groups = plan.groups; model.store.group_dimension = plan.group_dimension; for (const record of model.records) record.group = plan.assignments[record.id]; save(model); return console.log('PSM_GROUPS_APPLIED'); } if (sub === 'rename') { const group = model.groups.find((x) => x.id === args[2]); if (!group) throw Error('未知分组'); group.title = opt('--title') || group.title; group.scope = opt('--scope') || group.scope; save(model); return console.log('PSM_GROUP_RENAMED'); } if (sub === 'move') { const target = opt('--to'); if (target !== null && !model.groups.some((x) => x.id === target)) throw Error('未知目标分组'); for (const id of (opt('--ids') || '').split(',').filter(Boolean)) find(model, id).group = target; save(model); return console.log('PSM_GROUP_MOVED'); } throw Error('未知 groups 子命令'); }
   function sha(bytes) { return crypto.createHash('sha256').update(bytes).digest('hex'); }
   function legacySource() {
     const file = paths().legacy; const bytes = fs.existsSync(file) ? fs.readFileSync(file) : Buffer.alloc(0);
@@ -627,7 +831,7 @@ min_freshness: ${config.min_freshness}
     return { bytes, snapshot: sha(bytes), items };
   }
   function writePrepared(file, bytes) { const temp = `${file}.psm-${process.pid}-${Date.now()}.tmp`; fs.writeFileSync(temp, bytes); return temp; }
-  function legacy() { const sub = args[1]; const source = legacySource(); if (sub === 'scan') return json({ snapshot: source.snapshot, items: source.items.map((item, i) => ({ temporary_id: `U${String(i + 1).padStart(3, '0')}`, source_hash: item.source_hash, content: item.bytes.toString('utf8') })) }); if (sub !== 'migrate') throw Error('未知 legacy 子命令'); const plan = JSON.parse(fs.readFileSync(path.resolve(opt('--plan-file')), 'utf8')); if (plan.snapshot !== source.snapshot || !Array.isArray(plan.items)) throw Error('legacy 计划快照不匹配或缺少 items'); const seen = new Set();
+  function legacy() { const sub = args[1]; const source = legacySource(); if (sub === 'scan') return json({ snapshot: source.snapshot, items: source.items.map((item, i) => ({ temporary_id: `U${String(i + 1).padStart(3, '0')}`, source_hash: item.source_hash, content: item.bytes.toString('utf8') })) }); if (sub !== 'migrate') throw Error('未知 legacy 子命令'); requireWritableLibrary(); const plan = JSON.parse(fs.readFileSync(path.resolve(opt('--plan-file')), 'utf8')); if (plan.snapshot !== source.snapshot || !Array.isArray(plan.items)) throw Error('legacy 计划快照不匹配或缺少 items'); const seen = new Set();
     for (const item of plan.items) { const index = Number(String(item.temporary_id).slice(1)) - 1; const sourceItem = source.items[index]; if (!/^U\d{3,}$/.test(item.temporary_id) || seen.has(item.temporary_id)) throw Error('temporary_id 必须唯一'); seen.add(item.temporary_id); if (!sourceItem || sourceItem.source_hash !== item.source_hash) throw Error(`legacy 原始范围或 hash 不匹配: ${item.temporary_id}`); }
     const model = loadStore(); mustWritable(model); const removed = []; const result = [];
     for (const item of plan.items) { const index = Number(item.temporary_id.slice(1)) - 1; if (!TYPES.has(item.type) || !item.content || (item.group && !model.groups.some((x) => x.id === item.group))) { result.push({ temporary_id: item.temporary_id, ok: false, reason: '类型、正文或分组非法' }); continue; }
@@ -646,6 +850,8 @@ min_freshness: ${config.min_freshness}
       }));
     }
     if (sub === 'migrate') {
+      // 账本写入属于库内写入：只有有效库可迁移，缺库/半初始化/损坏库一律拒绝。
+      requireWritableLibrary();
       const model = loadStore();
       const errors = writeErrors(model);
       if (errors.length) throw Error(`拒绝迁移损坏库: ${errors.map((x) => x.message).join('；')}`);
@@ -655,6 +861,7 @@ min_freshness: ${config.min_freshness}
       return json(result);
     }
     if (sub === 'append') {
+      requireWritableLibrary();
       const model = loadStore();
       mustWritable(model);
       const supplied = opt('--event-json');
@@ -690,7 +897,10 @@ min_freshness: ${config.min_freshness}
     if (sub === 'show') return json({ ...parsed, auto_enabled: parsed.errors.length === 0 ? parsed.config : { auto_load: false, auto_save: false, auto_rate: false, load_mode: 'off' } });
     if (sub === 'validate') { if (parsed.errors.length) throw Error(parsed.errors.map((x) => x.message).join('；')); return console.log('PSM_CONFIG_VALID'); }
     if (sub === 'set') {
+      // 配置写入属于库内写入：缺库拒绝（不得顺带建库），损坏库只读诊断。
+      requireLibraryPresent('config set');
       if (parsed.errors.length) throw Error('配置损坏；先运行 config repair 或 reset');
+      requireWritableLibrary();
       const key = args[2]; const value = args[3];
       if (!Object.hasOwn(CONFIG_DEFAULT, key) || value === undefined) throw Error('未知配置键或缺少值');
       const candidate = { ...parsed.config, [key]: value };
@@ -698,10 +908,11 @@ min_freshness: ${config.min_freshness}
       if (checked.errors.length) throw Error(checked.errors.map((x) => x.message).join('；'));
       parsed.config[key] = checked.config[key]; fs.writeFileSync(paths().config, configText(parsed.config)); return console.log('PSM_CONFIG_UPDATED');
     }
-    if (sub === 'reset') { fs.mkdirSync(paths().base, { recursive: true }); fs.writeFileSync(paths().config, configText(CONFIG_DEFAULT)); return console.log('PSM_CONFIG_RESET'); }
+    if (sub === 'reset') { requireLibraryPresent('config reset'); fs.writeFileSync(paths().config, configText(CONFIG_DEFAULT)); return console.log('PSM_CONFIG_RESET'); }
     if (sub === 'repair') {
+      requireLibraryPresent('config repair');
       if (parsed.errors.some((x) => x.impact === 'fatal')) return json({ applied: false, repair_preview: { ...CONFIG_DEFAULT, auto_load: false, auto_save: false, auto_rate: false }, reason: parsed.errors.map((x) => x.message), apply: '运行 config reset 显式重置' });
-      fs.mkdirSync(paths().base, { recursive: true }); fs.writeFileSync(paths().config, configText(parsed.config)); return console.log('PSM_CONFIG_REPAIRED');
+      fs.writeFileSync(paths().config, configText(parsed.config)); return console.log('PSM_CONFIG_REPAIRED');
     }
     throw Error('未知 config 子命令');
   }
@@ -751,6 +962,8 @@ min_freshness: ${config.min_freshness}
   }
 
   function cacheAdd() {
+    // 暂存区写在记忆库目录里：缺库时不得顺带建库或建暂存文件。
+    requireWritableLibrary();
     const op = opt('--op');
     if (!CACHE_OPS.has(op)) throw Error('--op 必须是 add/update/delete/+1/-1');
     const source = String(opt('--source') || 'manual');
@@ -833,6 +1046,7 @@ min_freshness: ${config.min_freshness}
    * `cache discard <id>` 与 `cache apply --id <id> --decision discard` 共用此实现。
    */
   function cacheMarkDiscarded(id) {
+    requireWritableLibrary();
     const lease = acquireLockSync(cachePaths(paths().root).lock);
     try {
       const entries = readCache(paths().root);
@@ -858,6 +1072,7 @@ min_freshness: ${config.min_freshness}
   }
 
   function cacheApply() {
+    requireWritableLibrary();
     const id = opt('--id');
     const decision = opt('--decision');
     if (!id) throw Error('必须提供 --id');
@@ -938,6 +1153,7 @@ min_freshness: ${config.min_freshness}
   }
 
   function cachePrune() {
+    requireWritableLibrary();
     const olderThan = opt('--older-than');
     const days = olderThan === null ? null : Number(String(olderThan).replace(/d$/, ''));
     if (days !== null && (!Number.isFinite(days) || days < 0)) throw Error('--older-than 必须是天数（如 7d）');
@@ -979,7 +1195,7 @@ min_freshness: ${config.min_freshness}
     throw Error('未知 cache 子命令');
   }
 
-  async function main() { const command = args[0]; try { if (command === 'init') return initialize(); if (command === 'validate') return validate(); if (command === 'diagnose') return diagnose(); if (command === 'read') return read(); if (command === 'preview') return preview(); if (command === 'runtime') return runtimeCommand(); if (command === 'tags') return tagsCommand(); if (command === 'catalog') { validateLedger(paths().root); const model = loadStore(); const invalid = new Set(validateModel(model).filter((x) => x.kind === 'record').map((x) => x.id)); if (opt('--by') === 'tag') { const active = model.records.filter((r) => r.status === 'active' && !invalid.has(r.id)); const result = tagCatalog(active); if (!result.length) console.error(`PSM_CATALOG: ${JSON.stringify({ mode: 'tag', tag_count: 0, record_count: active.length, next_command: active.length ? null : 'init' })}`); return json(result); } const active = model.records.filter((r) => r.status === 'active' && !invalid.has(r.id)); const groups = model.groups.map((g) => ({ ...g, count: active.filter((r) => r.group === g.id).length })); if (!groups.length) console.error(`PSM_CATALOG: ${JSON.stringify({ mode: 'group', group_count: 0, record_count: active.length, next_command: active.length ? 'catalog --by tag' : 'init' })}`); return json(groups); } if (command === 'inspect') { const model = loadStore(); if (has('--legacy')) { const source=legacySource(); return json({ snapshot: source.snapshot, items: source.items.map((item, i) => ({ temporary_id: `U${String(i + 1).padStart(3, '0')}`, source_hash: item.source_hash, content: item.bytes.toString('utf8') })) }); } validateLedger(paths().root); if (/^\d/.test(args[1] || '')) return json(projectRecord(paths().root, find(model, args[1]))); if (has('--trim-candidates')) return json(model.records.map((r) => projectRecord(paths().root, r)).filter((r) => r.positive - r.negative < 0 || (r.negative >= 3 && r.negative >= r.positive))); return json(has('--groups') ? model.groups : model); } if (command === 'add') return add(); if (command === 'update') return update(); if (command === 'status') { const m=loadStore(); mustWritable(m); const r=find(m,args[1]); if(!STATUS.has(args[2])) throw Error('状态非法'); r.status=args[2]; save(m); return console.log(r.id); } if (command === 'delete') { const m=loadStore(); mustWritable(m); const ids=new Set((opt('--ids')||'').split(',').filter(Boolean)); m.records=m.records.filter((r)=>!ids.has(r.id)); save(m); return console.log('PSM_DELETED'); } if (command === 'score') return score('normal'); if (command === 'score-reset') return score('reset'); if (command === 'score-repair') return score('repair'); if (command === 'merge') return merge(); if (command === 'groups' || command === 'group') return groups(); if (command === 'legacy') return legacy(); if (command === 'evidence' || command === 'migrate-evidence') return evidence(); if (command === 'cache') return cacheCommand(); if (command === 'config') return config(); if (command === 'viewer') return viewerCommand(); if (command === 'migrate-schema') { const model=loadStore(); if(model.store?.version === '1') return console.log('PSM_NO_MIGRATION: 当前已是 v1，无可迁移前版'); throw Error('未知或未来结构化版本不能迁移'); } throw Error('未知命令'); } catch (e) { die(e.message); } }
+  async function main() { const command = args[0]; try { if (command === 'init') return initialize(); if (command === 'validate') return validate(); if (command === 'diagnose') return diagnose(); if (command === 'library-status') return libraryStatus(); if (command === 'read') return read(); if (command === 'preview') return preview(); if (command === 'runtime') return runtimeCommand(); if (command === 'tags') return tagsCommand(); if (command === 'catalog') { validateLedger(paths().root); const model = loadStore(); const invalid = new Set(validateModel(model).filter((x) => x.kind === 'record').map((x) => x.id)); if (opt('--by') === 'tag') { const active = model.records.filter((r) => r.status === 'active' && !invalid.has(r.id)); const result = tagCatalog(active); if (!result.length) console.error(`PSM_CATALOG: ${JSON.stringify({ mode: 'tag', tag_count: 0, record_count: active.length, next_command: active.length ? null : 'init' })}`); return json(result); } const active = model.records.filter((r) => r.status === 'active' && !invalid.has(r.id)); const groups = model.groups.map((g) => ({ ...g, count: active.filter((r) => r.group === g.id).length })); if (!groups.length) console.error(`PSM_CATALOG: ${JSON.stringify({ mode: 'group', group_count: 0, record_count: active.length, next_command: active.length ? 'catalog --by tag' : 'init' })}`); return json(groups); } if (command === 'inspect') { const model = loadStore(); if (has('--legacy')) { const source=legacySource(); return json({ snapshot: source.snapshot, items: source.items.map((item, i) => ({ temporary_id: `U${String(i + 1).padStart(3, '0')}`, source_hash: item.source_hash, content: item.bytes.toString('utf8') })) }); } validateLedger(paths().root); if (/^\d/.test(args[1] || '')) return json(projectRecord(paths().root, find(model, args[1]))); if (has('--trim-candidates')) return json(model.records.map((r) => projectRecord(paths().root, r)).filter((r) => r.positive - r.negative < 0 || (r.negative >= 3 && r.negative >= r.positive))); return json(has('--groups') ? model.groups : model); } if (command === 'add') return add(); if (command === 'update') return update(); if (command === 'status') { requireWritableLibrary(); const m=loadStore(); mustWritable(m); const r=find(m,args[1]); if(!STATUS.has(args[2])) throw Error('状态非法'); r.status=args[2]; save(m); return console.log(r.id); } if (command === 'delete') { requireWritableLibrary(); const m=loadStore(); mustWritable(m); const ids=new Set((opt('--ids')||'').split(',').filter(Boolean)); m.records=m.records.filter((r)=>!ids.has(r.id)); save(m); return console.log('PSM_DELETED'); } if (command === 'score') return score('normal'); if (command === 'score-reset') return score('reset'); if (command === 'score-repair') return score('repair'); if (command === 'merge') return merge(); if (command === 'groups' || command === 'group') return groups(); if (command === 'legacy') return legacy(); if (command === 'evidence' || command === 'migrate-evidence') return evidence(); if (command === 'cache') return cacheCommand(); if (command === 'config') return config(); if (command === 'viewer') return viewerCommand(); if (command === 'migrate-schema') { const model=loadStore(); if(model.store?.version === '1') return console.log('PSM_NO_MIGRATION: 当前已是 v1，无可迁移前版'); throw Error('未知或未来结构化版本不能迁移'); } throw Error('未知命令'); } catch (e) { die(e.message); } }
 
   /**
    * 唯一入口：注入参数后运行一次命令。
