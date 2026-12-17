@@ -76,7 +76,7 @@
       "sourceType": "local",
       "computedHash": "f8c7ad9545de953eee05afc96a5ce0d358da83ff2d9921e2b0e933552ce8769e"
     },
-    "project-self-memory": {
+    "psm": {
       "source": ".",
       "sourceType": "local",
       "computedHash": "06997372cf4d262f9ba7ef2bb7aa1cb8a4bcb0cb56013ecc8193f2c5bcb867d8"

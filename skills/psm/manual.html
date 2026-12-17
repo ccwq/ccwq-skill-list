@@ -18,7 +18,7 @@
 <div class="sheet">
 <header>
 <div><h1>PSM 使用手册</h1><p class="sub">让 Agent 复用项目结论。先读取，后暂存，确认后入库。</p></div>
-<div class="meta"><span>适用：PSM 2.8.0 · 2026-11-06</span><br><a href="../../README.md#project-self-memory">调用与参数速查 ↗</a></div>
+<div class="meta"><span>适用：PSM 3.0.0 · 2026-12-17</span><br><a href="../../README.md#psm">调用与参数速查 ↗</a></div>
 </header>
 <div class="layout">
 <nav aria-label="手册目录">
@@ -31,7 +31,7 @@
 <h2>快速上手</h2>
 <div class="strip"><strong>只记结论，不记聊天流水。</strong> 新结论先进入暂存区。用户确认后，候选才进入记忆库。</div>
 <ol>
-<li><strong>确认入口。</strong> 在目标项目中，让 Agent 使用已安装的 <code>project-self-memory</code>。安装方法见<a href="../../README.md">根 README</a>。已有用户级安装时，不必在每个项目重复安装。</li>
+<li><strong>确认入口。</strong> 在目标项目中，让 Agent 使用已安装的 <code>psm</code>。安装方法见<a href="../../README.md">根 README</a>。已有用户级安装时，不必在每个项目重复安装。</li>
 <li><strong>读取记忆。</strong> 请求「检查本项目的 PSM，读取与当前任务相关的记忆」。缺库时确认初始化；库损坏时只诊断。</li>
 <li><strong>完成业务任务。</strong> 把记忆当线索，核验当前代码与环境。</li>
 <li><strong>暂存结论。</strong> 请求「把本次已验证的新结论先暂存，不入库」。检查暂存条数与候选编号。</li>
@@ -52,7 +52,7 @@
 <article class="scene"><h3>打开查看器</h3><div class="ask"><p>为当前项目启动 PSM 统一 preview。不要部署运行时副本，也不要改项目数据。</p></div><p class="result"><strong>结果：</strong>启动本机页面。可以浏览记忆与暂存候选；点击写操作才会提交变更。</p></article>
 <article class="scene"><h3>本次不自动保存</h3><div class="ask"><p>本次任务继续读取 PSM，但关闭自动保存与自动评分。不要在收尾时暂存结论。</p></div><p class="result"><strong>结果：</strong>任务级覆盖生效。关闭自动行为不删除已有记忆或候选。</p></article>
 </div>
-<p class="hint">显式 Skill 调用与全部参数只在<a href="../../README.md#project-self-memory">根 README</a>维护。本页不另建参数表。</p>
+<p class="hint">显式 Skill 调用与全部参数只在<a href="../../README.md#psm">根 README</a>维护。本页不另建参数表。</p>
 </section>
 <section id="review">
 <h2>候选入库：逐条决定</h2>
@@ -122,11 +122,11 @@
 <section id="sources">
 <h2>资料来源</h2>
 <p class="note">内容按当前仓库契约编写。参数、默认值与完整调用示例以根 README 为准。本页链接依赖仓库目录；单独复制本文件后，正文仍可离线阅读。</p>
-<div class="sources"><a href="../../README.md#project-self-memory">参数速查</a><a href="README.md">Skill 说明</a><a href="SKILL.md">Agent 行为</a><a href="references/runtime.md">运行时</a><a href="references/cli-contract.md">CLI 契约</a><a href="references/memory-format.md">存储与标签</a><a href="references/expression-contract.md">正文契约</a><a href="references/viewer.md">查看器</a><a href="references/grouping-rules.md">旧分组</a><a href="references/migration-rules.md">迁移</a></div>
+<div class="sources"><a href="../../README.md#psm">参数速查</a><a href="README.md">Skill 说明</a><a href="SKILL.md">Agent 行为</a><a href="references/runtime.md">运行时</a><a href="references/cli-contract.md">CLI 契约</a><a href="references/memory-format.md">存储与标签</a><a href="references/expression-contract.md">正文契约</a><a href="references/viewer.md">查看器</a><a href="references/grouping-rules.md">旧分组</a><a href="references/migration-rules.md">迁移</a></div>
 </section>
 </main>
 </div>
-<footer class="footer"><span>project-self-memory · 离线单页手册 · 大白商务风</span><span>自然语言操作优先 · STE 原则 · 无外部依赖</span></footer>
+<footer class="footer"><span>psm · 离线单页手册 · 大白商务风</span><span>自然语言操作优先 · STE 原则 · 无外部依赖</span></footer>
 <p id="copy-status" class="screen-reader" aria-live="polite"></p>
 </div>
 <script>

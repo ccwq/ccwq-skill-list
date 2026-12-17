@@ -1,6 +1,6 @@
-# Project Self-Memory
+# PSM · 项目自记忆
 
-`project-self-memory` 把经过筛选的项目结论保存到 `.project-self-memory/`。
+`psm` 把经过筛选的项目结论保存到 `.project-self-memory/`。
 
 任务通过 `MemorySession` 加载相关记忆。它也负责保存结论和记录记忆的使用结果。
 
@@ -12,19 +12,25 @@
 从插件市场安装（需先把本仓库加为 marketplace）：
 
 ```text
-/plugin install project-self-memory --marketplace ccwq/ccwq-skill-list
+/plugin install psm --marketplace ccwq/ccwq-skill-list
 ```
 
 或用 skills CLI 安装：
 
 ```bash
-npx -y skills add https://github.com/ccwq/ccwq-skill-list --agent claude-code --skill project-self-memory
+npx -y skills add https://github.com/ccwq/ccwq-skill-list --agent claude-code --skill psm
 ```
+
+## 升级说明
+
+2026-12-17 起，本 Skill 的名称、安装入口与调用名统一为 `psm`：技能目录是 `skills/psm/`，插件市场条目名是 `psm`，Codex 用 `$psm`、Claude Code 用 `/psm` 调用。
+
+项目侧的既有记忆库不受影响：数据目录仍是 `.project-self-memory/`，库内文件、配置与历史记录保持原样，无需迁移或重建。升级只需重新安装一次本 Skill，旧目录 `skills/project-self-memory/` 不再是安装入口。
 
 
 ## 快速开始
 
-从目标项目根目录调用 Skill 随附的运行时。`<skill-path>` 是本 Skill 自身目录（`SKILL.md` 所在处）：Codex 装在 `.agents/skills/project-self-memory/`，Claude Code 装在 `.claude/skills/project-self-memory/`。
+从目标项目根目录调用 Skill 随附的运行时。`<skill-path>` 是本 Skill 自身目录（`SKILL.md` 所在处）：Codex 装在 `.agents/skills/psm/`，Claude Code 装在 `.claude/skills/psm/`。
 
 ```bash
 node <skill-path>/runtime-dist/psm-cli.js init
@@ -46,18 +52,18 @@ node <skill-path>/runtime-dist/psm-cli.js cache list
 
 skill 安装位置与项目记忆库位置互相独立：不需要在每个项目里再装一份 skill。运行时定位与降级规则见 [SKILL.md](SKILL.md#运行时定位)。
 
-Skill 层的显式调用：Codex 用 `$project-self-memory`，Claude Code 用 `/project-self-memory`。
+Skill 层的显式调用：Codex 用 `$psm`，Claude Code 用 `/psm`。
 
 ```text
-$project-self-memory -g      # 盘点经验
-$project-self-memory -r      # 评价本次用过的记忆
-$project-self-memory -t      # 清理过时结论
-$project-self-memory -c      # 处理暂存区候选（候选入库的唯一入口）
-$project-self-memory -a      # 把本次会话的结论暂存进暂存区
-$project-self-memory -l      # 显式读取
+$psm -g      # 盘点经验
+$psm -r      # 评价本次用过的记忆
+$psm -t      # 清理过时结论
+$psm -c      # 处理暂存区候选（候选入库的唯一入口）
+$psm -a      # 把本次会话的结论暂存进暂存区
+$psm -l      # 显式读取
 ```
 
-[查看调用与参数](../../README.md#project-self-memory)。JSON 输出和退出语义见 [CLI contract](references/cli-contract.md)。
+[查看调用与参数](../../README.md#psm)。JSON 输出和退出语义见 [CLI contract](references/cli-contract.md)。
 
 必须通过 CLI 或查看器读写活动文件。分类标准也由 CLI 显式应用；人工可编辑独立计划文件，不直接修改 `.project-self-memory/` 内的文件。
 
@@ -67,7 +73,7 @@ $project-self-memory -l      # 显式读取
 node <skill-path>/runtime-dist/psm-cli.js preview
 ```
 
-它只监听 127.0.0.1 并输出带 `#token=` 的地址，并自动用系统默认浏览器打开。关闭自动打开等启动参数见[根 README](../../README.md#project-self-memory)。写入与 CLI 共用锁、备份与乐观并发。暂存区可在查看器中查看、编辑并入、丢弃、清理。HTTP 契约与安全模型见 [viewer.md](references/viewer.md)。
+它只监听 127.0.0.1 并输出带 `#token=` 的地址，并自动用系统默认浏览器打开。关闭自动打开等启动参数见[根 README](../../README.md#psm)。写入与 CLI 共用锁、备份与乐观并发。暂存区可在查看器中查看、编辑并入、丢弃、清理。HTTP 契约与安全模型见 [viewer.md](references/viewer.md)。
 
 只有需要项目独立运行时才部署一个运行时副本到项目：
 
@@ -117,7 +123,7 @@ MemorySession
 - 标签参与只读筛选与归因观测，**不参与检索 rank 排序**（本规格冻结语义）；无标签记录不因此被过滤，零相关记录不能仅靠标签入选，多样性仍按旧 `group` 分桶。
 - 查看器支持多选标签任一匹配、按首标签分组，标签只读；标签文件损坏仅关闭全部标签并报告 warning，不让正常库进入只读模式。
 
-格式、排序、降级与持久化边界见 [memory-format.md](references/memory-format.md)；调用示例与参数统一见[根 README](../../README.md#project-self-memory)，输出见 [CLI contract](references/cli-contract.md)。
+格式、排序、降级与持久化边界见 [memory-format.md](references/memory-format.md)；调用示例与参数统一见[根 README](../../README.md#psm)，输出见 [CLI contract](references/cli-contract.md)。
 
 ## 四类 ID
 

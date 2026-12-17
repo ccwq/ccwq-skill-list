@@ -2,14 +2,14 @@
 
 - **真实引入提交**：[7fcc8bf](https://github.com/ccwq/ccwq-skill-list/commit/7fcc8bf)
 - **作者日期**：2026-07-29
-- **批次 Skill**：`project-self-memory`
+- **批次 Skill**：`psm`（引入时名为 `project-self-memory`）
 - **根日志索引**：[CHANGELOG.md](../../CHANGELOG.md#skill-快速查找)
 
 批次成员固定；后续变化持续记录在本文件对应 Skill 下，不因调整提交新建该 Skill 的批次。
 
-## project-self-memory
+## psm
 
-当前说明：[README](../../skills/project-self-memory/README.md)。
+当前说明：[README](../../skills/psm/README.md)。
 
 ### 首次引入
 

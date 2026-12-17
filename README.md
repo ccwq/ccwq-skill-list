@@ -79,8 +79,8 @@ npx -y skills add https://github.com/ccwq/ccwq-skill-list --agent claude-code --
 | `ntl-script-descriptions` | 为 package.json 补充 ntl 可读取的 scripts 中文说明 | [速查](#ntl-script-descriptions) · [SKILL](skills/ntl-script-descriptions/SKILL.md) |
 | `pro-grilling` | 手动逐层厘清复杂决策，在共同理解前保持只读 | [速查](#pro-grilling) · [SKILL](skills/pro-grilling/SKILL.md) |
 | `progressive-doc` | 用渐进式披露结构创建、改写或审查中文技术文章 | [速查](#progressive-doc) · [SKILL](skills/progressive-doc/SKILL.md) |
-| `project-self-memory` | 维护项目级结论记忆，支持逐问策展、评分、候选逐条入库、结论暂存、可选派生多标签与 legacy 迁移；附自包含单文件 CLI、统一 Web 预览与离线使用手册 | [速查](#project-self-memory) · [README](skills/project-self-memory/README.md) · [手册](skills/project-self-memory/manual.html) |
 | `prompt-refine` | 仅显式调用的提示词优化器：语义去重、分层归并、结构重构与深度文言凝练，默认保义，支持 `--l1/--l2/--l3/--l-full` 分级输出 | [速查](#prompt-refine) · [SKILL](skills/prompt-refine/SKILL.md) |
+| `psm` | 维护项目级结论记忆，支持逐问策展、评分、候选逐条入库、结论暂存、可选派生多标签与 legacy 迁移；附自包含单文件 CLI、统一 Web 预览与离线使用手册 | [速查](#psm) · [README](skills/psm/README.md) · [手册](skills/psm/manual.html) |
 | `rd-mode` | 远程开发模式规则，统一通过 `abc` 命令操作 host 浏览器 | [速查](#rd-mode) · [README](skills/rd-mode/README.md) |
 | `reptlite` | 显式调用的轻量任务简报：周期简报、立即简报与状态查询，含耗时与子 Agent 状态 | [速查](#reptlite) · [SKILL](skills/reptlite/SKILL.md) |
 | `skill-to-prompt` | 把技能源文提炼为文言式执行提示词，删除低频分支并以 `agent-skill` 标签封装 | [速查](#skill-to-prompt) · [SKILL](skills/skill-to-prompt/SKILL.md) |
@@ -969,24 +969,24 @@ $progressive-doc 审查这篇事故复盘，标出证据缺口和未核验论断
 
 ---
 
-### project-self-memory
+### psm
 
 非简单项目任务开始时，读取相关项目记忆。
 
 任务结束后，只保存经过验证且可以复用的结论。记录范围包括事实、长期决策和避坑经验。
 
 ```text
-$project-self-memory -g
-$project-self-memory -r
-$project-self-memory -t
-$project-self-memory -c
-$project-self-memory -a
-$project-self-memory -a -c
-$project-self-memory -g -r
-$project-self-memory -l
+$psm -g
+$psm -r
+$psm -t
+$psm -c
+$psm -a
+$psm -a -c
+$psm -g -r
+$psm -l
 ```
 
-Codex 用 `$` 前缀显式调用；Claude Code 用 `/` 前缀（`/project-self-memory -c`）。自然语言请求同样生效。
+Codex 用 `$` 前缀显式调用；Claude Code 用 `/` 前缀（`/psm -c`）。自然语言请求同样生效。
 
 | 参数 | 说明 | 默认值 |
 |------|------|--------|
@@ -1001,11 +1001,11 @@ Codex 用 `$` 前缀显式调用；Claude Code 用 `/` 前缀（`/project-self-m
 | `--no-load` / `--no-save` / `--no-rate` | 仅本次任务关掉自动读、自动存或自动评分 | 任务级覆盖优先于会话级与配置 |
 | `--no-load-session` / `--no-save-session` / `--no-rate-session` | 本次会话内持续关掉对应自动行为 | 本次任务收尾后失效 |
 
-讨论量默认预计约 3 轮、复杂时可展开；以结论和具体操作授权为准，详见 [讨论轮次与结束条件](skills/project-self-memory/SKILL.md#讨论轮次与结束条件)。
+讨论量默认预计约 3 轮、复杂时可展开；以结论和具体操作授权为准，详见 [讨论轮次与结束条件](skills/psm/SKILL.md#讨论轮次与结束条件)。
 
 活动目录固定为 `.project-self-memory/`；`self-memory/` 仅能通过 `legacy` 命令只读迁移。所有命令均可附 `--project-root <path>`。不记录凭据、个人数据、易失机器状态或未经验证推断。
 
-CLI 随 skill 安装，路径与当前工作目录无关：Codex 装在 `.agents/skills/project-self-memory/`，Claude Code 装在 `.claude/skills/project-self-memory/`。下面的示例用 `<skill-path>` 表示该目录。
+CLI 随 skill 安装，路径与当前工作目录无关：Codex 装在 `.agents/skills/psm/`，Claude Code 装在 `.claude/skills/psm/`。下面的示例用 `<skill-path>` 表示该目录。
 
 入口是随 skill 安装的自包含单文件 `runtime-dist/psm-cli.js`（Node 22+，无第三方依赖）：
 
@@ -1060,9 +1060,9 @@ node <skill-path>/runtime-dist/psm-cli.js tags set 0001 --add component:api --re
 | `runtime install` / `runtime status` / `runtime update` | 部署、查询、升级项目运行时副本 `.project-self-memory/psm-cli.js` | 仅显式要求项目独立运行时执行 |
 | `viewer status` | 只读检查旧独立查看器（`viewer install`/`update` 已弃用，退出 1 且不执行） | `init` 不再部署旧查看器 |
 
-命令的 JSON 输出和退出语义见 [cli-contract.md](skills/project-self-memory/references/cli-contract.md)。新写入正文必须单行（宿主按内置 STE 表达契约改写，CLI 校验；历史多行记录保持可读），错误带 `PSM_CONTRACT` 前缀；`MemorySession` 首次召回超过 37,000 估算 token 时发非阻断提醒。规则见 [expression-contract.md](skills/project-self-memory/references/expression-contract.md) 与 [memory-format.md](skills/project-self-memory/references/memory-format.md)。
+命令的 JSON 输出和退出语义见 [cli-contract.md](skills/psm/references/cli-contract.md)。新写入正文必须单行（宿主按内置 STE 表达契约改写，CLI 校验；历史多行记录保持可读），错误带 `PSM_CONTRACT` 前缀；`MemorySession` 首次召回超过 37,000 估算 token 时发非阻断提醒。规则见 [expression-contract.md](skills/psm/references/expression-contract.md) 与 [memory-format.md](skills/psm/references/memory-format.md)。
 
-标签按项目自身的分类标准读取时派生，每条最多 8 个；缺少或空白 `tags.json` 仍识别正文行首 `[key=value]` / `[key=v1,v2]`，损坏则全部标签关闭并报告 warning，不阻断其他功能。标签参与显式筛选（`read --tag`）与只读归因观测，**不参与检索 rank 排序**；显式标签筛选会排除未匹配记录。格式与规则见 [memory-format.md](skills/project-self-memory/references/memory-format.md)。
+标签按项目自身的分类标准读取时派生，每条最多 8 个；缺少或空白 `tags.json` 仍识别正文行首 `[key=value]` / `[key=v1,v2]`，损坏则全部标签关闭并报告 warning，不阻断其他功能。标签参与显式筛选（`read --tag`）与只读归因观测，**不参与检索 rank 排序**；显式标签筛选会排除未匹配记录。格式与规则见 [memory-format.md](skills/psm/references/memory-format.md)。
 
 </details>
 
@@ -1072,7 +1072,7 @@ node <skill-path>/runtime-dist/psm-cli.js tags set 0001 --add component:api --re
 node <skill-path>/runtime-dist/psm-cli.js preview
 ```
 
-输出带 `#token=` 的本机地址；只监听 127.0.0.1；令牌只在进程与页面内存中；默认自动用系统默认浏览器打开（`--no-open` 可禁止）。写入带备份、原子替换与乐观并发，与 CLI 共用同一套锁与存储核心。暂存区可查看、编辑并入、丢弃、清理。详见 [runtime.md](skills/project-self-memory/references/runtime.md) 与 [viewer.md](skills/project-self-memory/references/viewer.md)。
+输出带 `#token=` 的本机地址；只监听 127.0.0.1；令牌只在进程与页面内存中；默认自动用系统默认浏览器打开（`--no-open` 可禁止）。写入带备份、原子替换与乐观并发，与 CLI 共用同一套锁与存储核心。暂存区可查看、编辑并入、丢弃、清理。详见 [runtime.md](skills/psm/references/runtime.md) 与 [viewer.md](skills/psm/references/viewer.md)。
 
 | 预览参数 / 环境变量 | 说明 | 默认值 |
 |------|------|--------|
@@ -1090,7 +1090,7 @@ node <skill-path>/runtime-dist/psm-cli.js runtime update
 
 不复制 skill 指令、参考文档、源码模块或测试；已有旧独立查看器 `view-memoery.js` 保留原样、仍可自行运行，新版不再部署或升级它。
 
-详情见 [README.md](skills/project-self-memory/README.md)。日常操作见[离线 HTML 使用手册](skills/project-self-memory/manual.html)；早期 Codex 教学材料见[使用指南](docs/teach/project-self-memory/lessons/0001-psm-usage-guide.html)。
+详情见 [README.md](skills/psm/README.md)。日常操作见[离线 HTML 使用手册](skills/psm/manual.html)；早期 Codex 教学材料见[使用指南](docs/teach/project-self-memory/lessons/0001-psm-usage-guide.html)。
 
 ---
 

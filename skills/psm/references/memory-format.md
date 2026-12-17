@@ -65,4 +65,4 @@
 - JSON/结构非法、非法标签、超出大小限制（1 MiB）或读取失败：全部标签关闭（包括内置规则），返回 `kind: "tags"`、`impact: "warning"` 的诊断；记忆读写、评分与自动任务继续按既有规则工作。通过 `diagnose`、`tags show`/`stats` 或查看器快照查看原因。
 - 读取、建议与统计不写盘。人工先审阅提案，再通过已授权的 `tags apply` 或 `tags set` 修改分类标准；不直接编辑活动 `tags.json`。计划文件可以人工编辑，格式为上面的完整 taxonomy 对象。
 - 写入共用 `memory.lock`，已有文件在替换前备份到 `backups/tags-<UUID>.json` 并校验，再原子替换；字节相同不备份、不替换，拒绝替换符号链接。首次创建没有旧文件可备份。`memory.md` 与 `evidence.jsonl` 不受该写入影响。
-- `group` 的解析、序列化与哈希语义保持不变，不自动迁移或删除旧分组；详见 [grouping-rules.md](grouping-rules.md)。命令参数仅在[根 README](../../../README.md#project-self-memory)维护，输出契约见 [cli-contract.md](cli-contract.md)。
+- `group` 的解析、序列化与哈希语义保持不变，不自动迁移或删除旧分组；详见 [grouping-rules.md](grouping-rules.md)。命令参数仅在[根 README](../../../README.md#psm)维护，输出契约见 [cli-contract.md](cli-contract.md)。
