@@ -7,6 +7,7 @@
 | 命令族 | 命令 |
 |---|---|
 | 初始化 | `init`, `validate`, `diagnose` |
+| 库状态 | `library-status` |
 | 读取 | `read`, `catalog`, `inspect` |
 | 主题标签 | `tags show`, `tags suggest`, `tags apply`, `tags set`, `tags stats` |
 | CRUD | `add`, `update`, `status`, `delete` |
@@ -17,6 +18,33 @@
 | 预览 | `preview` |
 | 项目运行时 | `runtime install`, `runtime status`, `runtime update` |
 | 旧查看器（已弃用） | `viewer status`（只读兼容）, `viewer install`, `viewer update`（退出 1，未执行） |
+
+## 库状态与门禁
+
+`library-status` 是只读命令，任何时候都可执行：只读取已存在的文件，不创建目录、不写文件、不补缺、不重置。输出 JSON：
+
+| 字段 | 说明 |
+|---|---|
+| `state` | `missing`（目录不存在或完全为空）/ `half_initialized` / `corrupt` / `valid` |
+| `label` | 状态中文名：缺库 / 半初始化 / 核心损坏 / 有效库 |
+| `writable` | 仅 `valid` 为 `true`；其余状态的写操作一律被拒绝 |
+| `failure_point` | 核心损坏时的失败点：配置 / 正文 / 证据账本 / 目录 |
+| `reasons` | 判定依据，逐条说明缺什么、坏在哪 |
+| `missing_files` | 缺少的必要文件（`config.yaml`、`memory.md`、`evidence.jsonl`） |
+| `unknown_entries` | 库目录里来源不明的条目 |
+| `tags_enabled` / `tags_diagnostics` | 标签是否可用与降级诊断；仅标签异常时 `tags_enabled` 为 `false`，不改变 `state` |
+| `notice` / `next_step` | 用户可见说明与下一步动作 |
+
+门禁行为：
+
+- 读路径按状态降级。缺库时 `read` 输出 `PSM_LIBRARY_MISSING: <notice>` 并退出 0——任务独立继续，不猜测历史结论。半初始化与核心损坏下 `read` 退出 1，给出只读诊断或失败点。`validate`、`catalog`、`inspect` 在非有效库上退出 1，不创建任何文件。
+- 写路径（`add`、`update`、`status`、`delete`、`score`、`merge`、`groups`、`legacy migrate`、`evidence`、`cache`、`config set`）在缺库、半初始化、损坏库上全部拒绝：退出 1，输出 `PSM_ERROR:` 并说明停用范围与接入方法。拒绝发生在任何落盘动作之前，不留部分提交。
+- 显式维护命令（`config set`、`config reset`、`config repair`）额外要求库已存在：它们不随命令顺带建库。
+- 写前复核：真正落盘的入口在写前重新判定状态。库在检查之后被替换或损坏时拒绝写入，正文与账本保持原样。
+- `init` 是显式接入手段：缺库时建库，半初始化时补齐缺失文件，核心损坏时拒绝，不重置。
+- `diagnose` 的 JSON 增加 `library_state` 与 `library_reasons`；`write_safe` 仅在库状态为 `valid` 且无其它错误时为 `true`。
+
+宿主（`MemorySession`）在每次任务开始时先跑一次 `library-status`：缺库时发一条 `library` audit 事件并关掉自动读、自动存、自动评分（任务继续），半初始化与核心损坏时同样停用并置 `failClosed`。payload 上的 `library` 字段携带本次探测到的状态。宿主接入细节见 [reference-host.md](reference-host.md)。
 
 ## cache 暂存区（自动流程的唯一去处）
 

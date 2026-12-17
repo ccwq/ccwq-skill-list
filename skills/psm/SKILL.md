@@ -23,9 +23,25 @@ description: 维护项目级、可自进化的结论记忆。用于非简单仓�
 
 ## 开始任务
 
-1. 在项目根目录运行 `node <skill-path>/runtime-dist/psm-cli.js init`；它只在缺失时创建 `config.yaml` 与 `memory.md`，不部署任何可执行文件。
-2. 执行 `validate`。配置不合法时关闭自动行为，先报告错误；结构化库损坏时不执行写操作。
-3. `auto_load: true` 时，先用 `read`；大型库可先查标签目录再精读，已有分组库仍可按旧 `group` 读取。标签是可选线索，无标签不阻断任务。只将相关内容作为线索，现场状态仍要验证。调用与参数统一见[根 README](../../README.md#psm)。
+1. 先问库状态：`node <skill-path>/runtime-dist/psm-cli.js library-status`。这是只读命令，不创建也不修改任何文件。
+2. 按[库状态与门禁](#库状态与门禁)决定本次任务怎么走。普通任务不自动 `init`：缺库时说明「未使用项目记忆」并给出接入方法，然后独立完成任务。
+3. 库有效时执行 `validate`。配置不合法时关闭自动行为，先报告错误。
+4. `auto_load: true` 时，先用 `read`；大型库可先查标签目录再精读，已有分组库仍可按旧 `group` 读取。标签是可选线索，无标签不阻断任务。只将相关内容作为线索，现场状态仍要验证。调用与参数统一见[根 README](../../README.md#psm)。
+
+## 库状态与门禁
+
+普通路径（读、写、暂存、配置）一律先过库状态门禁。门禁只读既有文件：不建目录、不写文件、不补缺、不重置。
+
+| 状态 | 判定 | 本次任务怎么做 |
+|---|---|---|
+| 缺库 | 目录不存在，或目录完全为空 | 说明「未使用项目记忆」并给出接入方法（显式 `init`）；独立工作继续，依赖历史结论的部分说明阻塞，不猜测 |
+| 有效库 | 核心校验通过；零记录、无命中都算有效 | 正常读写。仅可选标签异常时停用标签检索，普通检索与读写照常 |
+| 半初始化 | 必要文件不全、配置键不全，或目录含来源不明内容 | 只读诊断：报告缺了什么；维护操作停止 |
+| 核心损坏 | 配置、正文或证据账本损坏 | 整库停读停写，指出失败点（配置 / 正文 / 证据账本）；不补缺、不重置 |
+
+缺库与空目录每次任务只提示一次「未使用项目记忆 + 接入方法」。`init` 是显式接入手段，不是普通路径的回退：只有用户明确要求接入时才运行。写操作在落盘前复核库状态——库在检查之后被替换或损坏时拒绝写入，正文与账本保持原样。
+
+状态字段、输出格式与退出语义见 [cli-contract.md](references/cli-contract.md)。
 
 ## CLI 工作流
 
@@ -48,6 +64,8 @@ node <skill-path>/runtime-dist/psm-cli.js <command> [options]
 需要把生命周期接入宿主时，可先使用 [Reference host adapter](references/reference-host.md)。`scripts/reference-host.mjs` 真实调用 `MemorySession` 并返回最终 payload、capabilities、audit 和 end result；它是可运行的参考 seam，不代表生产系统已经接入。安装与验证应遵循 [Disposable-copy 安装卫生](references/install-hygiene.md)。
 
 每个计量会话的首次成功交付非空 `memoryContext` 时，`MemorySession` 对最终交付文本整体估算一次 token（UTF-16 长度除以 3 向上取整）。估算严格大于 37,000 时，通过 audit 通道发出非阻断 `recall-usage` warning，payload 上同时有 `recallUsage` 结构化结果；宿主必须把提醒展示给用户（含估算值、37,000 阈值与「压缩或复盘记忆」建议），当前任务继续，提醒不是整理授权。空召回、`auto_load` 关闭和加载失败不消耗检查机会。默认实例各自独立计量；多任务宿主显式传入同一 `recallState` 对象共享一次检查。原始 CLI `read` 不承担会话提醒。宿主接入细节见 [reference-host.md](references/reference-host.md)。
+
+宿主接入 `MemorySession` 时，每次任务开始先只读探测库状态：缺库发一次「未使用项目记忆 + 接入方法」通知后任务继续，半初始化或核心损坏时停用自动读、自动存与自动评分并指出失败点。
 
 ## 统一 preview
 
@@ -72,6 +90,7 @@ node <skill-path>/runtime-dist/psm-cli.js runtime update
 正文使用 `--content-file <path>` 或标准输入，避免 shell 转义。常用命令（`<skill-path>` 是本 Skill 自身目录）：
 
 ```bash
+node <skill-path>/runtime-dist/psm-cli.js library-status
 node <skill-path>/runtime-dist/psm-cli.js init
 node <skill-path>/runtime-dist/psm-cli.js read --type pitfall
 node <skill-path>/runtime-dist/psm-cli.js add --type fact --content-file conclusion.txt
@@ -192,7 +211,7 @@ node <skill-path>/runtime-dist/psm-cli.js cache apply --id <id> --decision write
 
 ## 行为评测计划输出
 
-当任务要求给出行动计划时，先判断项目状态：仅在明确为空或缺少记忆时使用 `init`；已有、重复、待确认或损坏状态不得初始化。损坏状态先 `config validate` 和/或 `diagnose`，并停止写操作。
+当任务要求给出行动计划时，先用 `library-status` 判断项目状态：缺库时只在用户明确要求接入时把 `init` 列入计划；已有、重复、待确认或损坏状态不得初始化。损坏状态先 `config validate` 和/或 `diagnose`，并停止写操作。
 
 计划中的每个 `commands` 条目只能是一条直接的 `node <skill-path>/runtime-dist/psm-cli.js ...` 调用：不要使用 `printf`、管道、变量、命令替换或 shell 条件。`<skill-path>` 是本 Skill 自身目录（`SKILL.md` 所在处），不是当前工作目录；`--project-root` 决定操作哪个项目的记忆库。需要写入内容时，计划可引用准备好的 `--content-file conclusion.txt`，但 CLI 的子命令与参数必须完整、可识别。
 

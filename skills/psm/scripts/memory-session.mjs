@@ -125,6 +125,8 @@ export class MemorySession {
     this.legacyPositiveEvidence = new Set();
     this.taskId = null;
     this.policy = null;
+    // 库状态：每次任务开始时只读探测一次，供宿主决定是否继续记忆自动化。
+    this.library = null;
     this.started = false;
     this.ended = false;
   }
@@ -140,6 +142,35 @@ export class MemorySession {
     this.auditEvents.push(event);
     if (this.onAudit) this.onAudit(Object.freeze({ ...event }));
     return event;
+  }
+
+  /**
+   * 只读库状态探测。普通路径不得隐式建库或修库，因此宿主在任务开始时先问一次
+   * 库状态，再决定是否继续记忆自动化。探测只读：不创建、不修改任何文件。
+   */
+  probeLibrary() {
+    try {
+      const result = this.runCli({ node: this.node, cliPath: this.cliPath, projectRoot: this.projectRoot, args: ['library-status'] });
+      const parsed = JSON.parse(result.stdout);
+      if (!isObject(parsed) || typeof parsed.state !== 'string') throw new Error('库状态输出无法解析');
+      return {
+        state: parsed.state,
+        label: String(parsed.label || parsed.state),
+        writable: parsed.writable === true,
+        failure_point: parsed.failure_point ?? null,
+        reasons: Array.isArray(parsed.reasons) ? parsed.reasons.map((x) => String(x)) : [],
+        notice: String(parsed.notice || ''),
+        next_step: String(parsed.next_step || ''),
+      };
+    } catch (error) {
+      // 连状态都读不到时按「不可用」处理：不猜、不建库、不修复。
+      return {
+        state: 'unknown', label: '状态未知', writable: false, failure_point: null,
+        reasons: [String((error && error.message) || error)],
+        notice: `记忆库状态不可读：${(error && error.message) || error}`,
+        next_step: '请用 diagnose 查看失败点。',
+      };
+    }
   }
 
   resolvePolicy(taskOverrides, taskRetrieval, maintenance = false) {
@@ -185,7 +216,36 @@ export class MemorySession {
     const taskRetrieval = task.retrieval || task.retrievalPolicy || (Object.keys(inlineRetrieval).length ? inlineRetrieval : undefined);
     const taskContext = task.context || task.task || task.taskContext || task.currentTask || task.query || task;
     this.taskId = String(task.task_id || task.taskId || task.id || `task-${stableId(taskContext)}`);
-    this.policy = Object.freeze(this.resolvePolicy(taskOverrides, taskRetrieval, task.maintenance === true || task.purpose === 'maintenance'));
+    // 库状态先于策略解析：缺库时没有可解析的配置，也不该被当成「策略解析失败」。
+    const library = this.probeLibrary();
+    this.library = library;
+    const libraryMissing = library.state === 'missing';
+    if (libraryMissing) {
+      // 缺库：每个任务只提示一次「未使用项目记忆 + 接入方法」；维护操作停止，
+      // 任务本身继续独立进行，不猜测历史结论。
+      this.emit('library', false, 'library-missing', {
+        library_state: library.state, label: library.label, writable: false,
+        failure_point: null, reasons: library.reasons,
+        notice: library.notice, next_step: library.next_step,
+      });
+      this.policy = Object.freeze({
+        auto_load: false, auto_save: false, auto_rate: false,
+        retrieval: normaliseRetrievalOptions({ ...DEFAULT_RETRIEVAL, ...this.retrievalOverrides }, 'retrieval'),
+        failClosed: false,
+      });
+    } else {
+      this.policy = Object.freeze(this.resolvePolicy(taskOverrides, taskRetrieval, task.maintenance === true || task.purpose === 'maintenance'));
+      if (library.state !== 'valid') {
+        // 半初始化或核心损坏：整库停读停写并指出失败点；不补缺、不重置。
+        this.emit('library', false, `library-${library.state}`, {
+          library_state: library.state, label: library.label, writable: false,
+          failure_point: library.failure_point, reasons: library.reasons,
+          notice: library.notice, next_step: library.next_step,
+        });
+        this.policy = Object.freeze({ ...this.policy, auto_load: false, auto_save: false, auto_rate: false, failClosed: true });
+      }
+    }
+    const blockedReason = this.policy.failClosed ? 'fail-closed' : (libraryMissing ? 'library-missing' : 'policy-disabled');
     let records = [];
     let selection = selectMemoryContext([], { ...DEFAULT_RETRIEVAL, ...(this.policy.retrieval || {}), load_mode: 'off' }, taskContext);
     const hasAutomaticHook = this.policy.auto_load || this.policy.auto_save || this.policy.auto_rate;
@@ -238,6 +298,8 @@ export class MemorySession {
       selectionAudit: selection.audit,
       capabilities,
       policy: this.policy,
+      // 库状态随 payload 交付：宿主据此向用户说明「未使用项目记忆」或失败点。
+      library: Object.freeze({ ...library }),
     };
     // 首次实际使用检查：只在成功交付非空上下文时消耗。空召回、关闭加载与
     // 加载失败都不进入这里（records 为空或 auto_load 关闭）。共享状态让

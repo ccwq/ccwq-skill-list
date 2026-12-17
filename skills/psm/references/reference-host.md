@@ -15,6 +15,16 @@ node scripts/reference-host.mjs --project-root C:\path\to\project --auto-load
 
 `MemorySession.endTask()` 返回 `end.cache`。当 `status` 为 `staged` 时，候选已进入 cache，但尚未写入记忆库或 evidence ledger；宿主必须展示 `total`、`added`、`rated` 和 `next_action`。用户确认后，使用 `cache apply` 逐条处理。`noop` 表示本次有暂存尝试，但没有新的 pending 候选；`empty` 表示没有候选输入；`disabled` 表示自动保存和自动评分均已关闭。
 
+## 库状态探测
+
+`MemorySession.beginTask()` 先只读探测一次库状态（等价于跑一次 `library-status`），再解析自动行为策略。探测只读取已存在的文件：不建目录、不写文件、不补缺、不重置。
+
+- 缺库（目录不存在或完全为空）：发出一次 `action: "library"`、`outcome: "library-missing"` 的 audit 事件，携带 `library_state`、`notice`（未使用项目记忆）与 `next_step`（接入方法）。本次任务关掉自动读、自动存、自动评分，但**任务继续独立进行**——宿主不因缺库中断业务，也不得据此猜测历史结论。
+- 半初始化或核心损坏：发出 `action: "library"`、`outcome: "library-half_initialized"` 或 `library-corrupt` 的事件，携带 `failure_point`（配置 / 正文 / 证据账本）与 `reasons`；同时把 `policy.failClosed` 置为 `true`，停用自动读、自动存、自动评分。
+- 有效库（含零记录、无命中）：正常按 `config.yaml` 与任务/会话覆盖解析策略，不发 `library` 事件。
+
+payload 上的 `library` 字段携带本次探测到的状态（`state`、`label`、`writable`、`failure_point`、`reasons`、`notice`、`next_step`），供宿主向用户说明当前是否在使用项目记忆。
+
 ## 计量会话与首次召回提醒
 
 **单任务实例 ≠ 计量会话。** 宿主为每个任务新建 `MemorySession` 且不共享状态时，每个实例都是独立计量会话：每个任务的首次非空召回都会各自执行一次检查。需要「整个宿主会话只提醒一次」的多任务宿主，必须显式把同一个 `recallState` 对象传给每个实例的 `constructor`（`new MemorySession({ recallState, ... })`）；该状态只承载首次检查结果（`checked`/`estimated_tokens`/`exceeded`），不承载任务权限、候选或评分证据。不要以相同 task_id、项目路径或哈希推断会话连续性，也不要跨进程持久化该状态。
