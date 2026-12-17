@@ -80,7 +80,7 @@ npx -y skills add https://github.com/ccwq/ccwq-skill-list --agent claude-code --
 | `pro-grilling` | 手动逐层厘清复杂决策，在共同理解前保持只读 | [速查](#pro-grilling) · [SKILL](skills/pro-grilling/SKILL.md) |
 | `progressive-doc` | 用渐进式披露结构创建、改写或审查中文技术文章 | [速查](#progressive-doc) · [SKILL](skills/progressive-doc/SKILL.md) |
 | `prompt-refine` | 仅显式调用的提示词优化器：语义去重、分层归并、结构重构与深度文言凝练，默认保义，支持 `--l1/--l2/--l3/--l-full` 分级输出 | [速查](#prompt-refine) · [SKILL](skills/prompt-refine/SKILL.md) |
-| `psm` | 维护项目级结论记忆，支持逐问策展、评分、候选逐条入库、结论暂存、可选派生多标签与 legacy 迁移；附自包含单文件 CLI、统一 Web 预览与离线使用手册 | [速查](#psm) · [README](skills/psm/README.md) · [手册](skills/psm/manual.html) |
+| `psm` | 维护项目级结论记忆，支持逐问策展、评分、候选逐条入库、显式接入 `--setup`、可选派生多标签与 legacy 迁移；附自包含单文件 CLI、统一 Web 预览与离线使用手册 | [速查](#psm) · [README](skills/psm/README.md) · [手册](skills/psm/manual.html) |
 | `rd-mode` | 远程开发模式规则，统一通过 `abc` 命令操作 host 浏览器 | [速查](#rd-mode) · [README](skills/rd-mode/README.md) |
 | `reptlite` | 显式调用的轻量任务简报：周期简报、立即简报与状态查询，含耗时与子 Agent 状态 | [速查](#reptlite) · [SKILL](skills/reptlite/SKILL.md) |
 | `skill-to-prompt` | 把技能源文提炼为文言式执行提示词，删除低频分支并以 `agent-skill` 标签封装 | [速查](#skill-to-prompt) · [SKILL](skills/skill-to-prompt/SKILL.md) |
@@ -976,32 +976,35 @@ $progressive-doc 审查这篇事故复盘，标出证据缺口和未核验论断
 任务结束后，只保存经过验证且可以复用的结论。记录范围包括事实、长期决策和避坑经验。
 
 ```text
+$psm --setup
 $psm -g
 $psm -r
 $psm -t
-$psm -c
-$psm -a
-$psm -a -c
 $psm -g -r
 $psm -l
+$psm --no-load <正文>
+$psm -- -x 报错
 ```
 
-Codex 用 `$` 前缀显式调用；Claude Code 用 `/` 前缀（`/psm -c`）。自然语言请求同样生效。
+Codex 用 `$` 前缀显式调用；Claude Code 用 `/` 前缀（`/psm --setup`）。自然语言请求同样生效。
+
+`/psm`（或只有空白）显示帮助，可只读检查库，不召回、不启动任务。只解析任务正文之前的开关：首个普通词起均为任务正文（`/psm 解释 --setup` 是任务）；独立 `--` 后必须有非空正文（`/psm -- -x 报错`）。未知开关、非法组合与旧暂存开关在选项位置整次报停，不执行附带任务、不写入。项目规则触发的非简单任务走同一任务路径，不因没有斜杠参数进入帮助。
 
 普通任务不自动接入记忆库：项目还没有记忆库时，任务说明「未使用项目记忆」并给出接入方法（显式 `init`），本次任务独立继续，不猜测历史结论；库损坏时整库停读停写，只报告失败点。
 
 | 参数 | 说明 | 默认值 |
 |------|------|--------|
-| `-g` / `--grilling` | 逐问盘点新增、修订、合并、冲突和迁移候选 | 显式调用或自然语言要求盘点时进入 |
-| `-r` / `--rate` | 讨论本会话实际使用、有结果且尚未评分的记录 | 每条每会话最多评分一次 |
-| `-t` / `--trim` | 清理负分占优的记录；可保留、修订、设为 review/disabled 或删除 | 只处理 `positive - negative < 0` 或 `negative >= 3 && negative >= positive` |
-| `-c` / `--cache-write` | 处理自动暂存区（cache）里的待处理候选，逐条决定入库或丢弃 | 显式调用时进入；候选入库的唯一入口 |
-| `-a` / `--stage-candidate` | 把本次会话的结论逐条暂存进 cache（`cache add`），记忆库保持不变 | 显式调用或自然语言要求「先攒起来」时进入；本次任务收尾时按 `auto_save` 自动暂存 |
-| `-a -c` | 先暂存本次会话的候选，再逐条处理暂存区 | 一次调用里连用，暂存完立即处理 |
-| `-g -r` / `-r -g` | 组合策展与评分，共享讨论进度 | 参数顺序不影响进度 |
-| `-l` / `--load` | 显式读取：小库直接读，大库先查目录再按分组精读 | `auto_load: true` 时自动读取 |
-| `--no-load` / `--no-save` / `--no-rate` | 仅本次任务关掉自动读、自动存或自动评分 | 任务级覆盖优先于会话级与配置 |
-| `--no-load-session` / `--no-save-session` / `--no-rate-session` | 本次会话内持续关掉对应自动行为 | 本次任务收尾后失效 |
+| `/psm`（无参数或只有空白） | 精炼介绍能力、参数和用法；可只读检查库；缺库提示 `/psm --setup` | 不召回、不启动任务 |
+| `--setup` | 显式接入：预检、双入口安装、建库、写根规则 | 必须单用，不带正文；带其他开关或正文时整次拒绝 |
+| `-g` / `--grilling` | 逐问盘点新增、修订、合并、冲突和迁移候选 | 单用，不带正文 |
+| `-r` / `--rate` | 讨论本会话实际使用、有结果且尚未评分的记录 | 单用，不带正文；每条每会话最多评分一次 |
+| `-t` / `--trim` | 清理负分占优的记录；可保留、修订、设为 review/disabled 或删除 | 单用，不带正文；只处理 `positive - negative < 0` 或 `negative >= 3 && negative >= positive` |
+| `-g -r` / `-r -g` | 组合策展与评分，共享讨论进度 | 唯一允许的维护组合，顺序不限 |
+| `-l` / `--load` | 显式读取：小库直接读，大库先查目录再按分组精读 | 单用，不带正文 |
+| `--no-load` / `--no-save` / `--no-rate` | 仅本次任务关掉自动读、自动存或自动评分 | 可叠加，必须接任务正文；`--no-load` 跳过启动库探测、缺库提示和自动 Wiki 召回，不跳过项目必读规则，收尾需要库时再查 |
+| `--no-load-session` / `--no-save-session` / `--no-rate-session` | 本次会话内持续关掉对应自动行为 | 可叠加，不带正文，持续至会话结束；任务级与会话级作用期不混用 |
+
+已停用的暂存开关：`-a` / `--stage-candidate`、`-c` / `--cache-write`（含旧组合 `-a -c`）在选项位置出现即整次报停；不转换成任务或直接写入。收尾自动暂存与 `cache apply` 落库流程本身保留，不受影响。
 
 讨论量默认预计约 3 轮、复杂时可展开；以结论和具体操作授权为准，详见 [讨论轮次与结束条件](skills/psm/SKILL.md#讨论轮次与结束条件)。
 

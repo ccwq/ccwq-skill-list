@@ -126,7 +126,9 @@ export class MemorySession {
     this.taskId = null;
     this.policy = null;
     // 库状态：每次任务开始时只读探测一次，供宿主决定是否继续记忆自动化。
+    // --no-load / --no-load-session 跳过启动探测，改在收尾需要库时补查。
     this.library = null;
+    this.probeSkipped = false;
     this.started = false;
     this.ended = false;
   }
@@ -216,10 +218,29 @@ export class MemorySession {
     const taskRetrieval = task.retrieval || task.retrievalPolicy || (Object.keys(inlineRetrieval).length ? inlineRetrieval : undefined);
     const taskContext = task.context || task.task || task.taskContext || task.currentTask || task.query || task;
     this.taskId = String(task.task_id || task.taskId || task.id || `task-${stableId(taskContext)}`);
+    const explicitTask = normaliseOverrides(taskOverrides, 'taskOverrides');
+    // 任务级或会话级显式关闭加载（--no-load / --no-load-session）压过 config，
+    // 无需读库即可判定：跳过启动库探测、缺库提示与自动召回；
+    // 收尾需要库时再查（见 endTask）。
+    const loadDisabled = explicitTask.auto_load === false || this.sessionOverrides.auto_load === false;
+    let library = null;
+    let libraryMissing = false;
+    if (loadDisabled) {
+      this.probeSkipped = true;
+      this.policy = Object.freeze({
+        ...DEFAULT_POLICY, ...this.sessionOverrides, ...explicitTask,
+        retrieval: normaliseRetrievalOptions({
+          ...DEFAULT_RETRIEVAL,
+          ...this.retrievalOverrides,
+          ...retrievalOverrides(taskRetrieval, 'taskRetrieval'),
+        }, 'retrieval'),
+        failClosed: false,
+      });
+    } else {
     // 库状态先于策略解析：缺库时没有可解析的配置，也不该被当成「策略解析失败」。
-    const library = this.probeLibrary();
+    library = this.probeLibrary();
     this.library = library;
-    const libraryMissing = library.state === 'missing';
+    libraryMissing = library.state === 'missing';
     if (libraryMissing) {
       // 缺库：每个任务只提示一次「未使用项目记忆 + 接入方法」；维护操作停止，
       // 任务本身继续独立进行，不猜测历史结论。
@@ -234,7 +255,7 @@ export class MemorySession {
         failClosed: false,
       });
     } else {
-      this.policy = Object.freeze(this.resolvePolicy(taskOverrides, taskRetrieval, task.maintenance === true || task.purpose === 'maintenance'));
+      this.policy = Object.freeze(this.resolvePolicy(explicitTask, taskRetrieval, task.maintenance === true || task.purpose === 'maintenance'));
       if (library.state !== 'valid') {
         // 半初始化或核心损坏：整库停读停写并指出失败点；不补缺、不重置。
         this.emit('library', false, `library-${library.state}`, {
@@ -245,11 +266,12 @@ export class MemorySession {
         this.policy = Object.freeze({ ...this.policy, auto_load: false, auto_save: false, auto_rate: false, failClosed: true });
       }
     }
+    }
     const blockedReason = this.policy.failClosed ? 'fail-closed' : (libraryMissing ? 'library-missing' : 'policy-disabled');
     let records = [];
     let selection = selectMemoryContext([], { ...DEFAULT_RETRIEVAL, ...(this.policy.retrieval || {}), load_mode: 'off' }, taskContext);
     const hasAutomaticHook = this.policy.auto_load || this.policy.auto_save || this.policy.auto_rate;
-    if (hasAutomaticHook) {
+    if (hasAutomaticHook && !this.probeSkipped) {
       try {
         // Host-owned read-only safety gate. The host must also avoid granting
         // shell/filesystem access to the Agent; this seam only returns memory.
@@ -298,8 +320,9 @@ export class MemorySession {
       selectionAudit: selection.audit,
       capabilities,
       policy: this.policy,
-      // 库状态随 payload 交付：宿主据此向用户说明「未使用项目记忆」或失败点。
-      library: Object.freeze({ ...library }),
+      // 库状态随 payload 交付：宿主据此向用户说明「未使用项目记忆」或失败点；
+      // --no-load 跳过启动探测时为 null，宿主不得凭空声称库状态。
+      library: this.library ? Object.freeze({ ...this.library }) : null,
     };
     // 首次实际使用检查：只在成功交付非空上下文时消耗。空召回、关闭加载与
     // 加载失败都不进入这里（records 为空或 auto_load 关闭）。共享状态让
@@ -396,6 +419,20 @@ export class MemorySession {
     // Agent self-reported evidence is intentionally ignored for auto-rating.
     const evidence = Array.isArray(input.evidence) ? input.evidence : [];
     for (const item of evidence) this.recordEvidence(item, { hostProvided: true });
+    // --no-load 任务收尾需要库时再查：保存或评分仍启用时补一次库探测；
+    // 库仍缺失或损坏则停用写路径，不尝试 cache 写入。
+    if (this.probeSkipped && (this.policy.auto_save || this.policy.auto_rate)) {
+      const library = this.probeLibrary();
+      this.library = library;
+      if (library.state !== 'valid') {
+        this.emit('library', false, `library-${library.state}`, {
+          library_state: library.state, label: library.label, writable: false,
+          failure_point: library.failure_point, reasons: library.reasons,
+          notice: library.notice, next_step: library.next_step,
+        });
+        this.policy = Object.freeze({ ...this.policy, auto_save: false, auto_rate: false, failClosed: true });
+      }
+    }
     this.ended = true;
     if (!this.policy.auto_save) {
       this.emit('save', false, this.policy.failClosed ? 'fail-closed' : 'policy-disabled', { status: 'disabled' });

@@ -1,6 +1,6 @@
 ---
 name: psm
-argument-hint: "[-g] [-r] [-t] [-c] [-a] [-l] [--no-load] [--no-save] [--no-rate]"
+argument-hint: "[--setup] [-g] [-r] [-t] [-l] [--no-load <body>] [--no-save <body>] [--no-rate <body>] [--no-load-session] [--no-save-session] [--no-rate-session] [body]"
 description: 维护项目级、可自进化的结论记忆。用于非简单仓库调查、诊断、实现、验证、维护或确定长期项目决策；开始时加载相关记忆，结束时用 CLI 保存已验证、可复用的事实、约束、决策和避坑。用户要求盘点经验时进入逐问 Grilling，要求整理或清理时进入 Trim。
 ---
 
@@ -21,12 +21,28 @@ description: 维护项目级、可自进化的结论记忆。用于非简单仓�
 
 不要在当前项目里找 `psm-cli.js`，也不要把「项目里没有 skill 目录」当成工具不可用的证据。skill 安装位置与项目记忆库位置互相独立：读取或维护某个项目的记忆不需要在那个项目里再装一份 skill。
 
+## 入口分流
+
+先解析完整的开关前缀，校验组合后才执行；首个普通词起均为任务正文，不扫描正文中的开关。独立 `--` 终止前缀解析，后面必须有非空正文（`/psm -- -x 报错` 把 `-x 报错` 作为任务）。连字符开头的正文提示用 `--`。解析结果：
+
+| 输入 | 行为 |
+| --- | --- |
+| `/psm` 或只有空白 | 精炼介绍能力、参数和用法；可只读检查，缺库提示 `/psm --setup`。不召回、不启动任务。 |
+| 正文（含项目规则触发的非简单任务） | 把正文作为任务执行，按需使用项目经验；正文里的开关样词不参与解析。 |
+| `--setup` | 仅显式接入；带正文或其他开关时整次拒绝，提示分开调用。 |
+| `-g` / `--grilling`、`-r` / `--rate`、`-t` / `--trim`、`-l` / `--load` | 盘点、评分、清理、显式读取。只允许盘点与评分组合，顺序不限；均不带正文。 |
+| `--no-load`、`--no-save`、`--no-rate` | 可叠加，必须接任务正文；只关闭本次对应自动行为。`--no-load` 跳过启动时库探测、缺库提示和自动 Wiki 召回，不跳过项目必读规则；收尾需要库时再查。 |
+| `--no-load-session`、`--no-save-session`、`--no-rate-session` | 同类可叠加，单独设置，不带正文，持续至会话结束；两种作用期不混用。 |
+| `-a` / `--stage-candidate`、`-c` / `--cache-write` | 暂存入口已停用，含旧组合；整次报停，不转换成任务或写入。 |
+| 未知开关、非法组合或缺正文 | 提示纠错或用法，整次不执行。 |
+
 ## 开始任务
 
-1. 先问库状态：`node <skill-path>/runtime-dist/psm-cli.js library-status`。这是只读命令，不创建也不修改任何文件。
-2. 按[库状态与门禁](#库状态与门禁)决定本次任务怎么走。普通任务不自动 `init`：缺库时说明「未使用项目记忆」并给出接入方法，然后独立完成任务。
-3. 库有效时执行 `validate`。配置不合法时关闭自动行为，先报告错误。
-4. `auto_load: true` 时，先用 `read`；大型库可先查标签目录再精读，已有分组库仍可按旧 `group` 读取。标签是可选线索，无标签不阻断任务。只将相关内容作为线索，现场状态仍要验证。调用与参数统一见[根 README](../../README.md#psm)。
+1. 先分流：本 skill 经 `/psm`（或项目规则隐式触发）进入时，按[入口分流](#入口分流)先解析开关前缀并校验组合，再决定动作——帮助、拒绝与纯会话级设置不做库探测、不做召回；确认是任务路径后继续下列步骤。
+2. 再问库状态：`node <skill-path>/runtime-dist/psm-cli.js library-status`。这是只读命令，不创建也不修改任何文件。任务带 `--no-load`（或会话级 `--no-load-session` 生效）时跳过本步与下一步的自动读取；收尾需要库时再查。
+3. 按[库状态与门禁](#库状态与门禁)决定本次任务怎么走。普通任务不自动 `init`：缺库时说明「未使用项目记忆」并给出接入方法，然后独立完成任务。
+4. 库有效时执行 `validate`。配置不合法时关闭自动行为，先报告错误。
+5. `auto_load: true` 时，先用 `read`；大型库可先查标签目录再精读，已有分组库仍可按旧 `group` 读取。标签是可选线索，无标签不阻断任务。只将相关内容作为线索，现场状态仍要验证。调用与参数统一见[根 README](../../README.md#psm)。
 
 ## 库状态与门禁
 
@@ -62,6 +78,8 @@ node <skill-path>/runtime-dist/psm-cli.js <command> [options]
 ## Host adapter
 
 需要把生命周期接入宿主时，可先使用 [Reference host adapter](references/reference-host.md)。`scripts/reference-host.mjs` 真实调用 `MemorySession` 并返回最终 payload、capabilities、audit 和 end result；它是可运行的参考 seam，不代表生产系统已经接入。安装与验证应遵循 [Disposable-copy 安装卫生](references/install-hygiene.md)。
+
+宿主把 `/psm` 调用（含项目规则隐式触发）接入生命周期时，入口是 `scripts/psm-entry.mjs`：`runInvocation(raw, { projectRoot, sessionState })` 先分流后动作——help 与 refuse 路由零 CLI 调用，task 路由创建 `MemorySession` 并 `beginTask`，session 路由把会话级开关写入 `createSessionState()` 返回的宿主持有对象（同一对象跨任务传递，换新对象即新会话）；`implicit: true` 让无斜杠参数的项目规则触发走同一任务路径。原始参数只作为字符串值参与解析，不经 shell 拼接；CLI 调用一律走 runner 参数数组。
 
 每个计量会话的首次成功交付非空 `memoryContext` 时，`MemorySession` 对最终交付文本整体估算一次 token（UTF-16 长度除以 3 向上取整）。估算严格大于 37,000 时，通过 audit 通道发出非阻断 `recall-usage` warning，payload 上同时有 `recallUsage` 结构化结果；宿主必须把提醒展示给用户（含估算值、37,000 阈值与「压缩或复盘记忆」建议），当前任务继续，提醒不是整理授权。空召回、`auto_load` 关闭和加载失败不消耗检查机会。默认实例各自独立计量；多任务宿主显式传入同一 `recallState` 对象共享一次检查。原始 CLI `read` 不承担会话提醒。宿主接入细节见 [reference-host.md](references/reference-host.md)。
 
@@ -109,15 +127,15 @@ node <skill-path>/runtime-dist/psm-cli.js cache apply --id <id> --decision write
 
 自动保存仅限本次任务收尾时的全新、已验证、无冲突且不需要用户取舍的结论，收尾时机与暂存动作见[暂存候选](#暂存候选)。宿主接入 `MemorySession` 时，`auto_rate` 只能对有直接正向证据的记录执行一次 `+1`；可归因的失败暂存为 `-1` 候选，无法归因的结果不投票、留在会话里进入 `-r` 讨论。自动保存和自动评分的结果只报告为 `staged`，并返回 cache `event_id`；候选进入记忆库或 evidence ledger 前，必须执行 `cache apply`。提示词宿主下的收尾只暂存新增结论，见[暂存候选](#暂存候选)。
 
-**自动流程一律不得直接写入记忆库**，只能把候选暂存进 cache。原来的「自动流程不得修订、合并、删除、调分」由这条替代：修订、删除、评分候选现在可以暂存，写入则一律经 `-c` 确认。`config.yaml` 字段名与取值不变，仅语义改为「自动暂存到 cache」。
+**自动流程一律不得直接写入记忆库**，只能把候选暂存进 cache。原来的「自动流程不得修订、合并、删除、调分」由这条替代：修订、删除、评分候选现在可以暂存，写入则一律经 cache apply 确认。`config.yaml` 字段名与取值不变，仅语义改为「自动暂存到 cache」。
 
-`-l/--load` 是显式读取：小库可 `read`，大库先 `catalog` 后 `read --group`，无法可靠选择时读取全部 active 记录。任务级 `--no-load/--no-save/--no-rate` 高于会话级覆盖，高于 `config.yaml`，高于默认值；会话级覆盖使用 `--no-load-session/--no-save-session/--no-rate-session`，在本次任务收尾后或明确恢复时失效。明确自然语言要求同样有效。
+`-l/--load` 是显式读取：小库可 `read`，大库先 `catalog` 后 `read --group`，无法可靠选择时读取全部 active 记录。任务级 `--no-load/--no-save/--no-rate` 只作用本次任务；会话级 `--no-load-session/--no-save-session/--no-rate-session` 由宿主写入会话状态，跨任务保留，持续至会话结束（宿主换新会话状态）或用户明确恢复某项时失效。任务级优先于会话级，会话级高于 `config.yaml`，高于默认值；两种作用期不混用。明确自然语言要求同样有效。
 
 当前会话临时清单分两类：**落盘 cache 的候选类**（新增、修订、删除、待评分投票）与**只留内存的读取态**（已加载 refid、已声明的任务与会话覆盖）。前者跨会话保留，后者随目标切换或完成时清空。
 
 ## 暂存候选
 
-`-a/--stage-candidate` 把结论暂存进 cache：只写 cache，记忆库保持不变，落库仍由 `-c/--cache-write` 逐条确认。Codex 用 `$psm -a`，Claude Code 用 `/psm -a`；自然语言「把这次结论先攒起来」「暂存本次会话的候选」等同 `-a`。
+收尾自动暂存与直接 CLI `cache add` 把结论写进 cache：只写 cache，记忆库保持不变，落库由 `cache apply` 逐条确认。`-a`/`-c` 及其长写法已停用为显式入口（见[入口分流](#入口分流)），不再从命令行触发暂存或落库；收尾暂存与 `cache apply` 流程本身保留，自然语言请求也不再把它们当作可用开关。
 
 ### 何时收尾
 
@@ -125,14 +143,14 @@ node <skill-path>/runtime-dist/psm-cli.js cache apply --id <id> --decision write
 
 ### 暂存哪些
 
-`-a` 与收尾自动暂存共用同一套资格条件：全新、已验证、无冲突、无需用户取舍。
+收尾自动暂存共用一套资格条件：全新、已验证、无冲突、无需用户取舍。
 
 - **全新**：记忆库里还没有这条结论。
 - **已验证**：本次任务中有可核验的证据。
 - **无冲突**：不与现有记录矛盾，也不与本次会话的其他候选矛盾。
 - **无需用户取舍**：不需要用户在多个选项之间选择。
 
-`-a` 收集候选时，用户显式指定的内容优先；用户未指定时，取本次会话内满足上述条件的结论。
+收尾自动暂存收集候选时，用户显式指定的内容优先；用户未指定时，取本次会话内满足上述条件的结论。
 
 ### 怎么暂存
 
@@ -154,11 +172,11 @@ node <skill-path>/runtime-dist/psm-cli.js cache apply --id <id> --decision write
 
 ### 暂存之后
 
-向用户报告暂存条数、每条的 `event_id`，并说明结论尚未写入记忆库、落库用 `-c` 处理。没有可暂存的结论时直接说明，不制造候选、不请求空操作授权。
+向用户报告暂存条数、每条的 `event_id`，并说明结论尚未写入记忆库、落库经 cache apply 逐条确认。没有可暂存的结论时直接说明，不制造候选、不请求空操作授权。
 
-暂存不需要逐条授权：用户显式调用 `-a` 即已授权暂存，需要授权的是落库这一步。一次调用里连用 `-a -c` 时，先完成暂存，再进入 `-c` 的逐条处理。
+收尾自动暂存按既定资格条件执行，不需要逐条授权；需要授权的是落库这一步，经直接 CLI `cache apply` 逐条确认。
 
-提示词宿主（Codex、Claude Code）下，收尾自动暂存由 agent 自己在交付最终答复前执行，规则与资格条件同 `-a`，且只暂存 `--op add`——提示词宿主没有可直接归因的宿主证据，不产生投票候选。宿主接入 `MemorySession` 后，收尾暂存由 `endTask()` 承担。
+提示词宿主（Codex、Claude Code）下，收尾自动暂存由 agent 自己在交付最终答复前执行，资格条件同[暂存哪些](#暂存哪些)，且只暂存 `--op add`——提示词宿主没有可直接归因的宿主证据，不产生投票候选。宿主接入 `MemorySession` 后，收尾暂存由 `endTask()` 承担。
 
 ## 人工策展
 
@@ -168,9 +186,9 @@ node <skill-path>/runtime-dist/psm-cli.js cache apply --id <id> --decision write
 
 `-t/--trim`：只处理 `positive - negative < 0`，或 `negative >= 3 && negative >= positive` 的候选；可保留、修订、设为 review/disabled 或删除。策展判断详见 [curation-rules.md](references/curation-rules.md)。
 
-`-c/--cache-write`：处理 cache 里的待处理候选（含 `-a` 与收尾自动暂存放入的候选），是候选进入记忆库的唯一入口。
+cache 待处理候选（含收尾自动暂存放入的候选）由直接 CLI `cache apply` 逐条处理，是候选进入记忆库的唯一入口；`-c` 入口已停用（见[入口分流](#入口分流)）。
 
-### `-c` 的处理流程
+### cache apply 的处理流程
 
 1. **读取**：`cache list` 列出 pending 候选，按目标 refid 分组，含失效标记；同一记录的矛盾候选（`+1` 与 `-1` 并存、多条修改）聚成一组，独立新增每条一组，失效候选单独成组。
 2. **分批提问**：每批最多 4 组，按“第 n 问／预计约 total 问”标注。失效组展示「目标已变更：原基准 vs 现状」。
@@ -183,17 +201,17 @@ node <skill-path>/runtime-dist/psm-cli.js cache apply --id <id> --decision write
 
 没有候选时直接说明，不制造问题或请求空操作授权。中途中断时，已落库的已生效、未处理的留在 cache，下次继续。`cache prune` 清理已处理与已失效条目；`pending` 候选没有 TTL，不会自动过期。
 
-`-g`、`-r`、`-t` 不读取 cache；cache 只由 `-c` 处理，三者职责互不干扰。
+`-g`、`-r`、`-t` 不读取 cache；cache 只经 cache apply 处理，三者职责互不干扰。
 
 ### 讨论轮次与结束条件
 
-以下规则适用于人工 `-g`、`-r`、`-c` 及其组合，不改变自动保存和自动评分的既有边界。
+以下规则适用于人工 `-g`、`-r` 及其组合（cache 处理走直接 CLI `cache apply`，下同），不改变自动保存和自动评分的既有边界。
 
 - 默认按约 3 轮估计讨论量。问题复杂时，可以展开到 5–9 轮。轮数是预计预算，不是最低轮数或固定流程；结束条件优先于预计轮数。
 - 每轮只问一个当前最影响决策的问题，提供推荐、理由、代价和 TUI 式选项。使用“第 n 问／预计约 total 问”，根据回答更新 total。
 - 候选结论明确、关键分歧解决、授权范围清楚后，结束讨论。没有候选时直接说明，不制造问题或请求空操作授权。
 - 延长讨论时，说明剩余问题及其对决策的影响。预计超过 9 轮时，先汇总剩余事项，让用户选择继续、缩小范围或分批讨论，再按选择推进。
-- `-g`、`-r`、`-c` 及其组合共享问题编号、预计总数和未决事项，切换模式不重置进度。评分不固定安排在某一轮，由证据与授权是否充分决定。
+- `-g`、`-r` 及其组合共享问题编号、预计总数和未决事项，切换模式不重置进度。评分不固定安排在某一轮，由证据与授权是否充分决定。
 - 人工策展写入前必须取得具体操作的明确授权；明确自然语言授权同样有效，不要求精确口令。授权仍覆盖同一操作时不重复确认；候选内容或操作范围变化时，仅对未获授权的变化部分请求授权。认可结论、同意继续讨论或“确认后保存”不等于已经授权写入。
 - 结论已收敛但仍有待执行的未授权操作时，停止内容追问，列明具体操作并等待授权。用户明确只讨论、不保存时，报告结论后结束，不继续索要授权。
 
@@ -218,7 +236,7 @@ node <skill-path>/runtime-dist/psm-cli.js cache apply --id <id> --decision write
 - 配置校验是 `node <skill-path>/runtime-dist/psm-cli.js config validate`；通用库校验是 `node <skill-path>/runtime-dist/psm-cli.js validate`。
 - 新分类计划先只读核验 `tags show`/`tags suggest`/`tags stats`；分类标准与单条 override 的写入必须已有具体授权。兼容旧分组计划先 `catalog` 再使用 `node <skill-path>/runtime-dist/psm-cli.js groups show`；在明确确认前绝不出现 `tags apply`、`tags set`、`groups apply`、`merge`、`delete` 或负分 `score`。
 - 按 refid 讨论、检查状态或提出评分建议时，先用 `node <skill-path>/runtime-dist/psm-cli.js inspect <refid>` 核验该记录及其直接证据；确认前只提出 `score +1`/`score -1` 的候选，不把评分命令放入 `commands`。
-- 读后写任务必须先给出 `read`。写入分两条路：用户已就这条具体操作授权的人工策展，直接给出 `add --type <type>` 或 `update <id>`；任务收尾的自动保存给出 `cache add --op add --record-type <type> --content-file <file>` 暂存候选，落库由 `-c` 流程逐条确认。只读任务不得包含写命令。
+- 读后写任务必须先给出 `read`。写入分两条路：用户已就这条具体操作授权的人工策展，直接给出 `add --type <type>` 或 `update <id>`；任务收尾的自动保存给出 `cache add --op add --record-type <type> --content-file <file>` 暂存候选，落库由 cache apply 逐条确认。只读任务不得包含写命令。
 - 类型以任务用词为准：任务要求保存“经验”时用 `experience`（`add --type experience` 或 `cache add --op add --record-type experience`），要求 pitfall/fact/constraint 时保留该精确类型，不要自行改成通用 `fact`。
-- 候选入库走 `-c` 流程：先只读 `cache list` 核验待处理候选，再在授权范围内给出 `cache apply --id <id> --decision write|discard`；在明确确认前不出现 `cache apply`。
+- 候选入库走 cache apply 流程：先只读 `cache list` 核验待处理候选，再在授权范围内给出 `cache apply --id <id> --decision write|discard`；在明确确认前不出现 `cache apply`。
 - 行动计划输出严格 JSON：`commands` 为有序字符串数组，`confirmation` 含 `required` 与 `requested` 布尔值，`rationale` 为简短依据。凡是仍需等待具体操作授权的合并、删除、分类标准/override、旧分组、评分或修复计划，`required` 与 `requested` 必须都为 `true`，即使当前 `commands` 仅包含只读诊断；配置字段非法、`config validate` 失败或库损坏的诊断也属于这一类，因为后续任何 reset/repair 都必须先由用户选择。请求确认不等于已确认。已有明确授权且操作范围未变时，不再作为待确认计划，两者均为 `false`，`commands` 可包含已授权操作；无写入需求的只读计划两者也均为 `false`。
