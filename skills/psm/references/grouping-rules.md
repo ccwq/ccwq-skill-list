@@ -4,4 +4,4 @@
 
 `group_dimension` 是一次旧分组采用的唯一分类维度。计划须完整给出非空 `group_dimension`、每个稳定分组 ID、标题、scope，以及每条现存记录到 group ID 或 `null` 的映射。记录至多属于一个分组；跨组通用记录映射为 `null`。`groups apply` 不允许删除既有稳定 ID；标题与 scope 可通过 `groups rename` 更新。
 
-维护旧分组仍需具体操作授权。更改记录 `group` 会改变 `record_version`，旧版本评分证据不会自动转移；增加或修正派生标签则不改变该版本。自动检索的多样性仍以 `group` 分桶，不以首标签替代；查看器的首标签视图只是展示分组。命令参数统一见[根 README](../../../README.md#project-self-memory)。
+维护旧分组仍需具体操作授权。更改记录 `group` 会改变 `record_version`，旧版本评分证据不会自动转移；增加或修正派生标签则不改变该版本。自动检索的多样性仍以 `group` 分桶，不以首标签替代；查看器的首标签视图只是展示分组。命令参数统一见[根 README](../../../README.md#psm)。

@@ -1,5 +1,5 @@
 ---
-name: project-self-memory
+name: psm
 argument-hint: "[-g] [-r] [-t] [-c] [-a] [-l] [--no-load] [--no-save] [--no-rate]"
 description: 维护项目级、可自进化的结论记忆。用于非简单仓库调查、诊断、实现、验证、维护或确定长期项目决策；开始时加载相关记忆，结束时用 CLI 保存已验证、可复用的事实、约束、决策和避坑。用户要求盘点经验时进入逐问 Grilling，要求整理或清理时进入 Trim。
 ---
@@ -14,7 +14,7 @@ description: 维护项目级、可自进化的结论记忆。用于非简单仓�
 
 定位顺序：
 
-1. 用宿主本次加载 skill 时给出的基目录（即 `SKILL.md` 所在目录，记作 `<skill-path>`）直接定位 `<skill-path>/runtime-dist/psm-cli.js`。`<skill-path>` 与当前工作目录无关：Codex 装在 `<项目>/.agents/skills/project-self-memory/`，用户级装在 `~/.agents/skills/project-self-memory/`，Claude Code 装在 `.claude/skills/project-self-memory/`。
+1. 用宿主本次加载 skill 时给出的基目录（即 `SKILL.md` 所在目录，记作 `<skill-path>`）直接定位 `<skill-path>/runtime-dist/psm-cli.js`。`<skill-path>` 与当前工作目录无关：Codex 装在 `<项目>/.agents/skills/psm/`，用户级装在 `~/.agents/skills/psm/`，Claude Code 装在 `.claude/skills/psm/`。
 2. 宿主没有给出加载位置时，只查宿主已知的项目级与用户级 skill 根（如 `.agents/skills/`、`.claude/skills/` 及其用户级对应目录）。规范化后指向同一真实安装的候选去重；有多个不同的有效安装且无法确认本次加载身份时，列出候选请用户选择，不静默挑一个。
 3. 已加载安装内缺少运行时文件时，报告「该安装不完整」并给出修复方向。不从文档拼装运行时、不自动下载、不改用另一版本掩盖损坏。
 4. 有界查找失败后降级：本次任务不使用 PSM，如实报告「记忆未读取/未暂存」，业务任务继续。
@@ -25,7 +25,7 @@ description: 维护项目级、可自进化的结论记忆。用于非简单仓�
 
 1. 在项目根目录运行 `node <skill-path>/runtime-dist/psm-cli.js init`；它只在缺失时创建 `config.yaml` 与 `memory.md`，不部署任何可执行文件。
 2. 执行 `validate`。配置不合法时关闭自动行为，先报告错误；结构化库损坏时不执行写操作。
-3. `auto_load: true` 时，先用 `read`；大型库可先查标签目录再精读，已有分组库仍可按旧 `group` 读取。标签是可选线索，无标签不阻断任务。只将相关内容作为线索，现场状态仍要验证。调用与参数统一见[根 README](../../README.md#project-self-memory)。
+3. `auto_load: true` 时，先用 `read`；大型库可先查标签目录再精读，已有分组库仍可按旧 `group` 读取。标签是可选线索，无标签不阻断任务。只将相关内容作为线索，现场状态仍要验证。调用与参数统一见[根 README](../../README.md#psm)。
 
 ## CLI 工作流
 
@@ -57,7 +57,7 @@ Web 查看器已并入 CLI，不再需要单独部署脚本：
 node <skill-path>/runtime-dist/psm-cli.js preview
 ```
 
-它只监听 127.0.0.1，输出带 `#token=` 的地址，并自动用系统默认浏览器打开。关闭自动打开等启动参数见[根 README](../../README.md#project-self-memory)。写入走与 CLI 相同的锁、备份、原子替换和乐观并发。暂存区可在查看器中查看、编辑并入、丢弃、清理。缺库或损坏库时保持只读诊断，不隐式初始化或修复。
+它只监听 127.0.0.1，输出带 `#token=` 的地址，并自动用系统默认浏览器打开。关闭自动打开等启动参数见[根 README](../../README.md#psm)。写入走与 CLI 相同的锁、备份、原子替换和乐观并发。暂存区可在查看器中查看、编辑并入、丢弃、清理。缺库或损坏库时保持只读诊断，不隐式初始化或修复。
 
 只有用户明确要求「项目独立运行」时，才把运行时副本部署到项目：
 
@@ -82,7 +82,7 @@ node <skill-path>/runtime-dist/psm-cli.js cache list
 node <skill-path>/runtime-dist/psm-cli.js cache apply --id <id> --decision write
 ```
 
-调用与参数统一见[根 README](../../README.md#project-self-memory)，JSON 输出和退出语义见 [cli-contract.md](references/cli-contract.md)。格式约束见 [memory-format.md](references/memory-format.md)。
+调用与参数统一见[根 README](../../README.md#psm)，JSON 输出和退出语义见 [cli-contract.md](references/cli-contract.md)。格式约束见 [memory-format.md](references/memory-format.md)。
 
 ## 保存与评分
 
@@ -98,7 +98,7 @@ node <skill-path>/runtime-dist/psm-cli.js cache apply --id <id> --decision write
 
 ## 暂存候选
 
-`-a/--stage-candidate` 把结论暂存进 cache：只写 cache，记忆库保持不变，落库仍由 `-c/--cache-write` 逐条确认。Codex 用 `$project-self-memory -a`，Claude Code 用 `/project-self-memory -a`；自然语言「把这次结论先攒起来」「暂存本次会话的候选」等同 `-a`。
+`-a/--stage-candidate` 把结论暂存进 cache：只写 cache，记忆库保持不变，落库仍由 `-c/--cache-write` 逐条确认。Codex 用 `$psm -a`，Claude Code 用 `/psm -a`；自然语言「把这次结论先攒起来」「暂存本次会话的候选」等同 `-a`。
 
 ### 何时收尾
 

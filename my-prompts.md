@@ -501,7 +501,7 @@ content
 | `git-up` | 核心依赖仓库探测、计划执行器、精确暂存及提交验收。 |
 | `lite-team` | 核心是跨会话的仓库 BBS 文件协作，不等同于聊天角色模拟。 |
 | `npm-license-declaration` | 依赖生成器、Registry 查询和唯一许可证规则数据。 |
-| `project-self-memory` | 记忆库读写由 CLI 独占，涉及持久化、锁、cache 和宿主生命周期。 |
+| `psm` | 记忆库读写由 CLI 独占，涉及持久化、锁、cache 和宿主生命周期。 |
 | `rd-mode` | 依赖特定 host/server 映射、初始化配置和浏览器封装。 |
 | `subagent-router` | 依赖宿主原生派生能力、实时模型信息和委派协议。 |
 | `website-state-sync-agent` | 依赖 CDP、加密状态包及 Cookie/Storage 写入与回读。 |

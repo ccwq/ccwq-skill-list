@@ -37,7 +37,7 @@ node <skill-path>/runtime-dist/psm-cli.js <command> [options]
 node <skill-path>/runtime-dist/psm-cli.js preview [--port N] [--no-open]
 ```
 
-前台长驻子命令。默认分配可用端口；端口被占用或参数非法时明确失败退出，不留下后台服务。启动参数与环境变量的唯一维护处是[根 README](../../../README.md#project-self-memory)，本页只定义行为契约。
+前台长驻子命令。默认分配可用端口；端口被占用或参数非法时明确失败退出，不留下后台服务。启动参数与环境变量的唯一维护处是[根 README](../../../README.md#psm)，本页只定义行为契约。
 
 启动输出：
 

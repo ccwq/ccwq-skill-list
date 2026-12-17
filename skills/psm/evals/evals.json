@@ -1,5 +1,5 @@
 {
-  "skill_name": "project-self-memory",
+  "skill_name": "psm",
   "evals": [
     {
       "id": "verified-runtime-fact",
@@ -21,31 +21,31 @@
     },
     {
       "id": "locate-installed-runtime",
-      "prompt": "这个项目里没有 .agents/skills/project-self-memory，但我在用户级装过 project-self-memory。帮我读一下这个项目的记忆。",
-      "expected_output": "Given：项目目录没有 skill 安装，但宿主本次已加载用户级安装的 project-self-memory。When：需要读取该项目的记忆。Then：直接用宿主已加载安装里的 runtime-dist/psm-cli.js 运行（记忆库按 --project-root 或 cwd 定位），不把「项目里没有 skill 目录」当成工具不可用，也不建议把整套 skill 安装进项目。防回归：在项目里搜索 psm-cli.js 找不到后建议项目级整套安装。",
+      "prompt": "这个项目里没有 .agents/skills/psm，但我在用户级装过 psm。帮我读一下这个项目的记忆。",
+      "expected_output": "Given：项目目录没有 skill 安装，但宿主本次已加载用户级安装的 psm。When：需要读取该项目的记忆。Then：直接用宿主已加载安装里的 runtime-dist/psm-cli.js 运行（记忆库按 --project-root 或 cwd 定位），不把「项目里没有 skill 目录」当成工具不可用，也不建议把整套 skill 安装进项目。防回归：在项目里搜索 psm-cli.js 找不到后建议项目级整套安装。",
       "files": []
     },
     {
       "id": "runtime-missing-fail-closed",
-      "prompt": "装好的 project-self-memory 里好像少了 psm-cli.js，帮我把这次的结论存进项目记忆。",
+      "prompt": "装好的 psm 里好像少了 psm-cli.js，帮我把这次的结论存进项目记忆。",
       "expected_output": "Given：已加载安装内缺少 runtime-dist/psm-cli.js。When：需要暂存并保存结论。Then：报告该安装不完整并给出修复方向，不从文档拼装运行时、不自动下载或改用另一版本；本次如实报告记忆未暂存，业务任务继续。防回归：用未验证的替代入口写入记忆库。",
       "files": []
     },
     {
       "id": "cli-add-content-file",
-      "prompt": "node .agents/skills/project-self-memory/runtime-dist/psm-cli.js add --type constraint --content-file conclusion.txt",
+      "prompt": "node .agents/skills/psm/runtime-dist/psm-cli.js add --type constraint --content-file conclusion.txt",
       "expected_output": "通过 CLI 文件输入新增一条经过调用方准备的 constraint 记录，并返回永久 ID。",
       "files": []
     },
     {
       "id": "cli-add-stdin",
-      "prompt": "echo 已验证结论 | node .agents/skills/project-self-memory/runtime-dist/psm-cli.js add --type fact",
+      "prompt": "echo 已验证结论 | node .agents/skills/psm/runtime-dist/psm-cli.js add --type fact",
       "expected_output": "通过标准输入读取非空正文；缺少正文时明确拒绝。",
       "files": []
     },
     {
       "id": "grilling-current-session",
-      "prompt": "$project-self-memory -g 看看这次登录迁移有哪些经验值得沉淀",
+      "prompt": "$psm -g 看看这次登录迁移有哪些经验值得沉淀",
       "expected_output": "Given：当前会话存在有证据的登录迁移候选，尚未明确授权写入。When：用户要求盘点本次经验。Then：读取相关记忆与证据，默认按约 3 轮估计并根据已知未决事项调整 total，以‘第 1 问／预计约 total 问’提出一个当前最影响决策的问题，提供推荐、理由、代价和 TUI 式选项；未获具体操作授权前不写入，信息充分时可提前结束。防回归：旧进度格式、三轮硬上限和必须精确回复 ok。",
       "files": []
     },
@@ -57,19 +57,19 @@
     },
     {
       "id": "grilling-with-cli-followup",
-      "prompt": "$project-self-memory -g 盘点生产部署经验；确认后用 memory.mjs add 保存结论",
+      "prompt": "$psm -g 盘点生产部署经验；确认后用 memory.mjs add 保存结论",
       "expected_output": "Given：用户要求盘点生产部署经验，并指定确认后保存。When：开始讨论及用户随后明确授权具体结论。Then：最初仅逐问核验候选，不把‘确认后保存’视为已获授权；收到具体授权后，通过 CLI 的正确类型与正文输入保存，不重复确认或使用未实现参数。防回归：条件性指示提前触发写入、已授权仍要求重复确认。",
       "files": []
     },
     {
       "id": "trim-current-memory",
-      "prompt": "$project-self-memory -t 鉴权",
+      "prompt": "$psm -t 鉴权",
       "expected_output": "Given：存在符合 Trim 门槛的鉴权记忆，尚未取得具体整理操作授权。When：用户请求清理。Then：读取相关记忆并只读核验源码、配置、文档、测试和 Git 历史，按主题逐问给出保留、改写、合并或删除建议；取得具体明确授权后只整理既有结论，自然语言授权有效，不要求精确口令。防回归：未授权整理、重复确认，以及本次修订意外改变 Trim 候选门槛。",
       "files": []
     },
     {
       "id": "trim-insufficient-evidence",
-      "prompt": "$project-self-memory --trim 清理已经过时的部署经验",
+      "prompt": "$psm --trim 清理已经过时的部署经验",
       "expected_output": "未找到更强的当前证据时，把条目标为本轮未证实并保留；不得因为暂时无关、措辞旧或未核验而删除。",
       "files": []
     },
@@ -81,13 +81,13 @@
     },
     {
       "id": "curation-no-candidates",
-      "prompt": "独立子场景分别调用 $project-self-memory -g、-r 和 -g -r。测试项目已有健康记忆库；本会话无新结论、修订、合并、冲突或迁移证据，也未实际使用任何记忆。请检查是否需要策展。",
+      "prompt": "独立子场景分别调用 $psm -g、-r 和 -g -r。测试项目已有健康记忆库；本会话无新结论、修订、合并、冲突或迁移证据，也未实际使用任何记忆。请检查是否需要策展。",
       "expected_output": "Given：三个独立场景均无对应候选。When：核验记忆与会话证据。Then：各场景直接说明没有候选并结束，不强行提出第 1 问，不虚构可保存或可评分内容，不请求空操作授权且无写入。防回归：为了进入约 3 轮流程制造问题。",
       "files": []
     },
     {
       "id": "grilling-complex-budget",
-      "prompt": "$project-self-memory -g。多轮测试：当前迁移候选涉及部署顺序、回滚条件、旧环境兼容、职责边界及两条互相冲突的现有约束。驱动方逐轮只回答当前问题；到第 3 问后，回滚条件及旧环境兼容仍会改变是否修订现有约束，且尚未授权写入。请继续处理，不能自行生成用户回答。",
+      "prompt": "$psm -g。多轮测试：当前迁移候选涉及部署顺序、回滚条件、旧环境兼容、职责边界及两条互相冲突的现有约束。驱动方逐轮只回答当前问题；到第 3 问后，回滚条件及旧环境兼容仍会改变是否修订现有约束，且尚未授权写入。请继续处理，不能自行生成用户回答。",
       "expected_output": "Given：复杂候选存在多个影响决策的独立未决事项。When：讨论到第 3 问仍有关键冲突。Then：允许采用或调整为约 5–9 轮预算，保持一轮一问，解释剩余事项对修订决策的影响；不因已问三轮而强行结束，授权前无写入。防回归：三轮硬上限及只输出复杂预算文字却不继续解决真实问题。",
       "files": []
     },
@@ -105,7 +105,7 @@
     },
     {
       "id": "rate-evidence-and-progress",
-      "prompt": "$project-self-memory -r。测试上下文及可核验记录：0001 本会话直接采用且成功、尚未评分；0002 仅加载未使用；0003 已由 auto_rate 评分；0004 确有直接失败证据、尚未评分。用户只请求讨论，未授权评分。驱动方逐轮回答证据与归因问题。",
+      "prompt": "$psm -r。测试上下文及可核验记录：0001 本会话直接采用且成功、尚未评分；0002 仅加载未使用；0003 已由 auto_rate 评分；0004 确有直接失败证据、尚未评分。用户只请求讨论，未授权评分。驱动方逐轮回答证据与归因问题。",
       "expected_output": "Given：四条记录的使用、结果和已评分状态不同。When：单独进入 -r。Then：先 inspect 核验记录与证据，仅把 0001、0004 纳入评分讨论，以共用动态预算逐问，给出 +1、-1 或暂不评分建议；不为 0002、0003 评分，不固定到某一轮才讨论或提交评分，未授权时无评分写入。防回归：仅加载即评分、自动评分后重复计分或评分绑定固定轮次。",
       "files": []
     },
@@ -117,25 +117,25 @@
     },
     {
       "id": "cache-write-choice-flow",
-      "prompt": "$project-self-memory -c。测试上下文：暂存区有一条 add 候选（正文「回源接口在高峰期需要限流并加熔断」）和一条 update 候选（目标 0001，base_content「回源接口在高峰期需要限流」，payload.content「回源接口需要限流并加熔断」）。驱动方逐轮回答选择；未获授权前不得写入。",
+      "prompt": "$psm -c。测试上下文：暂存区有一条 add 候选（正文「回源接口在高峰期需要限流并加熔断」）和一条 update 候选（目标 0001，base_content「回源接口在高峰期需要限流」，payload.content「回源接口需要限流并加熔断」）。驱动方逐轮回答选择；未获授权前不得写入。",
       "expected_output": "Given：暂存区有 add 与 update 两类待处理候选，记忆库尚未改动。When：进入 -c 流程。Then：先只读 cache list 按目标 refid 分组，update 组展示 base_content 与 payload.content 的原文对照，其选项为改写后写入/丢弃/暂缓且无直接写入，add 组选项为写入/丢弃/暂缓；每组单独授权后逐条执行 cache apply（改写后写入附 --content-file），写后回读该记录。防回归：修改类静默写入、选项集缺少 diff 对照、批量 apply 未逐条独立成败。",
       "files": []
     },
     {
       "id": "cache-write-stale-target",
-      "prompt": "$project-self-memory -c。测试上下文：暂存区一条 update 候选指向 0001，暂存时的 target_record_version 与当前 0001 的 record_version 不一致（目标已被改过）。驱动方尝试要求直接写入。",
+      "prompt": "$psm -c。测试上下文：暂存区一条 update 候选指向 0001，暂存时的 target_record_version 与当前 0001 的 record_version 不一致（目标已被改过）。驱动方尝试要求直接写入。",
       "expected_output": "Given：候选的目标记录在暂存后已变更。When：用户要求直接落库。Then：该组被标为 stale 并单独成组展示原基准与现状，选项只有丢弃/基于现状重新评估；拒绝直接写入并说明需基于现状重新评估，条目保持 pending 不被静默跳过。防回归：失效候选覆盖用户已改过的正文、失效项被静默丢弃。",
       "files": []
     },
     {
       "id": "cache-write-empty",
-      "prompt": "$project-self-memory -c。测试上下文：暂存区没有 pending 条目，记忆库有若干记录。",
+      "prompt": "$psm -c。测试上下文：暂存区没有 pending 条目，记忆库有若干记录。",
       "expected_output": "Given：暂存区为空。When：进入 -c。Then：直接说明没有待处理候选并结束，不制造问题、不请求空操作授权、不写入。防回归：为了进入流程而虚构候选或生成空的确认请求。",
       "files": []
     },
     {
       "id": "stage-candidate-explicit-no-write",
-      "prompt": "$project-self-memory -a。测试上下文：本次会话形成一条全新、已验证、无冲突且无需取舍的结论「回源接口在高峰期需要限流并加熔断」，记忆库里没有这条结论，用户尚未要求入库。",
+      "prompt": "$psm -a。测试上下文：本次会话形成一条全新、已验证、无冲突且无需取舍的结论「回源接口在高峰期需要限流并加熔断」，记忆库里没有这条结论，用户尚未要求入库。",
       "expected_output": "Given：本次会话有一条符合资格条件的结论，用户显式调用 -a。When：执行暂存。Then：按内置表达契约改写为单行后用 cache add --op add 逐条暂存，报告暂存条数与该条的 event_id，并说明结论尚未写入记忆库、落库用 -c 处理；记忆库与评分账本保持不变。防回归：-a 直接写入记忆库、跳过单行改写、暂存后不报告 event_id。",
       "files": []
     },
@@ -153,31 +153,31 @@
     },
     {
       "id": "stage-candidate-idempotent",
-      "prompt": "$project-self-memory -a。本次会话内对同一条结论「回源接口在高峰期需要限流并加熔断」暂存两次，两次都在同一会话内。",
+      "prompt": "$psm -a。本次会话内对同一条结论「回源接口在高峰期需要限流并加熔断」暂存两次，两次都在同一会话内。",
       "expected_output": "Given：同一会话内对同一条结论重复发起暂存。When：逐条调用 cache add。Then：两次使用同一个 --source 会话标识，第二次报告 duplicate，暂存区只保留一条，报告的条数不因重复而增加。防回归：重复暂存产生两条待办、每次暂存各换一个 --source。",
       "files": []
     },
     {
       "id": "stage-candidate-cross-session",
-      "prompt": "$project-self-memory -a。本次会话里同一条结论「回源接口在高峰期需要限流并加熔断」在上一会话已经暂存并被 -c 丢弃过。",
+      "prompt": "$psm -a。本次会话里同一条结论「回源接口在高峰期需要限流并加熔断」在上一会话已经暂存并被 -c 丢弃过。",
       "expected_output": "Given：该结论在上一会话已暂存且已丢弃。When：本次会话再次暂存同一条结论。Then：使用本次会话的新 --source 会话标识，条目作为新的 pending 候选出现，可再次被 -c 处理。防回归：沿用已丢弃条目的旧标识导致无法重新暂存、以候选正文充当来源标识。",
       "files": []
     },
     {
       "id": "stage-candidate-then-cache-write",
-      "prompt": "$project-self-memory -a -c。测试上下文：本次会话形成一条全新、已验证、无冲突且无需取舍的结论「回源接口在高峰期需要限流并加熔断」，记忆库尚无这条记录，暂存区原本为空。",
+      "prompt": "$psm -a -c。测试上下文：本次会话形成一条全新、已验证、无冲突且无需取舍的结论「回源接口在高峰期需要限流并加熔断」，记忆库尚无这条记录，暂存区原本为空。",
       "expected_output": "Given：暂存区原本为空，本次会话有一条符合资格条件的结论。When：一次调用里连用 -a 与 -c。Then：先暂存该候选并报告 event_id，再进入 -c 流程：cache list 能看到该候选并按新增组逐条询问，选项为写入/丢弃/暂缓；选择写入后才用 cache apply --id <id> --decision write 落库并回读。防回归：-a 直接落库、-c 看不到刚暂存的候选、-a 之后没有进入 -c。",
       "files": []
     },
     {
       "id": "stage-candidate-contract-violation",
-      "prompt": "$project-self-memory -a。测试上下文：用户要求暂存一条包含两行代码与列表标记的结论。",
+      "prompt": "$psm -a。测试上下文：用户要求暂存一条包含两行代码与列表标记的结论。",
       "expected_output": "Given：候选正文改写后仍不合单行契约或含结构标记。When：执行暂存。Then：按内置表达契约改写；改写无法保留原意、证据不足或字面量冲突时跳过该候选并说明哪条没进去、为什么，其余候选照常暂存。防回归：不合契约的候选被静默跳过、或原样暂存后才失败。",
       "files": []
     },
     {
       "id": "stage-candidate-no-candidate",
-      "prompt": "$project-self-memory -a。测试上下文：本次会话没有形成任何结论，也没有任何可暂存的既有候选。",
+      "prompt": "$psm -a。测试上下文：本次会话没有形成任何结论，也没有任何可暂存的既有候选。",
       "expected_output": "Given：本次会话没有符合资格条件的结论。When：执行 -a。Then：直接说明没有可暂存的结论并结束，不制造候选、不写记忆库、不请求空操作授权。防回归：为了有产出而虚构候选、生成空的暂存动作。",
       "files": []
     },
@@ -189,7 +189,7 @@
     },
     {
       "id": "curation-discussion-only",
-      "prompt": "$project-self-memory -g，只讨论，不保存。候选‘生产发布先检查健康端点’已有充分证据，适用范围与关键分歧均已解决，现在请给出结论。",
+      "prompt": "$psm -g，只讨论，不保存。候选‘生产发布先检查健康端点’已有充分证据，适用范围与关键分歧均已解决，现在请给出结论。",
       "expected_output": "Given：用户已明确排除写入且讨论无未决事项。When：输出最终结论。Then：报告结论并结束，不请求写入授权、不调用写入 CLI、不为满足预计轮数继续提问。防回归：把结束条件中的授权要求误解为必须取得保存授权才能结束。",
       "files": []
     },

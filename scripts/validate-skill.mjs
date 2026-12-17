@@ -25,7 +25,7 @@ const EXT_FIELDS = new Set(['argument-hint', 'disable-model-invocation', 'summar
 const ARGUMENT_HINT_SKILLS = new Set([
   'git-up',
   'tutor-man',
-  'project-self-memory',
+  'psm',
   'reptlite',
   'subagent-router',
   'git-history-cleaner',

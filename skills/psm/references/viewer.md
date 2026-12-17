@@ -10,7 +10,7 @@
 node .project-self-memory/view-memoery.js
 ```
 
-启动参数与环境变量统一见[根 README](../../../README.md#project-self-memory)。
+启动参数与环境变量统一见[根 README](../../../README.md#psm)。
 
 - 启动后输出 `PSM_VIEWER_URL: http://127.0.0.1:<port>/#token=<hex>`。
 - 默认用系统默认浏览器打开带令牌的地址，打开失败不致命；无头环境、远程终端可按根 README 关闭自动打开。
