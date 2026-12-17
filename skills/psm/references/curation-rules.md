@@ -8,4 +8,4 @@ Trim 候选是 `positive - negative < 0`，或 `negative >= 3 && negative >= pos
 
 自动流程产生的新结论与投票先暂存在 `.project-self-memory/cache.jsonl`，不直接写记忆库。等价的新结论以 `update` 候选暂存；合并由人工执行 `merge`（`--keep` 必须是较早的 ID），自动流程不合并。
 
-人工策展的 `-g`、`-r`、`-t` 不读 cache，只扫记忆库。cache 只由 `-c` 处理：`-c` 逐条询问后写入或丢弃，修改类候选必须展示原正文与新正文的对照。
+人工策展的 `-g`、`-r`、`-t` 不读 cache，只扫记忆库。cache 由 CLI `cache apply` 处理：逐条询问后写入或丢弃，修改类候选必须展示原正文与新正文的对照。

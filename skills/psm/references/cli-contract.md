@@ -48,7 +48,7 @@
 
 ## cache 暂存区（自动流程的唯一去处）
 
-自动保存与自动评分只写 `.project-self-memory/cache.jsonl`（跨会话暂存区），不直接写 `memory.md` 或 `evidence.jsonl`。候选进入记忆库的唯一入口是 `cache apply`（skill 层 `-c/--cache-write`）。cache 文件由 Git 忽略（`init` 写入项目根 `.gitignore`）。
+自动保存与自动评分只写 `.project-self-memory/cache.jsonl`（跨会话暂存区），不直接写 `memory.md` 或 `evidence.jsonl`。候选进入记忆库的唯一入口是 `cache apply`。cache 文件由 Git 忽略（`init` 写入项目根 `.gitignore`）。
 
 条目模型：`event_id`（内容哈希幂等键，含会话维度）、`type`（`add`/`update`/`delete`/`+1`/`-1`）、`target_refid`、`target_record_version`（失效判定基线）、`base_content`（暂存时的目标正文，供展示 diff）、`payload`（`{content, record_type, group}`，新增或修改的正文与记录类型）、`evidence`（`{reason, observation, event_id, kind, observed_at}`，内联证据原文）、`source`（任务或会话标识）、`created_at`、`processed_at`（处理时刻）、`status`。持久 `status` 只有 `pending`/`applied`/`discarded` 三态；`stale` 是读时派生态，不落盘。
 
