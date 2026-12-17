@@ -21,7 +21,8 @@ const KNOWN = new Set(['--setup', ...MAINTENANCE, ...TASK_FLAGS, ...SESSION_FLAG
 
 const REFUSE_MESSAGES = {
   'unknown-switch': (name) => `未知开关 ${name}；连字符开头的正文请用 -- 传入`,
-  'removed-switch': (name) => `暂存入口已停用（${name}）；新版不暂存候选，直接写入需在收尾确认中勾选`,
+  // 暂存开关入口已停用；cache 暂存区与 cache apply 落库流程本身保留（见 SKILL.md）。
+  'removed-switch': (name) => `暂存开关已停用（${name}）；收尾暂存与 cache apply 落库流程保留，请改用自然语言或收尾确认`,
   'missing-body': () => '独立 -- 之后必须有非空正文',
   'setup-with-extra': () => '--setup 必须单用，不带正文和其他开关；接入与任务请分开调用',
   'maintenance-with-body': () => '维护开关不带正文；请把正文作为独立任务另行调用',

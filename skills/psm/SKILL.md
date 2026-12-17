@@ -38,10 +38,11 @@ description: 维护项目级、可自进化的结论记忆。用于非简单仓�
 
 ## 开始任务
 
-1. 先问库状态：`node <skill-path>/runtime-dist/psm-cli.js library-status`。这是只读命令，不创建也不修改任何文件。
-2. 按[库状态与门禁](#库状态与门禁)决定本次任务怎么走。普通任务不自动 `init`：缺库时说明「未使用项目记忆」并给出接入方法，然后独立完成任务。
-3. 库有效时执行 `validate`。配置不合法时关闭自动行为，先报告错误。
-4. `auto_load: true` 时，先用 `read`；大型库可先查标签目录再精读，已有分组库仍可按旧 `group` 读取。标签是可选线索，无标签不阻断任务。只将相关内容作为线索，现场状态仍要验证。调用与参数统一见[根 README](../../README.md#psm)。
+1. 先分流：本 skill 经 `/psm`（或项目规则隐式触发）进入时，按[入口分流](#入口分流)先解析开关前缀并校验组合，再决定动作——帮助、拒绝与纯会话级设置不做库探测、不做召回；确认是任务路径后继续下列步骤。
+2. 再问库状态：`node <skill-path>/runtime-dist/psm-cli.js library-status`。这是只读命令，不创建也不修改任何文件。任务带 `--no-load`（或会话级 `--no-load-session` 生效）时跳过本步与下一步的自动读取；收尾需要库时再查。
+3. 按[库状态与门禁](#库状态与门禁)决定本次任务怎么走。普通任务不自动 `init`：缺库时说明「未使用项目记忆」并给出接入方法，然后独立完成任务。
+4. 库有效时执行 `validate`。配置不合法时关闭自动行为，先报告错误。
+5. `auto_load: true` 时，先用 `read`；大型库可先查标签目录再精读，已有分组库仍可按旧 `group` 读取。标签是可选线索，无标签不阻断任务。只将相关内容作为线索，现场状态仍要验证。调用与参数统一见[根 README](../../README.md#psm)。
 
 ## 库状态与门禁
 
@@ -77,6 +78,8 @@ node <skill-path>/runtime-dist/psm-cli.js <command> [options]
 ## Host adapter
 
 需要把生命周期接入宿主时，可先使用 [Reference host adapter](references/reference-host.md)。`scripts/reference-host.mjs` 真实调用 `MemorySession` 并返回最终 payload、capabilities、audit 和 end result；它是可运行的参考 seam，不代表生产系统已经接入。安装与验证应遵循 [Disposable-copy 安装卫生](references/install-hygiene.md)。
+
+宿主把 `/psm` 调用（含项目规则隐式触发）接入生命周期时，入口是 `scripts/psm-entry.mjs`：`runInvocation(raw, { projectRoot, sessionState })` 先分流后动作——help 与 refuse 路由零 CLI 调用，task 路由创建 `MemorySession` 并 `beginTask`，session 路由把会话级开关写入 `createSessionState()` 返回的宿主持有对象（同一对象跨任务传递，换新对象即新会话）；`implicit: true` 让无斜杠参数的项目规则触发走同一任务路径。原始参数只作为字符串值参与解析，不经 shell 拼接；CLI 调用一律走 runner 参数数组。
 
 每个计量会话的首次成功交付非空 `memoryContext` 时，`MemorySession` 对最终交付文本整体估算一次 token（UTF-16 长度除以 3 向上取整）。估算严格大于 37,000 时，通过 audit 通道发出非阻断 `recall-usage` warning，payload 上同时有 `recallUsage` 结构化结果；宿主必须把提醒展示给用户（含估算值、37,000 阈值与「压缩或复盘记忆」建议），当前任务继续，提醒不是整理授权。空召回、`auto_load` 关闭和加载失败不消耗检查机会。默认实例各自独立计量；多任务宿主显式传入同一 `recallState` 对象共享一次检查。原始 CLI `read` 不承担会话提醒。宿主接入细节见 [reference-host.md](references/reference-host.md)。
 
@@ -126,13 +129,13 @@ node <skill-path>/runtime-dist/psm-cli.js cache apply --id <id> --decision write
 
 **自动流程一律不得直接写入记忆库**，只能把候选暂存进 cache。原来的「自动流程不得修订、合并、删除、调分」由这条替代：修订、删除、评分候选现在可以暂存，写入则一律经 cache apply 确认。`config.yaml` 字段名与取值不变，仅语义改为「自动暂存到 cache」。
 
-`-l/--load` 是显式读取：小库可 `read`，大库先 `catalog` 后 `read --group`，无法可靠选择时读取全部 active 记录。任务级 `--no-load/--no-save/--no-rate` 高于会话级覆盖，高于 `config.yaml`，高于默认值；会话级覆盖使用 `--no-load-session/--no-save-session/--no-rate-session`，在本次任务收尾后或明确恢复时失效。明确自然语言要求同样有效。
+`-l/--load` 是显式读取：小库可 `read`，大库先 `catalog` 后 `read --group`，无法可靠选择时读取全部 active 记录。任务级 `--no-load/--no-save/--no-rate` 只作用本次任务；会话级 `--no-load-session/--no-save-session/--no-rate-session` 由宿主写入会话状态，跨任务保留，持续至会话结束（宿主换新会话状态）或用户明确恢复某项时失效。任务级优先于会话级，会话级高于 `config.yaml`，高于默认值；两种作用期不混用。明确自然语言要求同样有效。
 
 当前会话临时清单分两类：**落盘 cache 的候选类**（新增、修订、删除、待评分投票）与**只留内存的读取态**（已加载 refid、已声明的任务与会话覆盖）。前者跨会话保留，后者随目标切换或完成时清空。
 
 ## 暂存候选
 
-收尾自动暂存与直接 CLI `cache add` 把结论写进 cache：只写 cache，记忆库保持不变，落库由 `cache apply` 逐条确认。`-a`/`-c` 及其长写法已在入口停用（见[入口分流](#入口分流)），不再作为暂存或落库入口；自然语言请求也不再把它们当作可用开关。
+收尾自动暂存与直接 CLI `cache add` 把结论写进 cache：只写 cache，记忆库保持不变，落库由 `cache apply` 逐条确认。`-a`/`-c` 及其长写法已停用为显式入口（见[入口分流](#入口分流)），不再从命令行触发暂存或落库；收尾暂存与 `cache apply` 流程本身保留，自然语言请求也不再把它们当作可用开关。
 
 ### 何时收尾
 
