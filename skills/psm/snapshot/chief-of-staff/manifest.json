@@ -1,0 +1,69 @@
+{
+  "schemaVersion": 1,
+  "skill": "chief-of-staff",
+  "description": "PSM 随包离线快照：chief-of-staff 项目级双入口本体与许可声明。",
+  "storageNote": "快照文件以惰性名存放（不含 SKILL.md 字样），避免被宿主或递归安装器发现为独立顶层 skill；安装时还原为逻辑安装名 path。",
+  "source": {
+    "repository": "mattpocock/skills",
+    "revision": "742afa6b936d17c8dcc790748840e4992edd42fa",
+    "path": "skills/in-progress/chief-of-staff",
+    "upstreamCurrentName": "ea",
+    "note": "上游已改名为 ea，不得用浮动 main 替代；本快照锁定固定修订。",
+    "verifiedBlobSha1": {
+      "SKILL.md": "d823bf86956c570f74545e93b77b25338b437671",
+      "agents/openai.yaml": "d9358ad457d46f6ee33d9bbc6897216a24b25d25"
+    }
+  },
+  "license": {
+    "spdx": "MIT",
+    "copyright": "Copyright (c) 2026 Matt Pocock",
+    "file": "LICENSE",
+    "storagePath": "upstream/LICENSE",
+    "bytes": 1068,
+    "sha256": "0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5",
+    "gitBlobSha1": "f1dd2c09108dde1a5f56097cee8461b3ea834499",
+    "revision": "742afa6b936d17c8dcc790748840e4992edd42fa",
+    "sourceUrl": "https://raw.githubusercontent.com/mattpocock/skills/742afa6b936d17c8dcc790748840e4992edd42fa/LICENSE",
+    "notice": "许可单独随附并验收；许可不代表上游背书。"
+  },
+  "digest": {
+    "algorithm": "按相对路径 UTF-8 字节升序，依次拼接 path + NUL + 十进制字节数 + NUL + 归一化内容，整体取 SHA-256",
+    "normalization": "CRLF→LF",
+    "value": "a429ec90dfd59d2fc00d1d6ebae34a315068856b5b4b64a9e2f6a1c9c86e7e0f"
+  },
+  "files": [
+    {
+      "path": "SKILL.md",
+      "storagePath": "upstream/chief-of-staff-body.md",
+      "bytes": 4470,
+      "sha256": "1f508d8ebbdbad8704bb24c5016094897a4ebbfe5804e370434b5e5fbeb59c4a",
+      "gitBlobSha1": "d823bf86956c570f74545e93b77b25338b437671"
+    },
+    {
+      "path": "agents/openai.yaml",
+      "storagePath": "upstream/chief-of-staff-agents-openai.yaml",
+      "bytes": 195,
+      "sha256": "711e33a57dfcf5fe5ea611f360e0b59a6b3aad4ef8bc5c229d566490d7303ab5",
+      "gitBlobSha1": "d9358ad457d46f6ee33d9bbc6897216a24b25d25"
+    }
+  ],
+  "trustedSources": [
+    "mattpocock/skills"
+  ],
+  "rememberContract": {
+    "description": "PSM 只依赖 chief-of-staff 的 Remember 段 Wiki 约定；Procedures 段相对路径在项目级安装下不可用，不列为验收项。",
+    "skillName": "chief-of-staff",
+    "markers": [
+      { "key": "remember-section", "label": "Remember 段", "pattern": "## Remember" },
+      { "key": "shared-wiki-first", "label": "优先共享 Wiki", "pattern": "shared wiki" },
+      { "key": "agree-location", "label": "首次无库商定位置", "pattern": "agree a location" },
+      { "key": "category-index", "label": "分类索引", "pattern": "index\\.md" },
+      { "key": "one-topic-per-page", "label": "一页一主题", "pattern": "covers one thing" },
+      { "key": "interlink", "label": "互链", "pattern": "Link related pages" },
+      { "key": "cite-sources", "label": "引源", "pattern": "Sources \\(issues, PRs, transcripts" },
+      { "key": "date-claims", "label": "日期", "pattern": "Date every claim" },
+      { "key": "cite-commit", "label": "代码提交", "pattern": "cite the commit it was true at" },
+      { "key": "supersede-history", "label": "历史取代关系", "pattern": "mark the old one superseded" }
+    ]
+  }
+}
