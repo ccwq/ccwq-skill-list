@@ -302,6 +302,8 @@ min_freshness: ${config.min_freshness}
     'config.yaml', 'memory.md', 'evidence.jsonl', 'tags.json',
     'cache.jsonl', 'cache.lock', 'memory.lock', 'evidence.lock',
     'backups', 'psm-cli.js', 'view-memoery.js',
+    // 接入中断凭据（工单 05）：存在即代表同一次接入未完成；成功后由执行阶段清除。
+    'setup-resume.json',
   ]);
   const LIBRARY_LABELS = {
     missing: '缺库',

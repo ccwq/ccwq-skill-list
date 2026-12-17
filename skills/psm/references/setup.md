@@ -1,0 +1,44 @@
+# 显式接入（`/psm --setup`）执行参考
+
+面向宿主接入者的执行细节：预检、执行、恢复三段各自读什么、写什么、停在哪儿。入口分流与注入点见 [SKILL.md](../SKILL.md) 的 Host adapter 段。
+
+## 顺序与失败边界
+
+接入按固定顺序推进，每段有明确完成判据；失败保留已成功部分并报告缺项，重跑复核现场只补缺。
+
+| 段 | 动作 | 完成判据 | 失败边界 |
+|---|---|---|---|
+| 1. 安装 | `applyPlan` 双入口 + `verifyInstall` 验收 | `verifyInstall.ok === true` 且入口 mode 为 link/copy | 不新建库、不写根规则、不影响已有库 |
+| 2. 建库 | CLI `init` + `library-status` 复验 | `state === 'valid'` | 库失败保留双入口；写凭据在 init 之前 |
+| 3. 规则 | 写根 `AGENTS.md` 提示句 | 文件含且仅含一次标准句 | 库与双入口保持完整 |
+
+## 预检 `planSetup`（只读，零写入）
+
+`scripts/setup-preflight.mjs`。核对四项并返回 `{ install, library, rootRule, resume, blocked }`：
+
+- **库状态**：经 `library-status` 只读探测；缺库计划 `init`，有效库复用，半初始化仅当凭据核对通过（同一次接入中断、目录无凭据之外的不明内容）计划 `resume` 补缺，否则与损坏库同为 `diagnose-only`。
+- **双入口**：复用 `chief-installer.planInstall`，冲突与决策见 [chief-install.md](chief-install.md)。
+- **根规则**：缺失计划 `create`；只有无关规则计划原样追加提示句 `append`；已含等价标准句计划 `skip`（重跑不重复追加）；提到 PSM 相关词但缺标准句视为冲突，`confirm` 并整体 `blocked`——确认前不写任何文件，拒绝则两边均不改。
+- **凭据**：`.project-self-memory/setup-resume.json` 只记目标位置、拟创建文件与预期标记，不存任务内容或授权。
+
+`blocked === true` 时接入停止，不做任何写入。
+
+## 执行 `runSetup`（确认后）
+
+`scripts/setup-runner.mjs`。`confirmed` 非 `true` 时零写入，只报「未确认」。执行段的写入面仅限：双入口槽位、必要库文件（经 CLI `init`，其 `.gitignore` cache 屏蔽块属 `init` 既有语义，setup 不额外增删旧暂存忽略项）、临时凭据、根 `AGENTS.md` 提示句。不写全局目录、不部署运行时、不初始化 Wiki。
+
+- 凭据在 init 前落盘（独占写，已存在不覆盖），成功后清除；重跑不重复。
+- 根规则写前复核现场与计划仍一致（计划为 `create` 而文件已出现、计划为 `append` 而文件已消失均拒绝）；规则写失败保留完整库。
+- `failAt` 注入（`install` / `init` / `root-rule`）供测试模拟中断，保留已成功部分。
+
+## 恢复
+
+重跑时预检核对凭据：`stage` 为 `awaiting-library`、targets 与本次计划一致、且库目录里除凭据与 targets 内文件外无不明内容，三者齐备才判定为同一次接入中断，只补缺项。凭据缺失、阶段不符、目标不一致或含不明内容时只诊断——不用空文件替代可能丢失的历史，不补写或重置。
+
+## 测试
+
+```bash
+node --test skills/psm/tests/setup-flow.test.mjs
+```
+
+用例覆盖：预检零写入、规则冲突阻断、等价跳过、半初始化只诊断、全阶段接入、拒绝零写入、两处中断恢复、不明内容拒补。
