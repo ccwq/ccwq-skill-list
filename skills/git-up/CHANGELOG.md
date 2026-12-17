@@ -5,6 +5,8 @@ All notable changes to this skill will be documented in this file.
 ## Unreleased
 
 ### 新增
+- 新增 `-b` / `--back`，交互处置未提交改动后回到本地主分支并合并；优先快进，预判冲突时停在原分支。不联网、不删除来源分支。
+- `-p`、`-c` 和组合模式共用主分支识别，在非主分支上提醒一次但不打断操作。
 - 新增独立主模式 `-iv` / `--ignore-verify`：找出被仓库内各级 `.gitignore` 命中、但仍处于 Git tracked 状态的路径，经用户确认后只从 Git 索引取消跟踪，不删除或改写工作区文件。`-iv` 是独立主模式，不解释为 `-i -v`，继承 `-i` 的互斥边界，不与 `-p/-c/-d/-g/-s/-z/--modify` 混用，不授权 commit 或 push。
 - 新增 `scripts/ignore_verify.mjs`（Node.js ESM，`.mjs`）：`scan` 子命令只读扫描并输出候选清单（路径、命中的 `.gitignore` 文件、规则行号、规则文本、工作区状态、暂存区状态、分类）；`apply` 子命令重新扫描并按 Agent 层已经确认的决策清单执行取消跟踪。完整 `-iv` 模式由 Skill 层在一次调用内编排扫描、预览、确认与执行，不需要用户第二次调用 `--apply`。
 - 候选来源只取仓库内各级 `.gitignore`：用空 `--exclude-from` 覆盖额外排除源并配 `--exclude-per-directory=.gitignore`，在机制上排除 `.git/info/exclude` 与全局 `core.excludesFile`；负规则 `!` 按 Git 实际判定生效。

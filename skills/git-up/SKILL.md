@@ -1,9 +1,9 @@
 ---
 name: git-up
-argument-hint: "[-p] [-d|--deep] [-g|--grilling] [--modify <内容>] [-c] [-s [提交范围]] [-z] [-P] [-i] [-iv] [-l <语言>]"
+argument-hint: "[-p] [-d|--deep] [-g|--grilling] [--modify <内容>] [-c] [-b|--back] [-s [提交范围]] [-z] [-P] [-i] [-iv] [-l <语言>]"
 description: |
-  Git 提交工具：生成 commit message、规划或执行提交、语义拆分、push、委派和维护 .gitignore。
-  用户要求提交、规划、生成提交信息、按文件或深度拆分、逐问审查提交计划时使用；支持 -p、-c、-pc、-d、--deep、-g、--grilling、-s、-z、-i 和 -iv。
+  Git 提交工具：生成 commit message、规划或执行提交、语义拆分、回主分支并合并、push、委派和维护 .gitignore。
+  用户要求提交、规划、生成提交信息、按文件或深度拆分、逐问审查提交计划，或将当前功能分支合回主分支时使用。
 metadata:
   version: "3.1.0"
 ---
@@ -15,6 +15,8 @@ metadata:
 ## 模式路由
 
 - `-p` 只规划；`-pc` 规划并提交；`-c` 执行本会话最近计划，无计划则先规划。`-P` / `--push` 必须与提交动作组合，成功提交后才 push。
+- 运行 `-p`、`-c` 或两者的组合（含深度修饰和快车道）前，用 `node <已加载 Skill 基目录>/scripts/back.mjs branch --cwd <目标仓库>` 检查分支一次。`notice=not_main` 时先告知当前分支、主分支及「本次仍在当前分支执行，可用 `-b` 合回」，然后继续；`notice=null` 时不提醒。主分支不明或无法检测时提示一次，不自行选择、切换或增加确认。委派时由实际运行 `-p/-c` 的 Agent 提醒，父 Agent 不重复。
+- `-b` / `--back` 是独立模式，只可带语言修饰 `-l` / `--lang`；与其他选项组合时解释后停止。此分支必读 [references/back.md](references/back.md)：有未提交改动时按意图分组，交互确认提交、忽略或 stash；状态允许时切回本地主分支并合并。此流程不用旧提交计划、不联网、不删分支。
 - 默认新规划为轻量文件级，等价旧 `-zp`。`-z` / `--ez-fast` 保留兼容；单独使用等价 `-p`，`-zp/-zpc/-zc/-zs` 保持对应动作。
 - `-d` / `--deep` 是深度规划修饰，不是讨论或提交授权。单独 `-d` 等价 `-dp`；无其他主动作时 `--deep` 隐含 `-p`。`-dc`、`-dpc`、`-dpcP`、`-ds/-dsP` 分别修饰相应动作。`-z` 与 `-d` 冲突，拒绝执行。
 - 会话中记录计划深度（轻量或 deep），独立于计划是否使用 `files` 或 `changes`。`-c` 继承最近计划深度；旧计划无元数据且含 `changes` 时视为 deep，不降级。`-c -d` 遇轻量计划须重新深度规划；`-c -z` 遇 deep 计划拒绝，不降级。无元数据的 `files` 旧计划无法确定深度时先询问，不猜测。

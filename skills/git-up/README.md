@@ -34,6 +34,7 @@ $git-up -pc                        # 规划后立即提交
 $git-up -s 仅提交 skills/git-up    # 完全委派一个子智能体规划并提交
 $git-up -i                         # 增量维护 .gitignore
 $git-up -iv                        # 校验并取消跟踪被 .gitignore 命中的已跟踪路径
+$git-up -b                         # 回到本地主分支，并合入当前功能分支的提交
 ```
 
 [查看参数与模式](../../README.md#git-up)。
@@ -65,6 +66,12 @@ $git-up -iv                        # 校验并取消跟踪被 .gitignore 命中�
 Grilling 的审查范围、提问轮次与停止条件见 [references/grilling.md](references/grilling.md)。本技能自足，不要求安装外部 grilling skill。
 
 规划加提交可在符合条件时使用快车道。默认轻量规划放宽文件数与跨模块的规划质量检查，但保留 Git 安全检查；deep 不放宽。具体路由、兼容性与执行约束见 [SKILL.md](SKILL.md)，参数速查见[根 README](../../README.md#git-up)。
+
+## 回到主分支
+
+Back 会保留原功能分支。能快进时直接快进，两边各有提交时保留 merge commit；已合入时只切回主分支。工作区有改动时，先按组确认：提交到功能分支、保留并带到主分支，或另存 stash。遇合并冲突会停下，不自动选边。
+
+需要指定非标准的主分支名时，例如 `trunk`，可运行 `git config --local git-up.mainBranch trunk`。识别顺序、恢复方法和安全停止条件见 [Back 流程](references/back.md)；调用方式见[根 README](../../README.md#git-up)。
 
 ## 安全与失败语义
 

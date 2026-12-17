@@ -69,7 +69,7 @@ npx -y skills add https://github.com/ccwq/ccwq-skill-list --agent claude-code --
 | `ffmpeg-video-processing` | 用 ffmpeg / ffprobe 压缩、转码、裁剪、抽取音频与检查媒体 | [速查](#ffmpeg-video-processing) · [SKILL](skills/ffmpeg-video-processing/SKILL.md) |
 | `gemin-mirror` | Gemini 兼容镜像站的账号探针、账号切换与安全会话删除 | [速查](#gemin-mirror) · [README](skills/gemin-mirror/README.md) |
 | `git-history-cleaner` | 清理 Git 历史中的特定文件或目录 | [速查](#git-history-cleaner) · [SKILL](skills/git-history-cleaner/SKILL.md) |
-| `git-up` | Git 提交与 `.gitignore` 维护；默认按文件规划，`-d/--deep` 增强语义拆分，`-g/--grilling` 逐问审查，支持中文删除路径、委派与受控 push | [速查](#git-up) · [README](skills/git-up/README.md) |
+| `git-up` | Git 提交与 `.gitignore` 维护；默认按文件规划，`-d/--deep` 增强语义拆分，`-g/--grilling` 逐问审查，`-b/--back` 回到主分支并合入当前分支，支持中文删除路径、委派与受控 push | [速查](#git-up) · [README](skills/git-up/README.md) |
 | `handoff-portable` | 把当前任务交接给普通聊天 AI，生成可粘贴的单个 Markdown 文件并做结构校验与语义体检 | [速查](#handoff-portable) · [SKILL](skills/handoff-portable/SKILL.md) |
 | `joint-debugging` | 手动协调技术联调、故障诊断、验证与修复 | [速查](#joint-debugging) · [SKILL](skills/joint-debugging/SKILL.md) |
 | `lite-team` | 轻量多 Agent 协作，用协作板在不同 Agent / session 间手动交接 | [速查](#lite-team) · [README](skills/lite-team/README.md) |
@@ -605,6 +605,8 @@ $git-history-cleaner --repo /path/to/repo --path "*.log" --auto
 
 需要同文件内的语义拆分时，用 `-d` / `--deep`，单独使用等价 `-dp`。旧 `-z` 保留兼容。
 
+需要把功能分支的提交合回主分支时，用 `-b` / `--back`。它是独立主模式，自带交互，仅可与语言修饰组合。
+
 ```text
 /git-up -p               # 默认按文件输出完整 YAML，不提交
 /git-up -d               # 等价 -dp，深度规划，不提交
@@ -620,6 +622,7 @@ $git-history-cleaner --repo /path/to/repo --path "*.log" --auto
 /git-up -ds              # 委派一个子智能体深度规划并提交
 /git-up -i               # 增量维护 .gitignore
 /git-up -iv              # 校验并取消跟踪被 .gitignore 命中的已跟踪路径
+/git-up -b               # 回到本地主分支，并合入当前功能分支的提交
 /git-up -l en -p         # 使用英文输出
 /git-up -zp              # 兼容写法，等价 -p
 /git-up                  # 只生成一条 commit message
@@ -634,7 +637,7 @@ $git-history-cleaner --repo /path/to/repo --path "*.log" --auto
 <details>
 <summary>参数与模式</summary>
 
-模式：默认文件级 / deep 增强；动作：plan / grilling / modify / commit / plan+commit / sub-agent / ignore / default。
+模式：默认文件级 / deep 增强；动作：plan / grilling / modify / commit / plan+commit / sub-agent / ignore / back / default。
 
 | 简写 | 等价 | 作用 |
 |------|------|------|
@@ -648,6 +651,7 @@ $git-history-cleaner --repo /path/to/repo --path "*.log" --auto
 | `-z` | `--ez-fast` | 兼容旧参数，显式选择默认文件级模式；单独等价 `-p` |
 | `-i` | `--ignore` | 维护 `.gitignore` |
 | `-iv` | `--ignore-verify` | 找出被仓库内 `.gitignore` 命中但仍被跟踪的路径，确认后只从索引取消跟踪 |
+| `-b` | `--back` | 独立主模式：回到本地主分支，并合入当前功能分支已提交的改动 |
 | `-l <zh\|en>` | `--lang` | 控制输出语言，默认 `zh` |
 
 - `-pcP` 默认按文件规划、提交并 push；`-dpcP` 启用深度规划后执行同一动作。
@@ -657,6 +661,8 @@ $git-history-cleaner --repo /path/to/repo --path "*.log" --auto
 - `-dc` 遇默认文件级计划时重新深度规划；`-zc` 遇深度计划时拒绝，不静默降级。
 - `-d` 与 `-z` 冲突；`-i` 不与规划、执行、委派、讨论或深度修饰组合。纯规划不能带 `-P`，`-zP` 同样拒绝。
 - `-iv` / `--ignore-verify` 是独立主模式，不解释为 `-i -v`。候选只取仓库内各级 `.gitignore` 命中的已跟踪路径，排除 `.git/info/exclude` 与全局 `core.excludesFile`。普通候选一次批量确认，风险候选（有工作区或暂存修改）逐文件确认，submodule 只提示不取消跟踪。未经确认索引零变化；只改索引，工作区文件保留；不提交、不 push。`-f` 只用于已逐文件确认且确有必要的单个风险文件。
+- `-b` 只可搭配语言修饰。工作区干净时直接切回并合并；有未提交改动时先确认「提交／忽略／stash」。只在本地操作，保留来源分支。主分支配置、冲突处理和恢复方式见 [Back 流程](skills/git-up/references/back.md)。
+- `-p`、`-c` 及两者的组合在非主分支上只提醒一次，仍在当前分支继续；在主分支上不提醒。
 - 默认文件级计划在 `parse`、`commit` 和快车道检查时传 `--ez-fast`；深度计划不传。`--deep` 是 Skill 参数，不是执行器 CLI 参数。
 - 默认模式沿用 `suppressed_split` 判据：尽力而为、允许为空、不保证完整。`-g/--grilling` / `--modify` 保留当前深度；无计划先按当前深度规划；只有显式 `-d/--deep` 才切换为深度模式。
 - Grilling 使用可用的 `AskUserQuestion` 给推荐选项，等待用户回答、不自答；旧 `--discuss` 与 `-g/--grilling` 等价，不再作为主入口。完整审查流程见 [grilling reference](skills/git-up/references/grilling.md)，无需安装特定外部 skill。
