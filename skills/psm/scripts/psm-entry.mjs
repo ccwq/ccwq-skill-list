@@ -1,6 +1,7 @@
 // /psm 入口 seam：把 parseInvocation 的分流决策接到真实动作上。
-// 调度先于动作：refuse / help 路由不做任何 CLI 调用、不建会话；
-// task / maintenance / setup 路由才进入宿主生命周期。
+// 调度先于动作：refuse / help / setup 路由不做任何 CLI 调用、不建会话；
+// task 路由创建 MemorySession 进入宿主生命周期；session 路由只更新会话状态；
+// maintenance 只报告路由结果（动作由对应流程承接，本 seam 未接入）。
 //
 // 会话状态（session-level 开关）由宿主持有并跨任务传递：
 //   const state = createSessionState();        // 宿主每会话一次
@@ -26,23 +27,6 @@ const SESSION_FLAG_TO_POLICY = {
   'no-rate-session': 'auto_rate',
 };
 
-/** 把解析结果映射成 MemorySession 选项；refuse/help 返回 null。 */
-function toSessionOptions(result, state) {
-  switch (result.kind) {
-    case 'task':
-      return { taskOverrides: {
-        auto_load: result.noLoad ? false : undefined,
-        auto_save: result.noSave ? false : undefined,
-        auto_rate: result.noRate ? false : undefined,
-      } };
-    case 'session':
-      for (const flag of result.flags) state.flags.add(flag);
-      return { sessionOverrides: sessionPolicyFrom(state) };
-    default:
-      return null;
-  }
-}
-
 /** 从宿主会话状态计算会话级策略覆盖。 */
 function sessionPolicyFrom(state) {
   const policy = {};
@@ -65,7 +49,7 @@ export function isImplicitTask(raw) {
  * 返回 { route, kind, result, session? }：
  *   - help / refuse：不建会话、零 CLI 调用；
  *   - task：新建 MemorySession 并 beginTask，body 作为任务上下文；
- *   - session：应用会话级开关后按任务路径继续（无正文时报告状态即可）；
+ *   - session：把会话级开关写入宿主持有状态并返回当前策略；后续任务自然生效；
  *   - maintenance / setup：本次只报告路由结果，动作由对应流程承接（工单 04 不实现接入写入）。
  */
 export async function runInvocation(raw, options = {}) {
