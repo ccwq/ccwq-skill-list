@@ -33,6 +33,7 @@ const ARGUMENT_HINT_SKILLS = new Set([
   'chatgpt-web-skill',
   'advise-motion-effects',
   'agent-human-debug',
+  'aria-filedown',
   'txsum',
   'deep-investigation',
   'engineering-method-selector',

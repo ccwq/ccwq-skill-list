@@ -56,7 +56,7 @@ npx -y skills add https://github.com/ccwq/ccwq-skill-list --agent claude-code --
 |-------|------|------|
 | `advise-motion-effects` | 动效与视觉特效工程顾问，把目标效果拆解到 20 项工具的能力与功能入口 | [速查](#advise-motion-effects) · [SKILL](skills/advise-motion-effects/SKILL.md) |
 | `agent-human-debug` | Agent 主导、人类执行的跨平台故障诊断；最小只读 probe、脱敏回传 | [速查](#agent-human-debug) · [README](skills/agent-human-debug/README.md) |
-| `aria-filedown` | 手动授权的 aria2 稳定下载，支持代理优先级与项目 `.env` | [速查](#aria-filedown) · [SKILL](skills/aria-filedown/SKILL.md) |
+| `aria-filedown` | 手动授权的 aria2 下载；复用已有二进制，Windows x64 支持用户级安装 | [速查](#aria-filedown) · [SKILL](skills/aria-filedown/SKILL.md) |
 | `bash-completion` | 配置与排查 Bash 补全：Tab、fzf、ble.sh、zoxide 及启动顺序冲突 | [速查](#bash-completion) · [SKILL](skills/bash-completion/SKILL.md) |
 | `chatgpt-web-skill` | 在指定 ChatGPT Project 中受授权地调查、生成/编辑图片与结构化审查，核验归属和完整发送 | [速查](#chatgpt-web-skill) · [README](skills/chatgpt-web-skill/README.md) |
 | `txsum` | 对原文做分层保真总结：候选标题、精炼摘要、扩展摘要、观点与结构化总结 | [速查](#txsum) · [SKILL](skills/txsum/SKILL.md) |
@@ -167,6 +167,8 @@ $agent-human-debug 联调容器中的前后端问题，要求每轮只执行一�
 
 ```text
 $aria-filedown 使用代理下载 https://example.com/model.zip 到 ./downloads
+python skills/aria-filedown/scripts/aria2-wrapper.py --check
+python skills/aria-filedown/scripts/aria2-wrapper.py --install
 python skills/aria-filedown/scripts/aria2-wrapper.py -p http://localhost:7897 -- https://example.com/file.zip
 ```
 
@@ -177,10 +179,13 @@ python skills/aria-filedown/scripts/aria2-wrapper.py -p http://localhost:7897 --
 
 | 参数 | 说明 | 默认值 |
 |------|------|--------|
+| `--check` | 仅检查本地 aria2c；缺失时返回 `1` 并报告候选目录或系统安装提示 | `false` |
 | `--proxy <URL>` / `-p <URL>` | 本次下载或 aria2 安装使用的代理，优先级最高 | 无 |
-| `--install` | 缺少 `aria2c` 时安装；必须先确认安装目录 | `false` |
-| `--install-dir <目录>` | aria2 安装目录 | `ARIA2C` 或无 |
+| `--install` | 缺少 aria2c 时安装；仅 Windows x64 支持，须事先确认安装 | `false` |
+| `--install-dir <目录>` | 显式安装目录。跨工作目录使用时，传同一个绝对路径 | `ARIA2C`，否则使用用户级共享目录 |
 | `--progress <模式>` | `auto`、`tty`、`jsonl`、`off` | `auto` |
+
+查找优先级：`ARIA2C_BIN` → `PATH` → `--install-dir` 或 `ARIA2C` → 用户级共享目录。默认安装到 `%LOCALAPPDATA%/aria-filedown/aria2/1.37.0/windows-x64`；未设置 `LOCALAPPDATA` 时使用用户主目录下的 `AppData/Local`。其他平台优先使用系统包管理器，或用 `ARIA2C_BIN` 指定现有二进制的绝对路径。
 
 代理优先级为命令行 > 进程环境 > 项目 `.env`；每层内 `ARIA2_PROXY` > `PROXY`。项目 `.env` 位于 Git 根目录，代理凭据不会回显。`--` 之后的参数原样透传给 aria2。
 

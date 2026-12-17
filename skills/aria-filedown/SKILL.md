@@ -1,6 +1,7 @@
 ---
 name: aria-filedown
 description: 手动使用 aria2 执行稳定下载。仅当用户明确调用，或普通下载已出现网络错误且用户同意切换时使用；支持大文件、SDK、模型、压缩包、安装器和断点续传。
+argument-hint: "<url> [output-dir]"
 disable-model-invocation: true
 ---
 
@@ -19,9 +20,11 @@ disable-model-invocation: true
 ## 执行边界
 
 1. 先确认目标 URL、输出目录和当前下载目标的授权。
-2. 先运行 `--check`；若缺少 aria2c，说明候选安装目录并单独征得安装确认。
-3. 执行下载时，人类优先 `--progress tty`，脚本/Agent 消费事件时使用 `--progress jsonl`。
-4. 只在已获允许时读取代理配置；回报代理**来源**，不要回显包含凭据的代理 URL。
+2. 运行 `python <skill-dir>/scripts/aria2-wrapper.py --check`。退出码为 `0` 时复用回显的二进制路径；已指定安装目录时，检查和下载都传入同一个绝对路径。
+3. 检查未找到二进制时，按输出分支处置：
+   - **给出候选安装目录**：告知用户该目录并单独征得安装同意，再执行 `--install`。未指定目录时使用用户级共享目录；同一用户换项目后也能复用。
+   - **提示系统安装**：用系统包管理器安装后再检查，或请用户通过 `ARIA2C_BIN` 指定可信二进制的绝对路径。
+4. 执行下载时，人类优先 `--progress tty`，脚本/Agent 消费事件时使用 `--progress jsonl`。只在已获允许时读取代理配置；回报代理**来源**，不要回显包含凭据的代理 URL。
 
 ## 代理优先级
 
@@ -31,20 +34,8 @@ disable-model-invocation: true
 - 只支持 `ARIA2_PROXY` 和 `PROXY`，不支持拼写错误的 `AIRA2_PROXY`。
 - `.env` 仅作本次读取，不写入、不导出、不显示其中的值。
 
-## 常用调用
+## 安装边界
 
-```bash
-# 仅检查 aria2c
-python scripts/aria2-wrapper.py --check
+包装器只在 Windows x64 自动安装固定版本 `1.37.0`。成功安装后保留本地完整性记录；校验失败时，重新安装仍须单独获准。普通检查不读取代理，也不检查在线更新。不自动扫描或迁移旧项目的 `bin`；复用旧副本时显式指定其绝对路径。
 
-# 指定代理下载；-p 与 --proxy 等价
-python scripts/aria2-wrapper.py -p http://localhost:7897 -- https://example.com/file.zip
-
-# 缺少 aria2c 时，先经用户确认再安装并下载
-python scripts/aria2-wrapper.py --install --install-dir ./bin/aria -- https://example.com/file.zip
-
-# 输出 JSONL 状态
-python scripts/aria2-wrapper.py --progress jsonl -- https://example.com/file.zip
-```
-
-包装器保留 aria2 `1.37.0` 的固定版本。安装包下载发生网络错误时，按两轮、每轮两次重试；轮内等待 10 秒，轮间等待 25 秒，失败后仅提示可选代理地址。
+安装包下载发生网络错误时，按两轮、每轮两次尝试；轮内等待 10 秒，轮间等待 25 秒。运行包装器的 `--help` 可查看可用参数。
