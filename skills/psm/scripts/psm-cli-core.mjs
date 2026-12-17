@@ -316,6 +316,28 @@ min_freshness: ${config.min_freshness}
     valid: '记忆库可用。',
   };
 
+  // 原子写入（memory-lock atomicReplace、memory-cache writeCache、saveTaxonomy）
+  // 在库目录留下的瞬态临时文件形如 <正文目标>.psm-<pid>-<毫秒>.tmp。并发场景下
+  // 另一个写入方的门禁扫描会看到它；归属只认「精确文件名形态 + 登记属主仍持有
+  // 对应活跃锁」：文件名里的活 pid 本身不构成归属，无活跃锁背书的同形文件
+  // （崩溃残留、无主文件）一律保持来源不明，fail closed。
+  // runtime install/update 的 pid-only 形态（无 -<毫秒> 段）不匹配本形态，保持来源不明。
+  const TEMP_SHAPE = /^(memory\.md|cache\.jsonl|tags\.json)\.psm-(\d{1,10})-(\d{1,16})\.tmp$/;
+
+  /**
+   * 判断一个同形临时文件是否被登记属主的活跃锁覆盖。
+   * 锁映射：memory.md / tags.json → memory.lock，cache.jsonl → cache.lock。
+   * 锁缺失、不可读或属主 pid 不匹配都判「无归属」；读锁不创建、不写入任何文件。
+   */
+  function tempCoveredByLock(base, match) {
+    const lockName = match[1] === 'cache.jsonl' ? 'cache.lock' : 'memory.lock';
+    let meta;
+    try { meta = JSON.parse(fs.readFileSync(path.join(base, lockName), 'utf8')); }
+    catch { return false; }
+    if (String(meta.pid) !== match[2]) return false;
+    try { process.kill(meta.pid, 0); return true; } catch (error) { return error.code === 'EPERM'; }
+  }
+
   /**
    * 判定当前项目的记忆库状态。
    * - missing：目录不存在或完全为空（两者都表示「未使用项目记忆」）。
@@ -348,7 +370,14 @@ min_freshness: ${config.min_freshness}
       state.missing_files = [...LIBRARY_CORE_FILES];
       return state;
     }
-    state.unknown_entries = entries.filter((name) => !LIBRARY_KNOWN_ENTRIES.has(name));
+    // 来源不明判定：同形瞬态临时文件只有在「精确形态 + 登记属主持活跃锁」时豁免
+    // （并发写入窗口）；其余一律保持来源不明，不按前缀或活 pid 放行。
+    state.unknown_entries = entries.filter((name) => {
+      if (LIBRARY_KNOWN_ENTRIES.has(name)) return false;
+      const match = TEMP_SHAPE.exec(name);
+      if (!match) return true;
+      return !tempCoveredByLock(p.base, match);
+    });
     state.missing_files = LIBRARY_CORE_FILES.filter((name) => !fs.existsSync(path.join(p.base, name)));
 
     const config = loadConfig();

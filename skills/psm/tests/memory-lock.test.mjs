@@ -127,6 +127,79 @@ test('concurrent CLI writers serialize through the lock', async () => {
 });
 
 /**
+ * Given：已 init 的库；寄存一个活跃 memory.lock（属主为当前活进程），并留下与其属主
+ *       pid 同形的原子写入临时文件 memory.md.psm-<pid>-<毫秒>.tmp
+ * When：只读查询库状态（library-status），再用超短锁超时尝试写入（add）
+ * Then：状态仍是 valid，unknown_entries 为空；写入通过库门禁、只卡在寄存锁上（锁超时），
+ *       库目录内容不变，临时文件原样保留
+ * 防回归：并发写入方 B 在门禁扫描中看到写入方 A 的原子临时文件，被误判「来源不明」拒绝写入；
+ *       同时约束归属判定只认「精确文件名形态 + 活跃锁登记属主」，文件名里的活 pid 本身不构成归属
+ */
+test('an atomic temp covered by the registered owner lock is not an unknown entry', () => {
+  const root = temp(); run(root, 'init');
+  const base = path.join(root, '.project-self-memory');
+  // 寄存一个活跃锁：属主是当前测试进程（活着），使 pid 存活检查成立。
+  fs.writeFileSync(lock(root), JSON.stringify({ pid: process.pid, created_at: new Date().toISOString() }));
+  const tempName = `memory.md.psm-${process.pid}-${Date.now()}.tmp`;
+  const tempFile = path.join(base, tempName);
+  fs.writeFileSync(tempFile, '写入窗口中的半成品正文');
+  const before = fs.readFileSync(memory(root));
+
+  const status = JSON.parse(run(root, 'library-status'));
+  let stderr = '';
+  try {
+    // 与「live lock blocks writers」用例同一惯例：写入应通过库门禁、卡在寄存锁上等待超时。
+    run(root, 'add', '--type', 'fact', '--content-file', body(root, '甲'));
+  } catch (error) { stderr = error.stderr || ''; }
+
+  assert.equal(status.state, 'valid', '锁窗口内的同形临时文件不应判半初始化');
+  assert.deepEqual(status.unknown_entries, []);
+  assert.match(stderr, /锁超时/, '写入应通过库门禁、只被寄存锁拦下');
+  assert.doesNotMatch(stderr, /来源不明/, '门禁不得把锁窗口内的临时文件当成来源不明');
+  assert.ok(fs.existsSync(tempFile), '门禁分类不得清理或改写临时文件');
+  assert.ok(fs.readFileSync(memory(root)).equals(before), '被寄存锁拦下的写入不得改动正文');
+  fs.unlinkSync(lock(root));
+  fs.unlinkSync(tempFile);
+});
+
+/**
+ * Given：已 init 的库；一个与库无任何锁关联的活进程（当前测试进程）留下同形孤儿临时文件，
+ *       库目录没有任何 memory.lock
+ * When：只读查询库状态（library-status）
+ * Then：库仍判半初始化，unknown_entries 原样列出该文件，目录内容不变
+ * 防回归：按「文件名前缀 + 活 pid」全局放行无主临时文件——文件名里的活 pid 不构成归属
+ */
+test('an orphan same-shaped temp from an unrelated live pid stays unknown', () => {
+  const root = temp(); run(root, 'init');
+  const base = path.join(root, '.project-self-memory');
+  const tempName = `memory.md.psm-${process.pid}-${Date.now()}.tmp`;
+  fs.writeFileSync(path.join(base, tempName), '无主同形文件');
+
+  const status = JSON.parse(run(root, 'library-status'));
+
+  assert.equal(status.state, 'half_initialized');
+  assert.deepEqual(status.unknown_entries, [tempName]);
+});
+
+/**
+ * Given：已 init 的库；一个崩溃残留的同形孤儿临时文件（pid 已死），库目录没有 memory.lock
+ * When：只读查询库状态（library-status）
+ * Then：库仍判半初始化，unknown_entries 原样保留该文件名
+ * 防回归：崩溃残留被静默豁免或清理——无主残留必须持续暴露给用户显式处置
+ */
+test('a same-shaped orphan temp with a dead owner pid remains unknown', () => {
+  const root = temp(); run(root, 'init');
+  const base = path.join(root, '.project-self-memory');
+  const tempName = 'memory.md.psm-4294967294-1797548324664.tmp';
+  fs.writeFileSync(path.join(base, tempName), '崩溃残留');
+
+  const status = JSON.parse(run(root, 'library-status'));
+
+  assert.equal(status.state, 'half_initialized');
+  assert.deepEqual(status.unknown_entries, [tempName]);
+});
+
+/**
  * Given：备份目录不可写（文件占用同名路径）
  * When：执行 add
  * Then：命令失败且原文件保持可用
