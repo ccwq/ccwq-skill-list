@@ -319,3 +319,129 @@ test('missing declared entry falls back to conventional index', () => {
   assert.equal(found.length, 1);
   assert.equal(path.basename(found[0]), 'WIKI.md');
 });
+
+// —— follow-up 回归：三条已确认路由缺口 + 授权越界 insideProject + 非常规文件 ——
+
+/**
+ * Given：项目声明索引入口 docs/INDEX.md 与约定 WIKI.md 同时存在
+ * When：buildWikiRecall 以 major-change 模式携带 declaredEntry 查询
+ * Then：index 首位是声明入口；约定入口作后备（宿主转发声明入口，seam 不猜外部路径）
+ * 防回归：buildWikiRecall 不接收/不转发 declaredEntry，声明入口永远排不上首位
+ */
+test('buildWikiRecall forwards declaredEntry so declared index ranks first', () => {
+  const root = temp();
+  sshFixture(root);
+  fs.mkdirSync(path.join(root, 'docs'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'docs', 'INDEX.md'), '# 模块声明索引\n');
+  const recall = buildWikiRecall({
+    memoryPath: memoryFile(root),
+    records: [{ id: '0001', content: 'SSH 排查见 [SSH 排查步骤](../wiki/runbook-ssh.md)。' }],
+    projectRoot: root,
+    need: 'major-change',
+    declaredEntry: 'docs/INDEX.md',
+  });
+  assert.equal(recall.usedWiki, true);
+  assert.ok(Array.isArray(recall.index) && recall.index.length >= 2);
+  assert.equal(path.basename(recall.index[0]), 'INDEX.md', '声明入口最优先');
+  assert.equal(path.basename(recall.index[1]), 'WIKI.md', '约定入口后备');
+});
+
+/**
+ * Given：procedure 路由但短判断无任何末尾链接（记忆未命中 Wiki 直达）
+ * When：buildWikiRecall 以 procedure 模式查询
+ * Then：stop 为 no-link 且返回索引候选（需要步骤时 Wiki 是必要的）
+ * 防回归：no-link 的 procedure 路由不回退索引，宿主拿不到可用入口
+ */
+test('procedure route with no link still returns index candidates', () => {
+  const root = temp();
+  sshFixture(root);
+  const recall = buildWikiRecall({
+    memoryPath: memoryFile(root),
+    records: [{ id: '0001', content: 'SSH 连不上先查 sshd 状态与本机网络。' }],
+    projectRoot: root,
+    need: 'procedure',
+  });
+  assert.equal(recall.usedWiki, false);
+  assert.equal(recall.stop, 'no-link');
+  assert.ok(Array.isArray(recall.index) && recall.index.length >= 1, '无链接时回退索引');
+});
+
+/**
+ * Given：--no-load（skipped:true）且宿主误传 need:major-change
+ * When：buildWikiRecall 查询
+ * Then：skipped:true、index 为 null、judgments 为空——硬零 Wiki 工作，不做任何索引查找
+ * 防回归：skipped 仍按 major-change 执行文件系统索引定位
+ */
+test('skipped with major-change performs zero wiki work, no index lookup', () => {
+  const root = temp();
+  sshFixture(root);
+  const recall = buildWikiRecall({
+    memoryPath: memoryFile(root),
+    records: [{ id: '0001', content: 'SSH 排查见 [SSH 排查步骤](../wiki/runbook-ssh.md)。' }],
+    projectRoot: root,
+    need: 'major-change',
+    skipped: true,
+  });
+  assert.equal(recall.skipped, true);
+  assert.equal(recall.index, null, 'skipped 不做索引查找');
+  assert.equal(recall.usedWiki, false);
+  assert.equal(recall.judgments.length, 0);
+  assert.equal(recall.pages.length, 0);
+});
+
+/**
+ * Given：宿主在 beginTask 声明项目/模块 Wiki 索引入口（wikiIndexEntry）
+ * When：payload.wiki 以 major-change 模式交付
+ * Then：payload.wiki.index 首位是声明入口（生产 seam 转发，宿主不改即可用）
+ * 防回归：MemorySession 不转发声明入口，payload 只有猜测路径
+ */
+test('beginTask forwards host-declared wiki index entry into payload.wiki', async () => {
+  const { MemorySession } = await import('../scripts/memory-session.mjs');
+  const root = temp();
+  validLibraryFixture(root,
+    '<!-- <psm-store version="1" next_id="0002" group_dimension="" /> -->\n'
+    + '<!-- <psm id="0001" type="fact" status="active" positive="0" negative="0" created_at="2026-08-05T00:00:00Z" last_scored_at="" /> -->\n'
+    + 'SSH 连不上先查 sshd 状态，直达 [SSH 排查](../wiki/runbook-ssh.md)。\n');
+  fs.mkdirSync(path.join(root, 'docs'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'docs', 'INDEX.md'), '# 声明索引\n');
+  const session = new MemorySession({ projectRoot: root });
+  const payload = await session.beginTask({ query: 'SSH 连不上', wikiNeed: 'major-change', wikiIndexEntry: 'docs/INDEX.md' });
+  await session.endTask();
+  assert.ok(payload.wiki && Array.isArray(payload.wiki.index) && payload.wiki.index.length >= 1);
+  assert.equal(path.basename(payload.wiki.index[0]), 'INDEX.md', 'payload 首位是声明入口');
+});
+
+/**
+ * Given：allowOutside:true 显式授权项目外目标（项目规则或用户允许）
+ * When：resolveWikiLink 解析项目外真实目标
+ * Then：followable:true 且 realTarget 可用，但 insideProject 如实为 false
+ * 防回归：授权越界时 insideProject 误报 true，宿主无法区分内外
+ */
+test('explicitly allowed outside target reports insideProject false', () => {
+  const root = temp();
+  sshFixture(root);
+  const outside = temp();
+  fs.mkdirSync(path.join(root, '.project-self-memory', 'wiki'), { recursive: true });
+  fs.symlinkSync(path.join(outside, 'shared-wiki.md'), path.join(root, '.project-self-memory', 'wiki', 'shared.md'));
+  fs.writeFileSync(path.join(outside, 'shared-wiki.md'), '# 共享 Wiki\n');
+  const resolution = resolveWikiLink(memoryFile(root), 'wiki/shared.md', { projectRoot: root, allowOutside: true });
+  assert.equal(resolution.followable, true, '授权后可跟随');
+  assert.ok(resolution.realTarget, '产出真实路径');
+  assert.equal(resolution.insideProject, false, '如实标示目标在项目外');
+});
+
+/**
+ * Given：链接目标解析后是目录而非常规文件
+ * When：resolveWikiLink 解析
+ * Then：不可跟随并说明原因，不产出目录真实路径
+ * 防回归：把目录当页线索交付，宿主按文件读取失败或误读
+ */
+test('directory target is refused as non-regular file', () => {
+  const root = temp();
+  sshFixture(root);
+  fs.mkdirSync(path.join(root, 'wiki', 'runbook-dir'), { recursive: true });
+  const resolution = resolveWikiLink(memoryFile(root), '../wiki/runbook-dir', { projectRoot: root });
+  assert.equal(resolution.followable, false);
+  assert.match(resolution.reason, /非常规|目录|文件/);
+  assert.equal(resolution.realTarget, null);
+});

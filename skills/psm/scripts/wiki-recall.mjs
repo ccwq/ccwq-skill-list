@@ -35,11 +35,6 @@ export function extractWikiLink(content) {
 export function resolveWikiLink(memoryPath, link, options = {}) {
   const base = path.dirname(path.resolve(String(memoryPath || '')));
   const raw = String(link ?? '').trim();
-  const outside = (value) => {
-    const resolved = path.resolve(base, value);
-    const rel = path.relative(path.resolve(options.projectRoot || base), resolved);
-    return resolved, rel.startsWith('..') || path.isAbsolute(rel);
-  };
 
   // 远程目标（含协议前缀与协议相对 //host）一律不本地解析，须显式授权。
   const remote = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(raw) || raw.startsWith('//');
@@ -82,7 +77,24 @@ export function resolveWikiLink(memoryPath, link, options = {}) {
       escapedViaSymlink: true,
     };
   }
-  return { followable: true, reason: null, realTarget: real, insideProject: true, outsideTarget: null };
+  // 只对常规文件交付页线索：目录、设备等特殊文件不是可读页。
+  let stat = null;
+  try {
+    stat = fs.statSync(real);
+  } catch {
+    return { followable: false, reason: '链接目标状态不可读：' + raw, realTarget: null, insideProject: !realOutside, outsideTarget: realOutside ? relReal : null };
+  }
+  if (!stat.isFile()) {
+    return {
+      followable: false,
+      reason: '链接目标不是常规文件（目录或其他特殊文件）：' + raw,
+      realTarget: null,
+      insideProject: !realOutside,
+      outsideTarget: realOutside ? relReal : null,
+    };
+  }
+  // insideProject 如实反映真实目标位置；显式授权的项目外目标 followable 但仍标示在外。
+  return { followable: true, reason: null, realTarget: real, insideProject: !realOutside, outsideTarget: realOutside ? relReal : null };
 }
 
 /**
@@ -114,28 +126,33 @@ function safeRead(absPath) {
  *   - supersession: 页内取代记录线索（不自动改写链接、不自动换页）。
  * 永不执行历史步骤、永不写入。
  */
-export function buildWikiRecall({ memoryPath, records, projectRoot, need = 'short', allowOutside = false, skipped = false } = {}) {
+export function buildWikiRecall({ memoryPath, records, projectRoot, need = 'short', allowOutside = false, skipped = false, declaredEntry = null } = {}) {
   const judgments = [];
   let linkTarget = null;
+  // --no-load 硬零 Wiki 工作：不解析判断、不查索引，任何 need 都不产生文件系统读取。
   if (skipped !== true) {
     for (const record of records || []) {
-    const content = String(record?.content ?? record?.body ?? '');
-    const parsed = extractWikiLink(content);
-    judgments.push({
-      id: record?.id ?? null, content,
-      link: parsed ? parsed.link : null, linkText: parsed ? parsed.text : null,
-    });
-    if (parsed && !linkTarget) linkTarget = parsed;
+      const content = String(record?.content ?? record?.body ?? '');
+      const parsed = extractWikiLink(content);
+      judgments.push({
+        id: record?.id ?? null, content,
+        link: parsed ? parsed.link : null, linkText: parsed ? parsed.text : null,
+      });
+      if (parsed && !linkTarget) linkTarget = parsed;
     }
   }
   const result = { need, usedWiki: false, judgments, pages: [], index: null, supersession: null };
-  if (skipped === true) result.skipped = true;
+  if (skipped === true) {
+    result.skipped = true;
+    return result;
+  }
   const memoryDirResolved = path.dirname(path.resolve(String(memoryPath || '')));
+  const findIndex = () => locateWikiIndex(projectRoot, { memoryDir: memoryDirResolved, declaredEntry });
   if (need === 'short') return result; // 短判断独立可读：不查索引、不展开页
   if (!linkTarget) {
-    // 无合适链接：不猜项目外路径，需要时给索引入口。
+    // 无合适链接：不猜项目外路径；procedure/major-change 都需要 Wiki，回退索引。
     result.stop = 'no-link';
-    if (need === 'major-change') result.index = locateWikiIndex(projectRoot, { memoryDir: memoryDirResolved });
+    result.index = findIndex();
     return result;
   }
   const resolution = resolveWikiLink(memoryPath, linkTarget.link, { projectRoot, allowOutside });
@@ -143,7 +160,7 @@ export function buildWikiRecall({ memoryPath, records, projectRoot, need = 'shor
     // 断链/越界/远程：说明原因，回退到可用索引，不自动修链接。
     result.stop = 'unresolved-link';
     result.reason = resolution.reason;
-    result.index = locateWikiIndex(projectRoot, { memoryDir: memoryDirResolved });
+    result.index = findIndex();
     return result;
   }
   result.usedWiki = true;
@@ -156,7 +173,7 @@ export function buildWikiRecall({ memoryPath, records, projectRoot, need = 'shor
   });
   if (need === 'major-change') {
     // 重大变更即使已有直达页也查索引，核对取代记录、回退条件与现场。
-    result.index = locateWikiIndex(projectRoot, { memoryDir: memoryDirResolved });
+    result.index = findIndex();
     const superseded = safeRead(resolution.realTarget).match(/被\s*\[([^\]]+)\]\(([^)]+)\)\s*取代/);
     if (superseded) {
       result.supersession = {
