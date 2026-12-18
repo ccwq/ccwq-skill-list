@@ -581,8 +581,10 @@ export class MemorySession {
     if (!Array.isArray(confirmed)) throw new TypeError('confirmed 必须是数组');
     const handle = this.confirmHandle;
     const result = applyConfirmedWrites(handle, this, { confirmed });
-    // 冲突项按现状刷新：内容项走 planSavePreview、反馈项走 planRatePreview
-    // （同轮新信封，token 不变），重新勾选后才可再应用。
+    // 冲突项按现状刷新：内容项走 planSavePreview 重出可执行条目（重新勾选构成
+    // 新的明确确认）；反馈项（rate）不复用旧证据——旧证据绑定的是旧版本，并发
+    // 漂移后旧内容不再有可执行评分项，只报告目标版本变化并失效旧信封；重新评估
+    // 须新的、实际绑定新版的可信证据（复核门禁 08-1）。
     const pausedKeys = new Set(result.items.filter((r) => r.status === 'paused-conflict').map((r) => r.key));
     let rePreview = null;
     if (pausedKeys.size && handle) {
@@ -592,19 +594,18 @@ export class MemorySession {
         const refreshed = [];
         const skipped = [];
         const saveProposals = [];
-        const rateProposals = [];
         for (const item of paused) {
           if (item.kind === 'rate') {
             const record = records.find((r) => String(r.id) === item.target);
-            // 刷新语义是「基于现状重新确认」：省略版本号，让新信封绑定当前版本；
-            // 带旧版本会被 planRatePreview 再判漂移。
-            rateProposals.push(record ? {
-              recordId: item.target,
-              // 同一轮已通过信任门，刷新只重绑版本：以直接因果保持原方向，
-              // observation 字符串无法再过对象型 direct_result 校验。
-              kind: item.rate.event_kind, source: 'automatic', direct_causal: true,
-              event_id: item.evidence.event_id,
-            } : null);
+            // 类型隔离：反馈项只说明现状并终止旧信封（终态键），不生成新确认项、
+            // 不重述因果声明；独立项（内容项）照常重预览。
+            handle.terminalKeys.add(item.key);
+            skipped.push({
+              key: item.key, reason: 'paused-conflict', kind: 'rate',
+              detail: record
+                ? `目标记录 ${item.target} 已并发变更（基准 ${String(item.target_record_version).slice(0, 8)}… → 现状 ${String(record.record_version || recordVersion(record)).slice(0, 8)}…），旧证据不可重绑；须基于新版重新评估并提供新的可信宿主证据`
+                : `目标记录 ${item.target} 已不存在，旧证据失效；如需反馈须基于实际使用重新评估`,
+            });
           } else if (item.kind === 'add') {
             saveProposals.push({ type: item.type, content: item.content, group: item.group, evidence: item.evidence, verified: true, isNew: true, conflictFree: true });
           } else {
@@ -612,15 +613,12 @@ export class MemorySession {
           }
         }
         const savePlan = saveProposals.length ? planSavePreview({ records, proposals: saveProposals }) : { items: [], skipped: [] };
-        const ratePlan = rateProposals.some(Boolean) ? planRatePreview({ records, evidence: rateProposals.filter(Boolean), taskId: String(this.taskId || '') }) : { items: [], skipped: [] };
-        // 目标已消失的反馈条目按现状如实报不可用，不混入新信封。
-        const lostRate = rateProposals.filter((p) => !p).length;
-        for (let i = 0; i < lostRate; i += 1) skipped.push({ key: null, reason: 'target-missing', detail: '目标记录已不存在，反馈须重新评估' });
-        refreshed.push(...savePlan.items, ...ratePlan.items);
-        skipped.push(...savePlan.skipped, ...ratePlan.skipped);
+        refreshed.push(...savePlan.items);
+        skipped.push(...savePlan.skipped);
         if (refreshed.length) {
           handle.refresh(refreshed);
-          rePreview = { items: handle.items.filter((item) => pausedKeys.has(item.key)), skipped };
+          // 反馈项已是终态，不会出现在刷新条目里；只回内容项的可执行重预览。
+          rePreview = { items: handle.items.filter((item) => pausedKeys.has(item.key) && item.kind !== 'rate'), skipped };
         } else {
           rePreview = { items: [], skipped };
         }

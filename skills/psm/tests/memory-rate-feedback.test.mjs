@@ -183,9 +183,9 @@ test('duplicate exact event is idempotent in the ledger', async () => {
 /**
  * Given：反馈预览后、确认前，目标记录被外部并发修订（真实独立 CLI 写入）
  * When：宿主勾选该反馈并 applyConfirmations
- * Then：该项 paused-conflict（事件不写到旧版本）；另一新增内容项照常 written；
- *       rePreview 提供基于新版本的反馈信封
- * 防回归：反馈无视并发变更直接写旧版本账本（投影不到当前记录）
+ * Then：该项 paused-conflict；另一新增内容项照常 written；重预览只说明现状、
+ *       不返回可执行反馈条目（旧证据不得重绑新版本）；账本保持 0
+ * 防回归：漂移后旧结果经重新勾选被计入未被使用的新版本
  */
 test('concurrent record change pauses the rate item and siblings continue', async () => {
   const root = temp();
@@ -215,17 +215,18 @@ test('concurrent record change pauses the rate item and siblings continue', asyn
   assert.equal(statuses['rate:0001'], 'paused-conflict', `并发变更的反馈应暂停：${JSON.stringify(applied.items)}`);
   assert.equal(statuses['add:1'], 'written', '独立新增应继续');
   assert.equal(JSON.parse(run(root, 'evidence', 'inspect')).events.length, 0, '旧版本上不得写入事件');
-  assert.ok(applied.rePreview, '冲突反馈应附基于现状的重预览');
-  assert.ok(applied.rePreview.items.some((item) => item.key === 'rate:0001'), '重预览应含刷新后的反馈条目');
+  assert.ok(applied.rePreview, '冲突反馈应附现状说明');
+  // 复核红线：旧证据不得向并发后的新版本重绑——重预览不返回可执行反馈条目。
+  assert.equal(applied.rePreview.items.filter((item) => item.kind === 'rate').length, 0,
+    `重预览不得返回可执行反馈条目：${JSON.stringify(applied.rePreview)}`);
+  assert.ok(applied.rePreview.skipped.some((s) => s.detail && s.detail.includes('重新评估')),
+    '现状说明应指出该结果须基于新版重新评估');
 
-  // 重新勾选刷新后的反馈信封：事件写在新版本上，投影生效。
-  const refreshed = applied.rePreview.items.find((item) => item.key === 'rate:0001');
-  const second = await session.applyConfirmations([refreshed]);
-  assert.equal(second.items[0].status, 'written', `新版本反馈应可写入：${JSON.stringify(second.items)}`);
-  const events = JSON.parse(run(root, 'evidence', 'inspect')).events;
-  assert.equal(events.length, 1);
-  assert.equal(events[0].record_version, JSON.parse(run(root, 'inspect', '0001')).record_version,
-    '事件应绑定并发后的当前版本');
+  // 即使强行再次勾选旧信封（任何途径），账本仍须保持 0——旧内容不再有可执行评分项。
+  const second = await session.applyConfirmations([envelopeFor(end, 'rate:0001')]);
+  assert.notEqual(second.items[0].status, 'written', '旧信封不得在新版本上落账');
+  assert.equal(JSON.parse(run(root, 'evidence', 'inspect')).events.length, 0,
+    '漂移后账本必须保持 0，直至有实际绑定新版的可信证据');
 });
 
 /**
