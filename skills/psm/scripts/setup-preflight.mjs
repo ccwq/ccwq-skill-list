@@ -1,19 +1,19 @@
-// /psm --setup 的只读预检模块（spec §2–3，工单 05）。
+// /psm --setup 的只读预检模块（spec §2–3，工单 05；接入范围按 §0.1 修订，工单 13）。
 //
 // 职责边界：
-// - 只读：库状态探测（经 runCli 的 library-status）、双入口安装计划（复用
-//   chief-installer.planInstall，其本身就只读）、根规则差异、接入中断凭据核对。
-// - 不落任何文件：安装、init、根规则写入与凭据写入都在确认后的执行阶段
+// - 只读：库状态探测（经 runCli 的 library-status）、根规则差异、接入中断凭据核对。
+// - 不落任何文件：init、根规则写入与凭据写入都在确认后的执行阶段
 //   （setup-runner.mjs）；本模块被拒绝或中途停止时现场保持原样。
 //
-// 接入顺序（spec §3）：安装并验收双入口 → CLI init 建库并验证 → 写根规则。
-// 安装失败不新建库、不写根规则；半初始化或损坏库只诊断，不补写或重置。
+// 接入顺序（spec §0.1/§3）：CLI init 建库并验证 → 写根规则。
+// 不存在其他技能安装或验收步骤：PSM 不安装、查找、加载或调用 chief-of-staff，
+// 不依赖随包快照；其他技能入口即使冲突也不阻塞 PSM 接入。
+// 半初始化或损坏库只诊断，不补写或重置。
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
-import { loadManifest, planInstall } from './chief-installer.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SOURCE_ENTRY = path.join(here, 'memory.mjs');
@@ -145,17 +145,16 @@ function checkResumable(projectRoot, credential) {
 }
 
 /**
- * 生成 /psm --setup 的完整只读预检计划。
- * options: { projectRoot, snapshotRoot, lockFiles?, runCli? }
+ * 生成 /psm --setup 的完整只读预检计划（原生接入，无技能安装步骤）。
+ * options: { projectRoot, lockFiles?, runCli? }（lockFiles 仅保留兼容占位，原生接入不使用）
  * 返回 { version, projectRoot, order, install, library, rootRule, resume, blocked }。
- * blocked=true 表示快照校验失败或库处于只诊断状态，接入停止且不做任何写入。
+ * install 恒为 null：PSM 不安装任何其他技能，其他技能入口冲突不阻塞 PSM。
+ * blocked=true 表示库处于只诊断状态或包含性失败，接入停止且不做任何写入。
  * 半初始化库若凭据核对通过（同一次接入中断、无不明内容），library.action 允许
  * 'resume'（补缺）——spec §2「半初始化仅符合续建条件时补缺」。
  */
-export function planSetup({ projectRoot, snapshotRoot, lockFiles = [], runCli = defaultRunCli } = {}) {
-  if (!projectRoot || !snapshotRoot) throw new Error('planSetup 需要 projectRoot 与 snapshotRoot');
-  const manifest = loadManifest(snapshotRoot);
-  const install = planInstall({ projectRoot, snapshotRoot, manifest, lockFiles });
+export function planSetup({ projectRoot, lockFiles = [], runCli = defaultRunCli } = {}) {
+  if (!projectRoot) throw new Error('planSetup 需要 projectRoot');
   const library = probeLibrary(projectRoot, runCli);
   const rootRule = inspectRootRule(projectRoot);
   const resume = inspectResumeCredential(projectRoot);
@@ -177,16 +176,15 @@ export function planSetup({ projectRoot, snapshotRoot, lockFiles = [], runCli = 
   const rootRuleState = rootRuleContained ? rootRule.state : 'conflict';
   const rootRuleAction = rootRuleContained ? rootRule.action : 'confirm';
 
-  const blocked = install.blocked
-    || containment.length > 0
+  const blocked = containment.length > 0
     || libraryAction === 'diagnose-only'
     || rootRuleAction === 'confirm';
 
   return {
-    version: 1,
+    version: 2,
     projectRoot,
-    order: ['install', 'init', 'root-rule'],
-    install,
+    order: ['init', 'root-rule'],
+    install: null,
     library: { state: library.state, label: library.label, action: libraryAction, reasons: [...library.reasons, ...containment] },
     rootRule: { ...rootRule, state: rootRuleState, action: rootRuleAction },
     resume: { ...resume, check: resumeCheck },

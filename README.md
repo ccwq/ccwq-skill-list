@@ -80,7 +80,7 @@ npx -y skills add https://github.com/ccwq/ccwq-skill-list --agent claude-code --
 | `pro-grilling` | 手动逐层厘清复杂决策，在共同理解前保持只读 | [速查](#pro-grilling) · [SKILL](skills/pro-grilling/SKILL.md) |
 | `progressive-doc` | 用渐进式披露结构创建、改写或审查中文技术文章 | [速查](#progressive-doc) · [SKILL](skills/progressive-doc/SKILL.md) |
 | `prompt-refine` | 仅显式调用的提示词优化器：语义去重、分层归并、结构重构与深度文言凝练，默认保义，支持 `--l1/--l2/--l3/--l-full` 分级输出 | [速查](#prompt-refine) · [SKILL](skills/prompt-refine/SKILL.md) |
-| `psm` | 维护项目级结论记忆，支持逐问策展、评分、候选逐条入库、显式接入 `--setup`、可选派生多标签与 legacy 迁移；附自包含单文件 CLI、统一 Web 预览与离线使用手册 | [速查](#psm) · [README](skills/psm/README.md) · [手册](skills/psm/manual.html) |
+| `psm` | 维护项目级结论记忆，支持逐问策展、评分、候选逐条入库、显式接入 `--setup`、固定根原生 Wiki 按需召回、可选派生多标签与 legacy 迁移；附自包含单文件 CLI、统一 Web 预览与离线使用手册 | [速查](#psm) · [README](skills/psm/README.md) · [手册](skills/psm/manual.html) |
 | `rd-mode` | 远程开发模式规则，统一通过 `abc` 命令操作 host 浏览器 | [速查](#rd-mode) · [README](skills/rd-mode/README.md) |
 | `reptlite` | 显式调用的轻量任务简报：周期简报、立即简报与状态查询，含耗时与子 Agent 状态 | [速查](#reptlite) · [SKILL](skills/reptlite/SKILL.md) |
 | `skill-to-prompt` | 把技能源文提炼为文言式执行提示词，删除低频分支并以 `agent-skill` 标签封装 | [速查](#skill-to-prompt) · [SKILL](skills/skill-to-prompt/SKILL.md) |
@@ -995,7 +995,7 @@ Codex 用 `$` 前缀显式调用；Claude Code 用 `/` 前缀（`/psm --setup`�
 | 参数 | 说明 | 默认值 |
 |------|------|--------|
 | `/psm`（无参数或只有空白） | 精炼介绍能力、参数和用法；可只读检查库；缺库提示 `/psm --setup` | 不召回、不启动任务 |
-| `--setup` | 显式接入：预检、双入口安装、建库、写根规则 | 必须单用，不带正文；带其他开关或正文时整次拒绝 |
+| `--setup` | 显式接入：预检、建库、写根规则（原生接入，不安装其他技能，已有其他技能入口不阻塞） | 必须单用，不带正文；带其他开关或正文时整次拒绝 |
 | `-g` / `--grilling` | 逐问盘点新增、修订、合并、冲突和迁移候选 | 单用，不带正文 |
 | `-r` / `--rate` | 讨论本会话实际使用、有结果且尚未评分的记录 | 单用，不带正文；每条每会话最多评分一次 |
 | `-t` / `--trim` | 清理负分占优的记录；可保留、修订、设为 review/disabled 或删除 | 单用，不带正文；只处理 `positive - negative < 0` 或 `negative >= 3 && negative >= positive` |

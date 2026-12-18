@@ -1,13 +1,13 @@
-// /psm --setup 的确认后执行与中断恢复模块（spec §3，工单 05）。
+// /psm --setup 的确认后执行与中断恢复模块（spec §3，工单 05；接入范围按 §0.1 修订，工单 13）。
 //
 // 职责边界：
 // - confirmed: false（或未提供批准计划）→ 只读：返回预检计划供宿主展示，零写入。
 // - confirmed: true 必须携带 approvedPlan（用户看到的那份计划，含根规则内容快照）；
-//   执行前重出预检做批准绑定核对：根规则状态与内容、库动作、冲突集合、包含性
+//   执行前重出预检做批准绑定核对：根规则状态与内容、库动作、包含性
 //   任一失配即拒绝——动作分类未变也拒（绑定的是文件内容，不是分类）。
-// - decisions 只能指向展示过的冲突；未决冲突拒绝执行，不静默闯关。
-// - 按「双入口安装验收 → init 建库验证 → 写根规则」顺序执行；建库走 setup 专用
-//   通道（init --no-gitignore），不增删 .gitignore（spec §3.4）；legacy 裸 init 不变。
+// - 按「init 建库验证 → 写根规则」顺序执行（spec §0.1：不存在其他技能安装或
+//   验收步骤）；建库走 setup 专用通道（init --no-gitignore），不增删 .gitignore
+//   （spec §3.4）；legacy 裸 init 不变。
 // - 凭据（.project-self-memory/setup-resume.json，v2）记 targets 与逐文件预期
 //   SHA-256（来自同一确定性初始化器 init --dry-run），不存任务内容或授权；成功清除。
 // - 恢复前核对：凭据版本/阶段、已有文件逐字节摘要、targets 外路径——任一不符
@@ -18,7 +18,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
-import { applyPlan, verifyInstall } from './chief-installer.mjs';
 import {
   planSetup,
   RESUME_CREDENTIAL_FILE,
@@ -72,8 +71,8 @@ export function planSetupWithSnapshot(options) {
  * 批准绑定核对：重出一次只读预检，逐项与用户看到的计划比对。
  * 任一失配即拒绝——即使动作分类（append/create/skip）仍然成立。
  */
-function checkApprovalBinding(projectRoot, snapshotRoot, approvedPlan, runCli, lockFiles) {
-  const current = planSetupWithSnapshot({ projectRoot, snapshotRoot, lockFiles, runCli });
+function checkApprovalBinding(projectRoot, approvedPlan, runCli, lockFiles) {
+  const current = planSetupWithSnapshot({ projectRoot, lockFiles, runCli });
   const reasons = [];
   if (current.rootRule.state !== approvedPlan.rootRule.state
     || current.rootRule.action !== approvedPlan.rootRule.action) {
@@ -86,11 +85,6 @@ function checkApprovalBinding(projectRoot, snapshotRoot, approvedPlan, runCli, l
   const shownText = approvedPlan.rootRule.contentAtPlan;
   if (typeof shownText === 'string' && ruleTextAt(projectRoot) !== shownText) {
     reasons.push('根规则文件内容与展示差异时不一致（批准绑定的是文件内容）');
-  }
-  const currentConflicts = current.install.conflicts.map((c) => c.id).sort().join(',');
-  const shownConflicts = approvedPlan.install.conflicts.map((c) => c.id).sort().join(',');
-  if (currentConflicts !== shownConflicts) {
-    reasons.push(`安装冲突集合已变化：展示时 [${shownConflicts}]，现场 [${currentConflicts}]`);
   }
   if ((current.containment || []).length > 0) {
     reasons.push(...current.containment.map((e) => `包含性复核失败：${e}`));
@@ -186,25 +180,23 @@ function guard(failAt, stage) {
 }
 
 /**
- * 执行一次 /psm --setup。
- * options: { projectRoot, snapshotRoot, lockFiles?, confirmed, approvedPlan?,
- *            decisions?, failAt?, runCli? }
+ * 执行一次 /psm --setup（原生接入）。
+ * options: { projectRoot, lockFiles?, confirmed, approvedPlan?,
+ *            failAt?, runCli? }
  * - confirmed 非 true：只读返回预检计划（含根规则内容快照），零写入。
  * - confirmed true 须携带 approvedPlan（用户看到的那份计划）；执行前做批准绑定。
- * - decisions 只允许指向 approvedPlan 展示过的冲突。
  * - 中断（注入或真实错误）保留已成功部分与凭据。
  * 返回 { ok, applied, pending, errors, stages, plan? }。
  */
-export function runSetup({ projectRoot, snapshotRoot, lockFiles = [], confirmed = false, approvedPlan = null, decisions = {}, failAt = null, runCli = defaultRunCli } = {}) {
+export function runSetup({ projectRoot, lockFiles = [], confirmed = false, approvedPlan = null, failAt = null, runCli = defaultRunCli } = {}) {
   const applied = [];
   const errors = [];
   const stages = {};
   if (!confirmed) {
     // 只读预检：宿主据此展示差异，等待用户确认。
-    const plan = planSetupWithSnapshot({ projectRoot, snapshotRoot, lockFiles, runCli });
+    const plan = planSetupWithSnapshot({ projectRoot, lockFiles, runCli });
     return {
-      ok: false, applied, pending: plan.install.conflicts.map((c) => c.id),
-      errors: ['未确认：以下为只读预检差异，零写入'], stages, plan,
+      ok: false, applied, pending: [], errors: ['未确认：以下为只读预检差异，零写入'], stages, plan,
     };
   }
   if (!approvedPlan) {
@@ -214,26 +206,12 @@ export function runSetup({ projectRoot, snapshotRoot, lockFiles = [], confirmed 
   }
   try {
     // 批准绑定：现场与展示差异逐项核对，失配即拒（分类未变也拒）。
-    const binding = checkApprovalBinding(projectRoot, snapshotRoot, approvedPlan, runCli, lockFiles);
+    const binding = checkApprovalBinding(projectRoot, approvedPlan, runCli, lockFiles);
     if (!binding.bound) {
       errors.push('现场与展示计划不符，拒绝执行', ...binding.reasons);
       return { ok: false, applied, pending: [], errors, stages };
     }
     const plan = binding.current;
-
-    // 冲突决策：只允许指向展示过的冲突；值合法性由 applyPlan 预检兜底。
-    const shownConflictIds = new Set(approvedPlan.install.conflicts.map((c) => c.id));
-    for (const key of Object.keys(decisions)) {
-      if (!shownConflictIds.has(key)) {
-        errors.push(`决策指向未展示的冲突（${key}），拒绝执行`);
-        return { ok: false, applied, pending: [], errors, stages };
-      }
-    }
-    if (plan.install.conflicts.length > 0
-      && !plan.install.conflicts.every((c) => decisions[c.id])) {
-      errors.push(`冲突未决（${plan.install.conflicts.map((c) => c.id).join('、')}）：需要显式决策，未决不执行`);
-      return { ok: false, applied, pending: plan.install.conflicts.map((c) => c.id), errors, stages };
-    }
 
     // 现场是中断恢复时先核对凭据；不匹配或含不明内容只报告，不补写或重置。
     if (plan.resume.credential) {
@@ -244,27 +222,11 @@ export function runSetup({ projectRoot, snapshotRoot, lockFiles = [], confirmed 
       }
     }
     if (plan.blocked) {
-      errors.push('预检判定阻断（快照校验失败、库只诊断、包含性失败或根规则冲突），未执行任何写入');
-      return { ok: false, applied, pending: plan.install.conflicts.map((c) => c.id), errors, stages };
-    }
-
-    // 1) 双入口安装（chief-installer 自带预检零写入与独占写）。
-    guard(failAt, 'install');
-    const installResult = applyPlan(plan.install, { decisions });
-    if (!installResult.ok) {
-      errors.push(...installResult.errors);
-      return { ok: false, applied: installResult.applied, pending: installResult.pending, errors, stages };
-    }
-    for (const action of installResult.applied) applied.push({ stage: 'install', ...action });
-    stages.install = true;
-    const verify = verifyInstall({ projectRoot, manifest: plan.install.manifest });
-    if (!verify.ok) {
-      errors.push(...verify.errors.map((e) => `双入口验收失败：${e}`));
+      errors.push('预检判定阻断（库只诊断、包含性失败或根规则冲突），未执行任何写入');
       return { ok: false, applied, pending: [], errors, stages };
     }
-    stages['install-verified'] = true;
 
-    // 2) 建库（setup 通道：init --no-gitignore；缺库 init，半初始化仅在凭据
+    // 1) 建库（setup 通道：init --no-gitignore；缺库 init，半初始化仅在凭据
     //    核对通过时补缺——预检已把可续建项置为 'resume'）。
     if (plan.library.action === 'init' || plan.library.action === 'resume') {
       if (!fs.existsSync(credentialPath(projectRoot))) {
@@ -285,13 +247,13 @@ export function runSetup({ projectRoot, snapshotRoot, lockFiles = [], confirmed 
       }
     }
 
-    // 3) 写根规则（写前复核差异仍成立；失败保留完整库）。
+    // 2) 写根规则（写前复核差异仍成立；失败保留完整库）。
     guard(failAt, 'root-rule');
     const ruleAction = writeRootRule(projectRoot, plan.rootRule.action);
     applied.push({ stage: 'root-rule', kind: `rule-${ruleAction}`, status: 'done' });
     stages['root-rule'] = true;
 
-    // 4) 成功清除临时凭据；重跑不重复。
+    // 3) 成功清除临时凭据；重跑不重复。
     clearCredential(projectRoot);
     return { ok: true, applied, pending: [], errors, stages };
   } catch (error) {

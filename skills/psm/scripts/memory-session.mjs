@@ -373,7 +373,7 @@ export class MemorySession {
         records: this.policy.auto_load ? records : [],
         projectRoot: this.projectRoot,
         need: task.wikiNeed === 'major-change' ? 'major-change' : (task.wikiNeed === 'procedure' ? 'procedure' : 'short'),
-        // 宿主声明项目/模块 Wiki 索引入口（如配置里的 wiki 路径）；seam 不猜外部路径。
+        // 固定根唯一自动入口（工单 13）：wikiIndexEntry 参数保留兼容签名，不再使用。
         declaredEntry: task.wikiIndexEntry ?? null,
       });
       // 按需入口：未命中（records 空）或库不可用时提供；不自动展开页内容。
