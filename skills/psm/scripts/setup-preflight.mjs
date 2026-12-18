@@ -30,6 +30,39 @@ const RESUME_NON_LIBRARY_TARGETS = ['root-rule'];
 /** 凭据 targets 里拟由 init 创建的核心库文件。 */
 const RESUME_LIBRARY_TARGETS = ['config.yaml', 'memory.md', 'evidence.jsonl'];
 
+/**
+ * 物理包含性复核：目标路径的物理位置必须落在项目根内。
+ * 路径形态合法（如指向项目内名字）但经链接落到项目外时同样拦截——
+ * 返回错误描述；在项目内返回 null。
+ */
+function containmentViolation(projectRoot, target) {
+  const rootReal = fs.realpathSync.native(projectRoot);
+  let current = path.resolve(target);
+  // 沿物理存在链找最近的真实祖先，再解析链接看它落在哪里。
+  for (;;) {
+    try {
+      const real = fs.realpathSync.native(current);
+      const rootWithSep = rootReal.endsWith(path.sep) ? rootReal : rootReal + path.sep;
+      if (real === rootReal || real.startsWith(rootWithSep)) return null;
+      return `目标物理位置在项目外：${target} → ${real}`;
+    } catch {
+      const parent = path.dirname(current);
+      if (parent === current) return `目标物理位置无法解析：${target}`;
+      current = parent;
+    }
+  }
+}
+
+/** 接入涉及的所有潜在写入目标的包含性复核（任何一项越界即阻断）。 */
+function checkContainment(projectRoot) {
+  const targets = [
+    path.join(projectRoot, '.project-self-memory'),
+    path.join(projectRoot, '.project-self-memory', RESUME_CREDENTIAL_FILE),
+    path.join(projectRoot, 'AGENTS.md'),
+  ];
+  return targets.map((t) => containmentViolation(projectRoot, t)).filter((e) => e !== null);
+}
+
 /** 根规则冲突的保守判定：提到 PSM 相关词但不是标准句，视为需人工确认的差异。 */
 const RULE_CONFLICT_PATTERN = /(psm|project-self-memory|项目经验)/i;
 
@@ -80,7 +113,7 @@ function inspectResumeCredential(projectRoot) {
   } catch (error) {
     return { path: file, credential: null, readable: false, reason: `凭据不可解析：${error.message}` };
   }
-  if (parsed?.version !== 1 || typeof parsed.stage !== 'string' || !parsed.targets || !parsed.expected) {
+  if (parsed?.version !== 2 || typeof parsed.stage !== 'string' || !parsed.targets || !parsed.expected) {
     return { path: file, credential: null, readable: false, reason: '凭据结构不被识别' };
   }
   return { path: file, credential: parsed, readable: true };
@@ -92,8 +125,8 @@ function inspectResumeCredential(projectRoot) {
  */
 function checkResumable(projectRoot, credential) {
   if (!credential) return { resumable: false, reason: '无接入中断凭据' };
-  if (credential.version !== 1 || credential.stage !== 'awaiting-library') {
-    return { resumable: false, reason: `凭据阶段不匹配：${credential.stage ?? '未知'}` };
+  if (credential.version !== 2 || credential.stage !== 'awaiting-library') {
+    return { resumable: false, reason: `凭据版本或阶段不匹配：v${credential.version ?? '?'}/${credential.stage ?? '未知'}` };
   }
   const targets = Array.isArray(credential.targets) ? credential.targets : [];
   const expectedTargets = [...RESUME_LIBRARY_TARGETS, ...RESUME_NON_LIBRARY_TARGETS];
@@ -128,26 +161,36 @@ export function planSetup({ projectRoot, snapshotRoot, lockFiles = [], runCli = 
   const resume = inspectResumeCredential(projectRoot);
 
   const resumeCheck = checkResumable(projectRoot, resume.credential);
+  // 物理包含性：库槽、凭据与根规则任一经链接落到项目外即整体阻断（零写入）。
+  const containment = checkContainment(projectRoot);
+  // 包含性失败时联动压级：库动作与根规则都不再给出可写计划，宿主展示一致。
+  const contained = containment.length === 0;
 
-  const libraryAction = {
+  const libraryAction = contained ? {
     missing: 'init',
     valid: 'reuse',
     half_initialized: resumeCheck.resumable ? 'resume' : 'diagnose-only',
     corrupt: 'diagnose-only',
-  }[library.state] || 'diagnose-only';
+  }[library.state] || 'diagnose-only' : 'diagnose-only';
+
+  const rootRuleContained = contained || !containment.some((e) => e.includes('AGENTS.md'));
+  const rootRuleState = rootRuleContained ? rootRule.state : 'conflict';
+  const rootRuleAction = rootRuleContained ? rootRule.action : 'confirm';
 
   const blocked = install.blocked
+    || containment.length > 0
     || libraryAction === 'diagnose-only'
-    || rootRule.action === 'confirm';
+    || rootRuleAction === 'confirm';
 
   return {
     version: 1,
     projectRoot,
     order: ['install', 'init', 'root-rule'],
     install,
-    library: { state: library.state, label: library.label, action: libraryAction, reasons: library.reasons },
-    rootRule,
+    library: { state: library.state, label: library.label, action: libraryAction, reasons: [...library.reasons, ...containment] },
+    rootRule: { ...rootRule, state: rootRuleState, action: rootRuleAction },
     resume: { ...resume, check: resumeCheck },
+    containment,
     blocked,
   };
 }
