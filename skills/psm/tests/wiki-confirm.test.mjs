@@ -46,7 +46,52 @@ test('checking only a wiki page writes the selected page via injected wiki IO, n
   assert.equal(applies[0][1].path, 'wiki/ssh-runbook.md', '应携带页面路径');
   assert.ok(String(applies[0][1].content).includes('SSH 排查'), '应携带页面正文');
   const verifies = calls.filter((c) => c[0] === 'verifyWikiPage');
-  assert.equal(verifies.length, 1, '写入后应恰好校验一次（Wiki-first verified before links）');
+  // 写前现场守卫（并发检测）+ 写后校验：verify 恰 2 次（预检现场 + 落盘复核）。
+  assert.equal(verifies.length, 2, `写前守卫+写后校验应恰好 verify 2 次，实际：${verifies.length}`);
+});
+
+/**
+ * Given：两页 Wiki 候选同轮确认；页面 A 在预览后已被外部并发写入（verify
+ *       返回 exists:true、current ≠ 预览正文），页面 B 现场干净
+ * When：applyConfirmedWikiWrites（真实契约 IO：verify 先读现场）
+ * Then：A 报 paused-conflict（不覆盖并发正文，detail 引用现场差异）并附
+ *       按现状的 rePreview（current 作为新基准）；B 独立写入 written
+ * 防回归：旧预览覆盖并发正文，或一项并发暂停拖垮独立项
+ */
+test('concurrent on-disk change pauses only the affected page while siblings write', async () => {
+  const plan = planWikiPreview({
+    pages: [
+      { path: 'wiki/raced.md', content: '预览正文 v1', evidence: '实测 A' },
+      { path: 'wiki/clean.md', content: '干净正文', evidence: '实测 B' },
+    ],
+  });
+  const handle = createWikiConfirmHandle(plan);
+  const [raced, clean] = handle.items;
+
+  // 真实契约 IO：raced 页磁盘上已有并发正文（模拟预览后被外部进程改写）。
+  const io = {
+    applyWikiPage: (page) => ({ ok: true }),
+    verifyWikiPage: (page) => page.path === 'wiki/raced.md'
+      ? { ok: true, body: false, index: true, exists: true, current: '并发后的现场 v2' }
+      : { ok: true, body: true, index: true, exists: true, current: '干净正文' },
+  };
+
+  const result = await applyConfirmedWikiWrites(handle, io, { confirmed: [raced, clean] });
+  const byKey = Object.fromEntries(result.items.map((r) => [r.key, r.status]));
+  assert.equal(byKey['wiki:wiki/raced.md'], 'paused-conflict', `并发页应暂停：${JSON.stringify(result.items)}`);
+  assert.equal(byKey['wiki:wiki/clean.md'], 'written', '独立页应继续写入');
+  // 暂停页附按现状的重预览：current 成为新基准，供重新勾选。
+  assert.ok(result.rePreview, '并发页应附按现状重预览');
+  const refreshed = result.rePreview.items.find((i) => i.key === 'wiki:wiki/raced.md');
+  assert.ok(refreshed, '重预览含并发页');
+  assert.equal(refreshed.content, '并发后的现场 v2', '重预览正文应取现场 current');
+  // 刷新条目重新勾选（构成新的明确确认）后可按新基准写入。
+  const io2 = {
+    applyWikiPage: () => ({ ok: true }),
+    verifyWikiPage: () => ({ ok: true, body: true, index: true, exists: true, current: '并发后的现场 v2' }),
+  };
+  const second = await applyConfirmedWikiWrites(handle, io2, { confirmed: [refreshed] });
+  assert.equal(second.items[0].status, 'written', `按现场刷新后的条目应可确认写入：${JSON.stringify(second.items)}`);
 });
 
 /**

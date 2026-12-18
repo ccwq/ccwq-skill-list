@@ -128,18 +128,23 @@ export function defaultWikiIo(projectRoot) {
     },
     async verifyWikiPage(page) {
       const { real } = resolveInside(root, page.path);
+      // 现场报告（并发守卫依据）：exists + current（现场正文逐字回读）。
+      let exists = false;
+      let current = null;
       let bodyOk = false;
       try {
-        bodyOk = fs.readFileSync(real, 'utf8') === String(page.content);
-      } catch { bodyOk = false; }
+        current = fs.readFileSync(real, 'utf8');
+        exists = true;
+        bodyOk = current === String(page.content);
+      } catch { exists = false; current = null; bodyOk = false; }
       const updates = page.indexUpdates || [];
       const indexOk = checkIndexUpdates(root, updates);
-      if (page.retryIndexOnly === true && !bodyOk) {
+      if (page.retryIndexOnly === true && !bodyOk && exists) {
         // 重试轮正文保持已写：正文已存在即视为 body 通过（内容以现场为准，
         // 重试轮预览正文仅用于页面不存在时的意外检测）。
-        try { fs.statSync(real); bodyOk = true; } catch { bodyOk = false; }
+        bodyOk = true;
       }
-      return { ok: true, body: bodyOk, index: indexOk };
+      return { ok: true, body: bodyOk, index: indexOk, exists, current };
     },
   };
 }

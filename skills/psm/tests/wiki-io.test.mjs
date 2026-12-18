@@ -40,7 +40,44 @@ test('default wiki IO writes page bytes and verifies by reading back', async () 
   assert.equal(onDisk, page.content, '页面正文应逐字节落盘');
 
   const v = await io.verifyWikiPage(page);
-  assert.deepEqual(v, { ok: true, body: true, index: true }, `校验应全过：${JSON.stringify(v)}`);
+  assert.equal(v.ok, true);
+  assert.equal(v.body, true, '正文回读应通过');
+  assert.equal(v.index, true, '无授权索引更新视为通过');
+  assert.equal(v.exists, true, '写后页面应报告已存在');
+  assert.equal(v.current, page.content, '应回读现场正文供并发守卫比对');
+});
+
+/**
+ * Given：目标页不存在（fresh 页）
+ * When：verifyWikiPage 读现场
+ * Then：exists:false、body:false、current:null——并发守卫据此区分「新页」
+ *       与「现场已被并发改动」
+ * 防回归：缺 exists/current 报告导致并发改动被静默覆盖
+ */
+test('verifyWikiPage reports exists:false and current:null for a missing page', async () => {
+  const root = temp();
+  fs.mkdirSync(path.join(root, 'wiki'), { recursive: true });
+  const io = defaultWikiIo(root);
+  const v = await io.verifyWikiPage({ path: 'wiki/absent.md', content: 'x', indexUpdates: [] });
+  assert.deepEqual({ exists: v.exists, body: v.body, current: v.current },
+    { exists: false, body: false, current: null });
+});
+
+/**
+ * Given：页面已存在且正文与预览不同（现场基线 v1，现场已被并发改为 v2）
+ * When：verifyWikiPage 读现场
+ * Then：exists:true、body:false、current 返回并发后的 v2 现场正文
+ * 防回归：并发改动不可观测，旧预览盲目覆盖新正文
+ */
+test('verifyWikiPage surfaces concurrent on-disk content as current', async () => {
+  const root = temp();
+  fs.mkdirSync(path.join(root, 'wiki'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'wiki', 'raced.md'), '并发后的现场 v2', 'utf8');
+  const io = defaultWikiIo(root);
+  const v = await io.verifyWikiPage({ path: 'wiki/raced.md', content: '预览正文 v1', indexUpdates: [] });
+  assert.equal(v.exists, true);
+  assert.equal(v.body, false);
+  assert.equal(v.current, '并发后的现场 v2', '应返回现场正文供暂停与重预览');
 });
 
 /**

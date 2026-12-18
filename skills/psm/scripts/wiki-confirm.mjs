@@ -117,30 +117,49 @@ async function judgeDone(io, item) {
 
 /**
  * 复核并执行确认的 Wiki 条目。confirmed 只接受与 handle 内快照全等的信封；
- * 每页独立：applyWikiPage 落盘 → verifyWikiPage 写后校验（正文+索引），校验
- * 通过才 written；失败报 failed（本轮可原地重试），索引失败报 partial-failure
- * （正文已写、索引未完成，重试只补校验缺口），独立项继续。未选中条目如实
- * 报 declined；不误报失败、不落队列。
+ * 写前先读现场（verifyWikiPage 的 exists/current 报告）：已存在且正文 ≠ 预览
+ * 的页面视为并发变更 → paused-conflict 暂停并附按现状重预览（current 成为新
+ * 基准，重新勾选构成新的明确确认），独立项继续。每页独立：applyWikiPage 落盘
+ * → verifyWikiPage 写后校验（正文+索引），通过才 written；索引失败报
+ * partial-failure（同轮原地重试只补授权索引）；未选中条目如实报 declined；
+ * 不误报失败、不落队列。
  */
 export async function applyConfirmedWikiWrites(handle, io, { confirmed = [] } = {}) {
   const rows = [];
-  const counts = { written: 0, 'already-done': 0, declined: 0, 'partial-failure': 0, failed: 0, 'stale-confirmation': 0 };
+  const counts = { written: 0, 'already-done': 0, declined: 0, 'partial-failure': 0, failed: 0, 'stale-confirmation': 0, 'paused-conflict': 0 };
   const row = (key, kind, status, detail) => {
     counts[status] = (counts[status] || 0) + 1;
     rows.push({ key, kind, status, detail: detail ?? null });
   };
+  const pausedItems = [];
   if (!handle) {
     for (const envelope of confirmed || []) {
       row(envelope?.key ?? null, 'wiki', 'stale-confirmation', '本会话没有可用的本轮 Wiki 确认句柄；须重新收尾预览并确认');
     }
     return { items: rows, counts };
   }
+  const verified = async (item, page) => io.verifyWikiPage(page ?? item);
   const confirmedKeys = new Set((confirmed || []).map((e) => e?.key).filter(Boolean));
   for (const envelope of confirmed || []) {
     if (!handle.matches(envelope)) { row(envelope?.key ?? null, 'wiki', 'stale-confirmation', '确认信封与本轮 Wiki 预览不符（token 不符或条目不存在）'); continue; }
     const item = handle.item(envelope);
     if (!item) { row(envelope.key, 'wiki', 'stale-confirmation', '信封与预览条目字段不一致，须重新预览确认'); continue; }
     if (handle.writtenKeys.has(item.key)) { row(item.key, 'wiki', 'already-done', '本轮已写入，不重复应用'); continue; }
+    // 写前现场守卫（spec §5.6）：预览后页面已被并发写入（exists 且正文 ≠ 预览）
+    // → 该项暂停、不覆盖现场；按现状刷新进重预览，重新勾选才可再应用。
+    if (!handle.partialKeys.has(item.key)) {
+      try {
+        const scene = await verified(item, item);
+        if (scene && scene.exists === true
+          && String(scene.current ?? '') !== String(item.content ?? '')) {
+          handle.attemptedKeys.add(item.key);
+          row(item.key, 'wiki', 'paused-conflict',
+            `页面已被并发修改（现场 ${String(scene.current ?? '').length} 字 ≠ 预览）；独立项继续，该项须按现状重新确认`);
+          pausedItems.push({ ...item, content: scene.current ?? item.content });
+          continue;
+        }
+      } catch { /* 现场读不到时按可写继续，写入侧会给出具体错误 */ }
+    }
     // 重试先查现场：已达目标（正文+索引校验通过）不重写。
     if (handle.attemptedKeys.has(item.key) && !handle.partialKeys.has(item.key)) {
       if (await judgeDone(io, item)) { row(item.key, 'wiki', 'already-done', '重试复核：已达目标'); continue; }
@@ -196,5 +215,14 @@ export async function applyConfirmedWikiWrites(handle, io, { confirmed = [] } = 
     if (prior) continue;
     row(item.key, 'wiki', 'declined', '未选中，不写入');
   }
-  return { items: rows, counts };
+  // 并发暂停项按现状刷新回 handle：rePreview 返回带 token 的新信封
+  // （current 成为新基准正文），宿主重新勾选构成新的明确确认。
+  let rePreview = null;
+  if (pausedItems.length) {
+    // refresh 内部会盖上 handle 自己的 confirm_token（与 07 同契约）。
+    handle.refresh(pausedItems);
+    const pausedKeys = new Set(pausedItems.map((item) => item.key));
+    rePreview = { items: handle.items.filter((item) => pausedKeys.has(item.key)) };
+  }
+  return { items: rows, counts, rePreview };
 }
