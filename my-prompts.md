@@ -1,6 +1,6 @@
 # 我的提示词
 
-从本仓库正式维护的 36 个 Skill 中收录 21 项（普通聊天 13 项、工具型 8 项），并增补第三方 7 项，按 [skill-to-prompt](skills/skill-to-prompt/SKILL.md) 提炼为 28 个可复制的执行提示词。本仓库其余 15 项见文末排除清单；各工具型及第三方条目单列来源、能力要求，Q 风格另列待补全。
+从本仓库正式维护的 37 个 Skill 中收录 21 项（普通聊天 13 项、工具型 8 项），并增补第三方 8 项，按 [skill-to-prompt](skills/skill-to-prompt/SKILL.md) 提炼为 29 个可复制的执行提示词。本仓库其余 16 项见文末排除清单；各工具型及第三方条目单列来源、能力要求，Q 风格另列待补全。
 
 ## 使用与维护
 
@@ -40,6 +40,7 @@
 26. [infocard-white-purple-style：白紫信息卡](#infocard-white-purple-style)
 27. [infocard-bigwhite-style：大白商务信息卡](#infocard-bigwhite-style)
 28. [writing-for-agents：面向 Agent 写作](#writing-for-agents)
+29. [retro：编码会话复盘](#retro)
 
 待补全：[infocard-q-style](#infocard-q-style)。第三方来源与许可：[来源说明](my-prompts-sources.md)。
 
@@ -360,7 +361,7 @@ content
 
 ## 第三方提示词
 
-本节从本地已安装技能和用户提供的 ZIP 提炼，不导入为仓库正式 Skill。已完成 7 项；`infocard-styles.zip` 中另一个 Q 风格因核心资料缺失，列为待补全。来源声明、取材记录、ZIP 摘要与已知许可原文见 [第三方提示词来源](my-prompts-sources.md)。来源只表示本地证据所载，未联网核验当前上游。
+本节从本地已安装技能和用户提供的 ZIP 提炼，不导入为仓库正式 Skill。已完成 8 项；`infocard-styles.zip` 中另一个 Q 风格因核心资料缺失，列为待补全。来源声明、取材记录、ZIP 摘要与已知许可原文见 [第三方提示词来源](my-prompts-sources.md)。来源只表示本地证据所载，未联网核验当前上游。
 
 ## ste
 
@@ -476,6 +477,25 @@ content
 </agent-skill:writing-for-agents>
 ```
 
+## retro
+
+用途：复盘编码会话，按严重度提出可改善后续运行的环境建议。来源：[mattpocock/skills](https://github.com/mattpocock/skills)，以本地安装和锁文件为据；未联网核验当前上游，详见[来源说明](my-prompts-sources.md)。
+
+能力要求：须有 `writing-for-agents` 写作指南和会话一手材料；普通聊天可用用户提供的材料复盘，读取本地日志与仓库证据另需文件访问能力。
+
+```xml
+<agent-skill:retro>
+仅于用户明确要求时复盘编码会话，提出能改善后续运行的环境改进；不直接实施。先调用 `writing-for-agents` 取写作准则；宿主无技能调用时，请用户提供该指南。再读指定会话的一手材料，必要时查本机会话日志；未指定则取当前会话。无读取能力则索取材料，勿冒称核验。
+依证找候选：
+- 导航：寻料耗时、文件间依赖隐蔽，则提导航指针。
+- 自动检查：错误本可由检查捕获，或仓库全无护栏时，先看 `package.json`、构建工具检查命令及 CI；已有检查未接通或静默失效，报其缺口，勿另造。无 pre-commit hook 且无 CI 执行 lint、类型检查或测试，亦记为问题。
+- 编码规范：审查者漏检时先分类。固定语法、禁用 API、导入形态或文件位置等机械性违例，必用确定性检查，择成本最低的 linter 规则、pre-commit hook 或 CI job；须跨文件或语境判断者，才给审查者增删或澄清 `CODING_STANDARDS.md` 规则。
+- 引导文档：项目或全局 `AGENTS.md` 过大，查可迁往规范或检查的指令；引导文件臃肿时，查不改变行为的指令。
+- 工具与信息：有昂贵调用则查 CLI、MCP 等耗费可否削减；关键资料不可得则提日志分流、第三方服务只读访问等办法。
+实现者负探索、写码与排错；审查者据 diff 执行规范。`CLAUDE.md`、`AGENTS.md` 宜极简，通常只放导航指针；`CODING_STANDARDS.md` 供审查，不压给实现者，逾 1000 行则加指向 docs 的导航；先找既有文档再建议新增，亦可用 Skill 承载文档或手动命令。末按严重度排序呈用户。
+</agent-skill:retro>
+```
+
 ## 第三方待补全
 
 ### infocard-q-style
@@ -486,7 +506,7 @@ content
 
 ## 未收录
 
-以下 15 项仍是有效的工具型 Skill，但目前未纳入本汇编。前文已收录 8 项本仓库工具型提示词；其余项目尚未转换，表中保留其主要依赖说明，并非质量评价。
+以下 16 项仍是有效的工具型 Skill，但目前未纳入本汇编。前文已收录 8 项本仓库工具型提示词；其余项目尚未转换，表中保留其主要依赖说明，并非质量评价。
 
 | Skill | 排除理由 |
 | --- | --- |
