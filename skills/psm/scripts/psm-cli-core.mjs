@@ -763,7 +763,10 @@ min_freshness: ${config.min_freshness}
     if (!stat) return { exists: false, symlink: false, hash: null, official: false, current, up_to_date: false };
     const symlink = stat.isSymbolicLink();
     const hash = stat.isFile() && !symlink ? publishedSha(target) : null;
-    const official = hash ? ((release && release.knownViewerHashes) || []).includes(hash) : false;
+    // 官方判定与 runtime status 同一语义（工单10 对齐）：发行物自身即当前官方
+    // 产物；已知列表识别的是「官方旧版」。缺 hash===current 分支会把未发布期的
+    // 当前产物误判成「无法判定官方版本」。
+    const official = hash ? (hash === current || ((release && release.knownViewerHashes) || []).includes(hash)) : false;
     return { exists: true, symlink, hash, official, current, up_to_date: hash !== null && current !== null && hash === current };
   }
   function viewerCommand() {

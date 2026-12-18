@@ -1288,9 +1288,9 @@ const serverFactory = (deps) => {
  *   GET  /                    the compact page (no record data embedded)
  *   GET  /api/snapshot        full state snapshot + diagnostics + cache section
  *   PATCH /api/records/:id    restricted single-record update
- *   POST /api/cache/:id/apply     land one pending cache candidate into the store
- *   POST /api/cache/:id/discard   mark one pending candidate discarded (cache-only)
- *   POST /api/cache/prune         drop processed/stale candidates (cache-only)
+ *   POST /api/cache/:id/apply     (retired, 410) staging writes removed in ticket 10
+ *   POST /api/cache/:id/discard   (retired, 410) staging writes removed in ticket 10
+ *   POST /api/cache/prune         (retired, 410) staging writes removed in ticket 10
  *
  * Security contract: loopback only, Host allowlist, bearer token for every
  * /api call (reads included), Origin check on writes, conservative whole-store
@@ -1590,87 +1590,6 @@ function createViewerServer(deps) {
   }
 
   /**
-   * 落库写入复刻 CLI cacheWriteThrough（memory.mjs L727-776）的语义，只复用
-   * store/ledger 原语，不 import CLI 函数。持锁调用：
-   * - add：store 游标取新 id + push（status active、评分归零）；
-   * - update：定位记录改正文 + 评分投影重置；
-   * - delete：records 过滤；
-   * - ±1：kind 归一化 + task_id 取合法 source 否则 'cache' + assertBaselineFresh
-   *   + appendEvent（幂等键 cache-apply-<event_id>，与 CLI 同键；duplicate 按
-   *   幂等成功处理）。
-   * save 内部完成全量校验、投影同步、备份与原子替换；失败即抛，条目保持 pending。
-   */
-  function cacheWriteThrough(entry, model) {
-    const now = store.timestamp();
-    if (entry.type === 'add') {
-      const id = newIdFor(model);
-      model.records.push({
-        id, type: entry.payload.record_type, status: 'active', positive: 0, negative: 0,
-        created_at: now, last_scored_at: '', content: entry.payload.content, group: entry.payload.group,
-      });
-      saveModel(model);
-      return { record_id: id };
-    }
-    if (entry.type === 'update') {
-      const record = model.records.find((item) => item.id === entry.target_refid);
-      // 与 CLI update 一致：正文变更后 record_version 变化，旧投影不再适用。
-      record.content = entry.payload.content;
-      record.positive = 0; record.negative = 0; record.last_scored_at = '';
-      saveModel(model);
-      return { record_id: record.id };
-    }
-    if (entry.type === 'delete') {
-      const record = model.records.find((item) => item.id === entry.target_refid);
-      model.records = model.records.filter((item) => item.id !== record.id);
-      saveModel(model);
-      return { record_id: record.id, deleted: true };
-    }
-    const record = model.records.find((item) => item.id === entry.target_refid);
-    const version = ledger.recordVersion(record);
-    const positive = entry.type === '+1';
-    const kind = entry.evidence.kind && (positive
-      ? ['applied_success', 'still_valid', 'human_positive'].includes(entry.evidence.kind)
-      : ['applied_failure', 'human_negative'].includes(entry.evidence.kind))
-      ? entry.evidence.kind
-      : (positive ? 'human_positive' : 'human_negative');
-    const taskId = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/.test(entry.source) ? entry.source : 'cache';
-    // 账本事件在记忆库写入之前落盘，先做乐观并发预检，基线被外部改动直接拒绝。
-    assertBaselineFresh(model);
-    // 调用方已持 evidence.lock，不能走会自取阻塞锁的 ledger.appendEvent；
-    // 用其导出原语按 appendEvent 的幂等语义内联复刻（duplicate 视为幂等成功）。
-    const current = ledger.readLedger(paths.root, baseOpt);
-    const event = {
-      schema_version: ledger.LEDGER_VERSION,
-      event_id: `cache-apply-${entry.event_id}`,
-      record_id: record.id,
-      record_version: version,
-      task_id: taskId,
-      kind,
-      observed_at: entry.evidence.observed_at || new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
-      source: cache.AUTOMATIC_EVIDENCE_KINDS.has(kind) ? 'automatic' : 'manual',
-    };
-    const existing = current.byId.get(event.event_id);
-    if (existing) {
-      // 与 appendEvent 相同：observed_at 不参与幂等比较。
-      const comparable = (item) => { const { observed_at, ...rest } = item; return rest; };
-      if (JSON.stringify(comparable(existing)) !== JSON.stringify(comparable(event))) {
-        throw Error(`event_id 冲突: ${event.event_id}`);
-      }
-      return { record_id: record.id, evidence_kind: kind, duplicate_event: true };
-    }
-    fs.appendFileSync(paths.ledger, `${JSON.stringify(event)}\n`, 'utf8');
-    saveModel(model);
-    return { record_id: record.id, evidence_kind: kind, duplicate_event: false };
-  }
-
-  /** CLI newId 的等效实现（store 游标取新 id 并推进）。 */
-  function newIdFor(model) {
-    const id = model.store.next_id;
-    model.store.next_id = (BigInt(id) + 1n).toString().padStart(id.length, '0');
-    return id;
-  }
-
-  /**
    * CLI save 的无锁复刻：调用方已持有 memory.lock + evidence.lock。
    * mustWritable 式全量校验 → syncProjections → 基线比对（与 CLI save 同口径）
    * → serialize → 复查 → 备份 → 原子替换。任何失败先于持久化抛出。
@@ -1726,187 +1645,17 @@ function createViewerServer(deps) {
   }
 
   /**
-   * CLI assertBaselineFresh 的等效（仅 ±1 路径）：先写账本后写库，写前确认
-   * 基线仍与磁盘一致，避免校验失败时留下半条账本事件。基线取「持锁后读入
-   * 模型的当前磁盘摘要」，即本次成功校验时刻的快照。
+   * 暂存写路由退役报停（spec §0「保留能力」、§6.1、§6.3，工单10）：新版查看器
+   * 不再提供暂存或批量落库。apply / discard / prune 三条路由一律 410——判定
+   * 先于安检链深读与任何锁获取，不读体、不取锁、不触碰 cache.jsonl 与记忆库；
+   * 旧候选只经快照 cache 节只读复核，确认走新版收尾流程。
    */
-  function assertBaselineFresh(model) {
-    if (!fs.existsSync(paths.memory)) throw Error('PSM_CONFLICT: memory.md 已不存在；重读后重试');
-    // 持锁窗口内磁盘只可能因本进程变化；基线未知（null）时以当前磁盘为准。
-    if (model.__baseline !== null && model.__baseline !== sha(fs.readFileSync(paths.memory))) {
-      throw Error('PSM_CONFLICT: memory.md 已被外部修改；重读后重试');
-    }
-    model.__baseline = sha(fs.readFileSync(paths.memory));
-  }
-
-  /**
-   * POST /api/cache/<event_id>/apply：把一条 pending 候选落库。
-   * 锁序 cache.lock → memory.lock + evidence.lock（tryAcquireStoreLocks），
-   * 全部非阻塞，忙即 503。持锁后重读磁盘（防 TOCTOU），持久化次序与 CLI
-   * cacheApply 一致：库写入全部成功后才标 applied + processed_at 并写 cache。
-   */
-  async function applyCacheEntry(req, res, eventId) {
-    const payload = await readJsonPostBody(req, res, ['store_revision', 'content']);
-    if (!payload) return;
-    if (typeof payload.store_revision !== 'string' || !payload.store_revision) {
-      return json(res, 400, { error: 'VALIDATION', message: '缺少 store_revision' });
-    }
-    if (payload.content !== undefined && typeof payload.content !== 'string') {
-      return json(res, 400, { error: 'VALIDATION', message: 'content 必须是字符串' });
-    }
-    const cacheLease = lock.tryAcquireLock(cacheFile.lock);
-    if (!cacheLease) return json(res, 503, { error: 'LOCK_BUSY', message: 'cache.lock 正被其他进程持有；稍后重试' });
-    try {
-      const entries = cache.readCache(projectRoot, baseOpt);
-      const index = entries.findIndex((entry) => entry.event_id === eventId);
-      if (index < 0) return json(res, 404, { error: 'NOT_FOUND', message: `不存在 cache 条目: ${eventId}` });
-      // 持锁后重读确认条目仍 pending，防 TOCTOU。
-      if (entries[index].status !== 'pending') {
-        return json(res, 409, { error: 'CONFLICT', message: `cache 条目不是 pending（${entries[index].status}），拒绝落库` });
-      }
-      // op 非 add/update 时请求带 content → 400 VALIDATION（工单冻结决定）。
-      if (payload.content !== undefined && !['add', 'update'].includes(entries[index].type)) {
-        return json(res, 400, { error: 'VALIDATION', message: '该操作类型不接受 content 改写' });
-      }
-      // 提交正文 = 请求改写版（存在时）否则条目暂存版；落库这一刻过单行契约。
-      // ±1/delete 条目无 payload（null），正文校验仅对 add/update 有意义。
-      const entry = entries[index];
-      const content = payload.content !== undefined
-        ? payload.content.trim()
-        : (entry.payload ? entry.payload.content : null);
-      if (entry.payload || payload.content !== undefined) {
-        const contractErrors = store.contentContractErrors(content);
-        if (contractErrors.length) return json(res, 400, { error: 'CONTRACT', message: contractErrors.join('；') });
-      }
-      const storeLease = lock.tryAcquireStoreLocks(paths.root, baseOpt);
-      if (!storeLease) return json(res, 503, { error: 'LOCK_BUSY', message: 'memory.lock 或 evidence.lock 正被其他进程持有；稍后重试' });
-      try {
-        // 只读守卫在持锁后：库损坏一律 422，条目保持 pending。
-        let model;
-        try { model = store.parseStore(fs.readFileSync(paths.memory, 'utf8')); } catch (error) {
-          return json(res, 422, { error: 'READ_ONLY', message: `库损坏，只读: ${error.message}` });
-        }
-        const writeErrors = store.writeErrors(model);
-        try { ledger.validateLedger(paths.root, baseOpt); } catch (error) { writeErrors.push({ kind: 'evidence', message: error.message, impact: 'fatal' }); }
-        if (writeErrors.length) {
-          return json(res, 422, { error: 'READ_ONLY', message: `库损坏，只读: ${writeErrors.map((x) => x.message).join('；')}` });
-        }
-        // 失效守卫：目标记录不存在或版本已变（原基准 vs 现状）→ 409 拒直写。
-        if (entry.target_refid) {
-          const record = model.records.find((item) => item.id === entry.target_refid);
-          if (!record) {
-            return json(res, 409, { error: 'CONFLICT', message: `目标记录已不存在（${entry.target_refid}）；原基准已被删除，请基于现状重新评估` });
-          }
-          const version = ledger.recordVersion(record);
-          if (version !== entry.target_record_version) {
-            return json(res, 409, {
-              error: 'CONFLICT',
-              message: `目标记录已变更（${entry.target_refid}）；候选基于原基准「${String(entry.base_content || '')}」，现状为「${String(record.content || '')}」，请基于现状重新评估`,
-            });
-          }
-        }
-        // 乐观并发：请求携带的 store_revision 必须等于当前值。
-        const currentRevision = storeRevision();
-        if (currentRevision !== payload.store_revision) {
-          return json(res, 409, { error: 'CONFLICT', message: '库已被外部修改；请刷新后重试', store_revision: currentRevision });
-        }
-        // 落库模型：请求带改写版时换成提交正文；基线戳在模型上供
-        // assertBaselineFresh 预检（等效 CLI save 的 __baseline 口径）。
-        const landing = payload.content !== undefined ? { ...entry, payload: { ...entry.payload, content } } : entry;
-        // baselineKnown 跳过分支：saveModel 内重读磁盘与本进程读取一致 → 不比对
-        model.__baseline = null;
-        let result;
-        try { result = cacheWriteThrough(landing, model); } catch (error) {
-          if (error && error.code === 'STORE_CONFLICT') {
-            return json(res, 409, { error: 'CONFLICT', message: error.message, store_revision: storeRevision() });
-          }
-          return json(res, 500, { error: 'IO_FAILED', message: error.message });
-        }
-        // 持久化次序与 CLI cacheApply 一致：库写成功才标 applied + processed_at。
-        const next = entries.slice();
-        next[index] = { ...entry, status: 'applied', processed_at: store.timestamp() };
-        cache.writeCache(projectRoot, next, baseOpt);
-        const applied = { ...next[index] };
-        return json(res, 200, { applied: true, record_id: result.record_id, entry: applied, snapshot: buildSnapshot() });
-      } finally { storeLease.release(); }
-    } catch (error) {
-      return json(res, 500, { error: 'IO_FAILED', message: error.message });
-    } finally { cacheLease.release(); }
-  }
-
-  /**
-   * POST /api/cache/<event_id>/discard：仅 pending → discarded，持 cache.lock、
-   * 锁内重读防竞态；applied 409；重复 discard 幂等 200。只写 cache.jsonl。
-   */
-  async function discardCacheEntry(req, res, eventId) {
-    const payload = await readJsonPostBody(req, res, ['store_revision']);
-    if (!payload) return;
-    if (typeof payload.store_revision !== 'string' || !payload.store_revision) {
-      return json(res, 400, { error: 'VALIDATION', message: '缺少 store_revision' });
-    }
-    const cacheLease = lock.tryAcquireLock(cacheFile.lock);
-    if (!cacheLease) return json(res, 503, { error: 'LOCK_BUSY', message: 'cache.lock 正被其他进程持有；稍后重试' });
-    try {
-      const entries = cache.readCache(projectRoot, baseOpt);
-      const index = entries.findIndex((entry) => entry.event_id === eventId);
-      if (index < 0) return json(res, 404, { error: 'NOT_FOUND', message: `不存在 cache 条目: ${eventId}` });
-      const entry = entries[index];
-      if (entry.status === 'applied') {
-        return json(res, 409, { error: 'CONFLICT', message: `cache 条目已落库，不能再丢弃: ${eventId}` });
-      }
-      if (entry.status !== 'discarded') {
-        const next = entries.slice();
-        next[index] = { ...entry, status: 'discarded', processed_at: store.timestamp() };
-        cache.writeCache(projectRoot, next, baseOpt);
-      }
-      // 已是 discarded：幂等 200，不重复写。
-      return json(res, 200, { applied: true, snapshot: buildSnapshot() });
-    } catch (error) {
-      return json(res, 500, { error: 'IO_FAILED', message: error.message });
-    } finally { cacheLease.release(); }
-  }
-
-  /**
-   * POST /api/cache/prune：语义同 CLI cachePrune——清 applied|discarded|读时
-   * stale 条目，时效起点 processed_at||created_at，持 cache.lock。
-   */
-  async function pruneCacheEntries(req, res) {
-    const payload = await readJsonPostBody(req, res, ['store_revision', 'older_than_days']);
-    if (!payload) return;
-    if (typeof payload.store_revision !== 'string' || !payload.store_revision) {
-      return json(res, 400, { error: 'VALIDATION', message: '缺少 store_revision' });
-    }
-    let days = null;
-    if (payload.older_than_days !== undefined) {
-      days = payload.older_than_days;
-      if (!Number.isSafeInteger(days) || days < 0) {
-        return json(res, 400, { error: 'VALIDATION', message: 'older_than_days 必须是非负整数' });
-      }
-    }
-    const cacheLease = lock.tryAcquireLock(cacheFile.lock);
-    if (!cacheLease) return json(res, 503, { error: 'LOCK_BUSY', message: 'cache.lock 正被其他进程持有；稍后重试' });
-    try {
-      const entries = cache.readCache(projectRoot, baseOpt);
-      let model = null;
-      try { model = store.parseStore(fs.readFileSync(paths.memory, 'utf8')); } catch { model = null; }
-      const versions = model ? new Map(model.records.map((record) => [record.id, ledger.recordVersion(record)])) : null;
-      const derived = cache.deriveStale(entries, versions);
-      const cutoff = days === null ? null : Date.now() - days * 86400000;
-      const kept = [];
-      let removed = 0;
-      for (const [index, entry] of entries.entries()) {
-        // stale 是读时派生态，不写回磁盘；判定只用于决定是否清理。
-        const processed = entry.status === 'applied' || entry.status === 'discarded' || derived[index].stale === true;
-        const since = entry.processed_at || entry.created_at;
-        const oldEnough = cutoff === null || Date.parse(since) <= cutoff;
-        if (processed && oldEnough) removed += 1;
-        else kept.push(entry);
-      }
-      if (removed) cache.writeCache(projectRoot, kept, baseOpt);
-      return json(res, 200, { removed, snapshot: buildSnapshot() });
-    } catch (error) {
-      return json(res, 500, { error: 'IO_FAILED', message: error.message });
-    } finally { cacheLease.release(); }
+  function retiredCacheWriteRoute(res, action) {
+    json(res, 410, {
+      error: 'STAGING_RETIRED',
+      message: `暂存写操作已退役（${action}）：新版查看器不再提供暂存落库、丢弃或清理。`
+        + '旧候选保持原状，可在快照 cache 节只读复核；内容与使用反馈一律经任务收尾确认直写。',
+    });
   }
 
   const server = http.createServer((req, res) => {
@@ -1934,17 +1683,16 @@ function createViewerServer(deps) {
       if (!tokenOk(req)) return json(res, 401, { error: 'UNAUTHORIZED', message: '缺少或错误的访问令牌；请使用本次启动输出的地址' });
       return patchRecord(req, res, patchMatch[1]).catch((error) => json(res, 500, { error: 'IO_FAILED', message: error.message }));
     }
-    // 三条 cache 路由：与 PATCH 相同的 Host + 令牌前置检查，安检链在各自
-    // handler 内照 patchRecord 顺序执行。
+    // 三条 cache 写路由已退役（工单10）：令牌校验之后立即 410 报停，
+    // 不再进入安检链深读、锁获取或任何落盘；未知 id/未知子命令同样退役报停。
     const cacheMatch = url.pathname.match(/^\/api\/cache\/([a-f0-9]{32})\/(apply|discard)$/);
     if (cacheMatch && req.method === 'POST') {
       if (!tokenOk(req)) return json(res, 401, { error: 'UNAUTHORIZED', message: '缺少或错误的访问令牌；请使用本次启动输出的地址' });
-      const handler = cacheMatch[2] === 'apply' ? applyCacheEntry : discardCacheEntry;
-      return handler(req, res, cacheMatch[1]).catch((error) => json(res, 500, { error: 'IO_FAILED', message: error.message }));
+      return retiredCacheWriteRoute(res, cacheMatch[2]);
     }
     if (url.pathname === '/api/cache/prune' && req.method === 'POST') {
       if (!tokenOk(req)) return json(res, 401, { error: 'UNAUTHORIZED', message: '缺少或错误的访问令牌；请使用本次启动输出的地址' });
-      return pruneCacheEntries(req, res).catch((error) => json(res, 500, { error: 'IO_FAILED', message: error.message }));
+      return retiredCacheWriteRoute(res, 'prune');
     }
     if (url.pathname.startsWith('/api/')) return json(res, 404, { error: 'NOT_FOUND', message: '未知接口' });
     // No arbitrary file service: everything outside the page and the API 404s.
@@ -2010,45 +1758,6 @@ button, input, select, textarea { font: inherit; color: inherit; }
   font-size: 11px; line-height: 18px; vertical-align: middle; overflow: hidden; text-overflow: ellipsis; }
 #editor-tags { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
 #editor-tags .tag-chip { white-space: normal; overflow-wrap: anywhere; }
-/* 暂存区面板：与编辑器同层的右侧面板，窄屏全屏；徽标沿用 .pill 先例。 */
-#cache-btn .count-badge { display: inline-block; min-width: 14px; margin-left: 4px;
-  padding: 0 4px; border-radius: 8px; line-height: 16px; font-size: 11px; text-align: center;
-  background: var(--accent); border: 1px solid var(--accent); color: #fff; }
-#cache-btn.muted .count-badge { background: var(--bg-alt); border-color: var(--border); color: var(--muted); }
-#cache-panel { width: 390px; flex: none; border-left: 1px solid var(--border);
-  display: flex; flex-direction: column; background: var(--bg); }
-#cache-panel.hidden { display: none; }
-#cache-head { display: flex; align-items: center; gap: 6px; padding: 6px 10px;
-  border-bottom: 1px solid var(--border); font-weight: 600; }
-#cache-head .spacer { flex: 1; }
-#cache-head button { padding: 2px 8px; border: 1px solid var(--border); border-radius: 3px;
-  background: var(--bg-alt); cursor: pointer; }
-#cache-head button:hover { border-color: var(--accent); }
-#cache-body { flex: 1; overflow-y: auto; padding: 8px 10px; display: flex; flex-direction: column; gap: 10px; }
-.cache-group { border: 1px solid var(--border); border-radius: 3px; }
-.cache-group-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 4px 8px;
-  background: var(--bg-alt); border-bottom: 1px solid var(--border); font-weight: 600;
-  overflow-wrap: anywhere; }
-.cache-group.stale-group { border-color: var(--danger); }
-.cache-group .count { color: var(--muted); font-weight: 400; }
-.cache-group .warn { color: var(--danger); font-weight: 600; }
-.cache-entry { padding: 8px; border-bottom: 1px solid var(--border); display: flex;
-  flex-direction: column; gap: 6px; }
-.cache-entry:last-child { border-bottom: none; }
-.cache-entry .ev { font-size: 12px; color: var(--muted); display: grid;
-  grid-template-columns: auto 1fr; gap: 2px 8px; word-break: break-all; }
-.cache-entry textarea { width: 100%; min-height: 60px; resize: vertical; padding: 6px;
-  border: 1px solid var(--border); border-radius: 3px; font-family: inherit; }
-.cache-entry .pair { display: grid; grid-template-columns: 1fr; gap: 4px; }
-.cache-entry .pair .old { border-left: 3px solid var(--border); padding: 4px 6px;
-  background: var(--bg-alt); white-space: pre-wrap; overflow-wrap: anywhere; }
-.cache-entry .pair .old.stale-pair { border-left-color: var(--danger); }
-.cache-entry .foot { display: flex; gap: 6px; align-items: center; }
-.cache-entry .foot button { padding: 3px 10px; border: 1px solid var(--border); border-radius: 3px; cursor: pointer; }
-.cache-entry .foot .write-btn { background: var(--accent); border-color: var(--accent); color: #fff; }
-.cache-entry .foot button:disabled { background: var(--muted); border-color: var(--muted); cursor: default; }
-.cache-entry .label { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
-.cache-empty { padding: 24px 0; color: var(--muted); text-align: center; }
 .pill.op-add, .pill.op-update { background: var(--type-decision); }
 .pill.op-delete { background: var(--type-pitfall); color: var(--danger); }
 .pill.op-plus { background: var(--net-pos); color: var(--ok); }
@@ -2120,8 +1829,7 @@ td .pill { display: inline-block; padding: 0 6px; border-radius: 3px; line-heigh
 #mobile-toggle { display: none; }
 @media (max-width: 767px) {
   #editor { position: fixed; inset: 0; width: auto; z-index: 5; }
-  #cache-panel { position: fixed; inset: 0; width: auto; z-index: 5; }
-  #cache-body { padding: 8px; }  #mobile-toggle { display: inline-block; }
+  #mobile-toggle { display: inline-block; }
   .hide-narrow { display: none; }
   .group-head { height: auto; min-height: 29px; overflow-wrap: anywhere; }
   #toolbar input[type=search] { width: 130px; max-width: 100%; }
@@ -2161,7 +1869,7 @@ td .pill { display: inline-block; padding: 0 6px; border-radius: 3px; line-heigh
   <label for="color-mode">上色</label><select id="color-mode">
     <option value="type">按类型</option><option value="status">按状态</option>
     <option value="net">按净分</option><option value="">不上色</option></select>
-  <button id="cache-btn" aria-label="打开或关闭暂存区面板">暂存区<span id="cache-badge" class="count-badge" hidden></span></button>  <button id="reload">重新加载</button>
+  <button id="reload">重新加载</button>
   <button id="mobile-toggle">列表 / 编辑</button>
 </div>
 <div id="main">
@@ -2181,13 +1889,6 @@ td .pill { display: inline-block; padding: 0 6px; border-radius: 3px; line-heigh
       <button id="reset-btn">重置草稿</button>
       <span id="dirty-flag" aria-live="polite"></span>
     </div>
-  </section>
-    <section id="cache-panel" class="hidden" aria-label="暂存区">
-    <div id="cache-head">暂存区<span class="spacer"></span>
-      <button id="cache-prune">清理已处理</button>
-      <button id="cache-refresh">刷新</button>
-      <button id="cache-close">关闭</button></div>
-    <div id="cache-body"></div>
   </section>
 </div>
 <div id="status-line" role="status"></div>
@@ -2224,7 +1925,7 @@ var state = {
   viewGroup: 'type', sortKey: 'created_at', sortDesc: true, colorMode: 'type',
   collapsed: {}, selectedId: null,
   edit: { status: 'clean', draft: null, baseline: null, message: '' },
-  cacheDrafts: {}, cacheBusy: false,};
+};
 
 var $ = function (id) { return document.getElementById(id); };
 var els = {
@@ -2236,9 +1937,7 @@ var els = {
   eType: $('e-type'), eStatus: $('e-status'), eContent: $('e-content'),
   saveBtn: $('save-btn'), resetBtn: $('reset-btn'), dirtyFlag: $('dirty-flag'),
   statusLine: $('status-line'), banner: $('banner'), mobileToggle: $('mobile-toggle'),
-  cacheBtn: $('cache-btn'), cacheBadge: $('cache-badge'), cachePanel: $('cache-panel'),
-  cacheBody: $('cache-body'), cachePrune: $('cache-prune'),
-  cacheRefresh: $('cache-refresh'), cacheClose: $('cache-close'),};
+};
 
 function fillSelect(el, values, labels) {
   for (var i = 0; i < values.length; i++) {
@@ -2279,7 +1978,7 @@ function acceptSnapshot(snapshot) {
   var msgs = (snapshot.diagnostics || []).map(function (d) { return d.message; });
   showBanner(state.readOnly ? '库损坏或格式不支持，只读诊断模式：' + msgs.join('；') : msgs.join('；'));
   rebuildGroupFilter();
-  updateCacheBadge();  rebuildTagFilter();
+  rebuildTagFilter();
 }
 
 function load() {
@@ -2302,8 +2001,7 @@ function load() {
     if (state.readOnly) msg += ' · 只读';
     setStatus(msg);
     if (state.selectedId && !findRecord(state.selectedId)) closeEditor();
-    if (!els.cachePanel.classList.contains('hidden')) renderCache(true);
-    else if (state.selectedId) refreshEditorBaseline();
+    if (state.selectedId) refreshEditorBaseline();
   }).catch(function (e) { setStatus('加载失败: ' + e.message, 'error'); });
 }
 
@@ -2716,287 +2414,6 @@ function save() {
 }
 
 // ---------------------------------------------------------------------------
-// 暂存区面板（cache staging panel）。
-// 数据契约：快照 cache 节 { count, groups[] }，组 { key, kind, refid, stale,
-// conflict, count, entries[], current }；条目含 cache.jsonl 全部字段 + stale。
-// 全部渲染走 textContent/createElement，零 innerHTML。
-
-var CACHE_OP_LABEL = { add: '新增', update: '修订', delete: '删除', '+1': '调分+', '-1': '调分-' };
-
-function cacheSection() {
-  var snap = state.snapshot || {};
-  // 旧版 server 无 cache 节：按空处理，面板给出空态而非报错。
-  return snap.cache || { count: 0, groups: [] };
-}
-
-function updateCacheBadge() {
-  var info = cacheSection();
-  var count = info.count || 0;
-  els.cacheBadge.textContent = String(count);
-  els.cacheBadge.hidden = count === 0;
-  els.cacheBtn.className = count === 0 ? 'muted' : '';
-  els.cacheBtn.title = count === 0 ? '暂存区没有待处理项' : '暂存区有 ' + count + ' 条待处理候选';
-}
-
-function toggleCachePanel() {
-  var hidden = els.cachePanel.classList.toggle('hidden');
-  if (!hidden) {
-    // 打开时拉一次快照刷新，避免展示陈旧数据（简洁方案）。
-    refreshCache(true);
-  }
-}
-
-function refreshCache(preserveDrafts) {
-  if (els.cachePanel.classList.contains('hidden')) return;
-  setStatus('加载中…');
-  api('/api/snapshot').then(function (r) {
-    if (r.status !== 200) { setStatus('加载失败: ' + ((r.body || {}).message || r.status), 'error'); return; }
-    acceptSnapshot(r.body);
-    render();
-    renderCache(preserveDrafts);
-    setStatus('共 ' + state.records.length + ' 条 · 修订 ' + r.body.store_revision.slice(0, 8));
-  }).catch(function (e) { setStatus('加载失败: ' + e.message, 'error'); });
-}
-
-// 渲染整个面板。失败路径不调用本函数（草稿与 DOM 原样保留）。
-function renderCache(preserveDrafts) {
-  var body = els.cacheBody;
-  body.textContent = '';
-  var info = cacheSection();
-  var gs = info.groups || [];
-  if (!(info.count > 0)) {
-    var empty = document.createElement('div');
-    empty.className = 'cache-empty';
-    empty.textContent = '暂存区没有待处理项';
-    body.appendChild(empty);
-    return;
-  }
-  for (var i = 0; i < gs.length; i++) body.appendChild(buildCacheGroup(gs[i], preserveDrafts));
-}
-
-function buildCacheGroup(group, preserveDrafts) {
-  var box = document.createElement('div');
-  box.className = 'cache-group' + (group.stale ? ' stale-group' : '');
-  var head = document.createElement('div');
-  head.className = 'cache-group-head';
-  if (group.stale) {
-    head.appendChild(pill('op-stale', '失效'));
-  } else if (group.kind === 'new') {
-    head.appendChild(pill('op-new', '新记录'));
-  }
-  if (group.refid !== null && group.refid !== undefined) {
-    var ref = document.createElement('span'); ref.textContent = '目标 ' + group.refid;
-    head.appendChild(ref);
-  } else {
-    var ref2 = document.createElement('span'); ref2.textContent = '新记录';
-    head.appendChild(ref2);
-  }
-  if (group.conflict) head.appendChild(pill('op-conflict', '冲突'));
-  var gcount = document.createElement('span');
-  gcount.className = 'count'; gcount.textContent = (group.count || 0) + ' 条';
-  head.appendChild(gcount);
-  box.appendChild(head);
-  for (var i = 0; i < (group.entries || []).length; i++) {
-    box.appendChild(buildCacheEntry(group, group.entries[i], preserveDrafts));
-  }
-  return box;
-}
-
-function evidenceRows(entry) {
-  var ev = entry.evidence || {};
-  var rows = [
-    ['理由', ev.reason], ['观察', ev.observation],
-    ['来源', ev.kind], ['时间', ev.observed_at],
-  ];
-  var grid = document.createElement('div'); grid.className = 'ev';
-  for (var i = 0; i < rows.length; i++) {
-    if (!rows[i][1]) continue;
-    var dt = document.createElement('div'); dt.textContent = rows[i][0];
-    var dd = document.createElement('div'); dd.textContent = rows[i][1];
-    grid.appendChild(dt); grid.appendChild(dd);
-  }
-  return grid;
-}
-
-function oldPair(labelText, text, stale) {
-  var wrap = document.createElement('div'); wrap.className = 'pair';
-  var label = document.createElement('div'); label.className = 'label';
-  label.textContent = labelText;
-  var old = document.createElement('div'); old.className = 'old' + (stale ? ' stale-pair' : '');
-  old.textContent = text;
-  wrap.appendChild(label); wrap.appendChild(old);
-  return wrap;
-}
-
-function buildCacheEntry(group, entry, preserveDrafts) {
-  var op = entry.type;
-  var stale = entry.stale === true;
-  var item = document.createElement('div'); item.className = 'cache-entry';
-  var top = document.createElement('div');
-  var opPill = pill(op === '+1' ? 'op-plus' : (op === '-1' ? 'op-minus' : 'op-' + op), CACHE_OP_LABEL[op] || op);
-  top.appendChild(opPill);
-  if (stale) top.appendChild(pill('op-stale', '失效'));
-  var src = document.createElement('span');
-  src.className = 'label';
-  src.textContent = ' · 来源 ' + (entry.source || '—') + ' · 暂存 ' + String(entry.created_at || '').replace('T', ' ').replace('Z', '');
-  top.appendChild(src);
-  item.appendChild(top);
-
-  // 修订：原正文（base_content）对照；失效：原基准与现状（current.content）双对照。
-  if (stale) {
-    item.appendChild(oldPair('原基准', entry.base_content == null ? '（无）' : entry.base_content, true));
-    var current = group.current;
-    item.appendChild(oldPair('现状' + (current && current.exists === false ? '（记录已不存在）' : ''),
-      current && current.content ? current.content : '（无）', true));
-  } else if (op === 'update') {
-    item.appendChild(oldPair('原正文', entry.base_content == null ? '（无）' : entry.base_content, false));
-  }
-
-  // 正文：add/update 预填 payload.content 可编辑；失效组无编辑框（只给丢弃）。
-  var textarea = null;
-  if ((op === 'add' || op === 'update') && !stale && entry.payload && entry.payload.content != null) {
-    textarea = document.createElement('textarea');
-    textarea.spellcheck = false;
-    textarea.value = preserveDrafts && state.cacheDrafts[entry.event_id] != null
-      ? state.cacheDrafts[entry.event_id]
-      : entry.payload.content;
-    textarea.addEventListener('input', function () { state.cacheDrafts[entry.event_id] = textarea.value; });
-    item.appendChild(textarea);
-  }
-
-  var evGrid = evidenceRows(entry);
-  if (evGrid.childNodes.length) item.appendChild(evGrid);
-
-  var foot = document.createElement('div'); foot.className = 'foot';
-  var writeBtn = document.createElement('button');
-  writeBtn.type = 'button'; writeBtn.className = 'write-btn'; writeBtn.textContent = '写入';
-  var dropBtn = document.createElement('button');
-  dropBtn.type = 'button'; dropBtn.textContent = '丢弃';
-  // 失效组只给「丢弃」，写入入口不提供（失效拒直写）。
-  if (stale) {
-    foot.appendChild(dropBtn);
-  } else {
-    writeBtn.addEventListener('click', function () { applyCache(entry, textarea ? textarea.value : null, writeBtn, dropBtn); });
-    foot.appendChild(writeBtn);
-    foot.appendChild(dropBtn);
-  }
-  dropBtn.addEventListener('click', function () { discardCache(entry, writeBtn, dropBtn); });
-  item.appendChild(foot);
-  return item;
-}
-
-function setCacheButtonsDisabled(disabled) {
-  var buttons = els.cacheBody.querySelectorAll('button');
-  for (var i = 0; i < buttons.length; i++) buttons[i].disabled = disabled;
-  els.cachePrune.disabled = disabled;
-}
-
-// 失败路径：不重渲染、不清编辑框，草稿保留；setStatus 说明原因（对齐编辑器先例）。
-function applyCache(entry, draftContent, writeBtn, dropBtn) {
-  if (state.cacheBusy) return;
-  if (state.readOnly) { setStatus('库为只读，无法写入暂存候选', 'error'); return; }
-  var op = entry.type;
-  if ((op === 'delete' || op === '+1' || op === '-1')
-    && !confirm((CACHE_OP_LABEL[op] || op) + '候选将直接作用于记录 ' + (entry.target_refid || '') + '，确认写入？')) return;
-  state.cacheBusy = true;
-  setCacheButtonsDisabled(true);
-  setStatus('写入中…');
-  var body = { store_revision: state.snapshot.store_revision };
-  if (draftContent != null) body.content = draftContent;
-  api('/api/cache/' + entry.event_id + '/apply', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  }).then(function (r) {
-    if (r.status === 200) {
-      acceptSnapshot(r.body.snapshot);
-      delete state.cacheDrafts[entry.event_id];
-      render(); renderCache(false);
-      setStatus('已写入' + (r.body.record_id ? ' · 记录 ' + r.body.record_id : ''));
-      return;
-    }
-    if (r.status === 409) {
-      setStatus('冲突：' + ((r.body || {}).message || '库已被外部修改') + '。草稿已保留；点击「重新加载」获取最新内容。', 'conflict');
-      return;
-    }
-    if (r.status === 503) {
-      setStatus('存储正被其他进程写入（锁忙），请稍后重试。草稿已保留。', 'error');
-      return;
-    }
-    setStatus('写入失败：' + ((r.body || {}).message || ('HTTP ' + r.status)) + '。草稿已保留。', 'error');
-  }).catch(function (e) {
-    setStatus('写入失败：' + e.message + '。草稿已保留。', 'error');
-  }).then(function () {
-    state.cacheBusy = false;
-    setCacheButtonsDisabled(false);
-  });
-}
-
-function discardCache(entry, writeBtn, dropBtn) {
-  if (state.cacheBusy) return;
-  if (state.readOnly) { setStatus('库为只读，无法丢弃暂存候选', 'error'); return; }
-  state.cacheBusy = true;
-  setCacheButtonsDisabled(true);
-  setStatus('丢弃中…');
-  api('/api/cache/' + entry.event_id + '/discard', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ store_revision: state.snapshot.store_revision }),
-  }).then(function (r) {
-    if (r.status === 200) {
-      acceptSnapshot(r.body.snapshot);
-      delete state.cacheDrafts[entry.event_id];
-      render(); renderCache(false);
-      setStatus('已丢弃');
-      return;
-    }
-    if (r.status === 409) {
-      setStatus('冲突：' + ((r.body || {}).message || '候选状态已变化') + '。点击「刷新」获取最新内容。', 'conflict');
-      return;
-    }
-    if (r.status === 503) {
-      setStatus('存储正被其他进程写入（锁忙），请稍后重试。', 'error');
-      return;
-    }
-    setStatus('丢弃失败：' + ((r.body || {}).message || ('HTTP ' + r.status)), 'error');
-  }).catch(function (e) {
-    setStatus('丢弃失败：' + e.message, 'error');
-  }).then(function () {
-    state.cacheBusy = false;
-    setCacheButtonsDisabled(false);
-  });
-}
-
-function pruneCache() {
-  if (state.cacheBusy) return;
-  if (state.readOnly) { setStatus('库为只读，无法清理暂存区', 'error'); return; }
-  if (!confirm('清理全部已处理与已失效的暂存条目？此操作不可撤销。')) return;
-  state.cacheBusy = true;
-  setCacheButtonsDisabled(true);
-  setStatus('清理中…');
-  api('/api/cache/prune', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ store_revision: state.snapshot.store_revision }),
-  }).then(function (r) {
-    if (r.status === 200) {
-      acceptSnapshot(r.body.snapshot);
-      render(); renderCache(false);
-      setStatus('已清理 ' + ((r.body || {}).removed != null ? r.body.removed : '?') + ' 条已处理条目');
-      return;
-    }
-    if (r.status === 503) {
-      setStatus('存储正被其他进程写入（锁忙），请稍后重试。', 'error');
-      return;
-    }
-    setStatus('清理失败：' + ((r.body || {}).message || ('HTTP ' + r.status)), 'error');
-  }).catch(function (e) {
-    setStatus('清理失败：' + e.message, 'error');
-  }).then(function () {
-    state.cacheBusy = false;
-    setCacheButtonsDisabled(false);
-  });
-}
 els.q.addEventListener('input', function () { state.q = els.q.value; render(); });
 els.fType.addEventListener('change', function () { state.fType = els.fType.value; render(); });
 els.fStatus.addEventListener('change', function () { state.fStatus = els.fStatus.value; render(); });
@@ -3022,10 +2439,7 @@ els.resetBtn.addEventListener('click', function () {
     renderEditor(findRecord(state.selectedId));
   }
 });
-els.cacheBtn.addEventListener('click', toggleCachePanel);
-els.cacheClose.addEventListener('click', toggleCachePanel);
-els.cacheRefresh.addEventListener('click', function () { refreshCache(true); });
-els.cachePrune.addEventListener('click', pruneCache);els.mobileToggle.addEventListener('click', function () {
+els.mobileToggle.addEventListener('click', function () {
   els.editor.classList.toggle('hidden');
 });
 document.addEventListener('keydown', function (e) {
