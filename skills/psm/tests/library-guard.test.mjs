@@ -321,6 +321,32 @@ test('a library with unknown entries is read-only and names them', () => {
 });
 
 /**
+ * Given：接入中断后库目录里只有凭据文件 setup-resume.json（半初始化的一种）
+ * When：查询库状态并尝试写入
+ * Then：状态仍是半初始化（缺核心文件），但凭据文件不再列为「来源不明」；
+ *       写入保持被拒，目录原样——凭据供 /psm --setup 恢复判定，不是内容
+ * 防回归：接入凭据把库误判为「含来源不明内容」，导致恢复流程无法只凭缺文件补缺
+ */
+test('setup-resume credential is known, not unknown-entry', () => {
+  const root = temp();
+  fs.mkdirSync(library(root), { recursive: true });
+  fs.writeFileSync(path.join(library(root), 'setup-resume.json'),
+    JSON.stringify({ version: 1, stage: 'awaiting-library', targets: [], expected: {} }));
+  const before = snapshotTree(library(root));
+  const body = path.join(root, 'body.txt');
+  fs.writeFileSync(body, '凭据半初始化时的写入');
+
+  const status = JSON.parse(attempt(root, 'library-status').stdout);
+  const added = attempt(root, 'add', '--type', 'fact', '--content-file', body);
+
+  assert.equal(status.state, 'half_initialized', '缺核心文件仍是半初始化');
+  assert.deepEqual(status.unknown_entries, [], '凭据不列为来源不明条目');
+  assert.deepEqual(status.missing_files, ['config.yaml', 'memory.md', 'evidence.jsonl']);
+  assert.notEqual(added.status, 0, '凭据不构成写入授权，写入仍被拒绝');
+  assert.deepEqual(snapshotTree(library(root)), before, '库目录保持原样');
+});
+
+/**
  * Given：缺库且普通读已经提示过接入方法
  * When：显式执行 init
  * Then：显式接入照常可用，库建成有效库
