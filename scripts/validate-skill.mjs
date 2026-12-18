@@ -38,7 +38,6 @@ const ARGUMENT_HINT_SKILLS = new Set([
   'deep-investigation',
   'engineering-method-selector',
   'handoff-portable',
-  'joint-debugging',
   'pro-grilling',
   'progressive-doc',
   'prompt-refine',

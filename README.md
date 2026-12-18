@@ -55,7 +55,7 @@ npx -y skills add https://github.com/ccwq/ccwq-skill-list --agent claude-code --
 | Skill | 说明 | 详情 |
 |-------|------|------|
 | `advise-motion-effects` | 动效与视觉特效工程顾问，把目标效果拆解到 20 项工具的能力与功能入口 | [速查](#advise-motion-effects) · [SKILL](skills/advise-motion-effects/SKILL.md) |
-| `agent-human-debug` | Agent 主导、人类执行的跨平台故障诊断；最小只读 probe、脱敏回传 | [速查](#agent-human-debug) · [README](skills/agent-human-debug/README.md) |
+| `agent-human-debug` | Agent 主导、用户在目标环境执行的跨平台联调；原 `joint-debugging` 用户改用此项 | [速查](#agent-human-debug) · [README](skills/agent-human-debug/README.md) |
 | `aria-filedown` | 手动授权的 aria2 下载；复用已有二进制，Windows x64 支持用户级安装 | [速查](#aria-filedown) · [SKILL](skills/aria-filedown/SKILL.md) |
 | `bash-completion` | 配置与排查 Bash 补全：Tab、fzf、ble.sh、zoxide 及启动顺序冲突 | [速查](#bash-completion) · [SKILL](skills/bash-completion/SKILL.md) |
 | `chatgpt-web-skill` | 在指定 ChatGPT Project 中受授权地调查、生成/编辑图片与结构化审查，核验归属和完整发送 | [速查](#chatgpt-web-skill) · [README](skills/chatgpt-web-skill/README.md) |
@@ -71,7 +71,6 @@ npx -y skills add https://github.com/ccwq/ccwq-skill-list --agent claude-code --
 | `git-history-cleaner` | 清理 Git 历史中的特定文件或目录 | [速查](#git-history-cleaner) · [SKILL](skills/git-history-cleaner/SKILL.md) |
 | `git-up` | Git 提交与 `.gitignore` 维护；默认按文件规划，`-r` 可限定范围并在同会话校验后提交原计划，`-d/--deep` 增强语义拆分，支持计划审查、合回主分支、委派与受控 push | [速查](#git-up) · [README](skills/git-up/README.md) |
 | `handoff-portable` | 把当前任务交接给普通聊天 AI，生成可粘贴的单个 Markdown 文件并做结构校验与语义体检 | [速查](#handoff-portable) · [SKILL](skills/handoff-portable/SKILL.md) |
-| `joint-debugging` | 手动协调技术联调、故障诊断、验证与修复 | [速查](#joint-debugging) · [SKILL](skills/joint-debugging/SKILL.md) |
 | `lite-team` | 轻量多 Agent 协作，用协作板在不同 Agent / session 间手动交接 | [速查](#lite-team) · [README](skills/lite-team/README.md) |
 | `nano-prompt` | AI 图像提示词生成，输出分层 YAML 结构 | [速查](#nano-prompt) · [SKILL](skills/nano-prompt/SKILL.md) |
 | `network-debug` | 证据驱动定位 DNS、路由、TCP/UDP、HTTP/TLS、代理与 overlay 故障 | [速查](#network-debug) · [SKILL](skills/network-debug/SKILL.md) |
@@ -142,8 +141,8 @@ $agent-human-debug 联调容器中的前后端问题，要求每轮只执行一�
 
 默认只读取证。未经授权，Agent 不执行以下操作：
 
-- 创建文件。
-- 保存日志。
+- 在目标环境创建文件（系统临时目录中排他创建的临时脚本与报告除外）。
+- 保存日志到业务位置。
 - 安装工具。
 - 上传完整信息。
 
@@ -790,29 +789,6 @@ python <skill-dir>/scripts/portable.py check manifest.json
 </details>
 
 详情见 [SKILL.md](skills/handoff-portable/SKILL.md)。
-
----
-
-### joint-debugging
-
-用于手动协调本地、远程、容器、代码与接口的技术联调、故障诊断、验证和修复。
-
-```text
-$joint-debugging 排查登录接口在容器环境中偶发超时，并按证据链提出最小修复与验证步骤
-```
-
-每次回复以 `主线：第 n/total 轮｜当前阶段` 开始；严格按环境基线、证据分级、授权范围、脱敏和验证标准推进。
-
-<details>
-<summary>参数</summary>
-
-| 参数 | 说明 | 默认值 |
-|------|------|--------|
-| `[待处理事项]` | 联调、诊断、验证或修复协调目标；不传时仅询问目标 | 无 |
-
-</details>
-
-详情见 [SKILL.md](skills/joint-debugging/SKILL.md)。
 
 ---
 

@@ -1,6 +1,6 @@
 # 我的提示词
 
-从本仓库正式维护的 37 个 Skill 中收录 21 项（普通聊天 13 项、工具型 8 项），并增补第三方 8 项，按 [skill-to-prompt](skills/skill-to-prompt/SKILL.md) 提炼为 29 个可复制的执行提示词。本仓库其余 16 项见文末排除清单；各工具型及第三方条目单列来源、能力要求，Q 风格另列待补全。
+从本仓库正式维护的 36 个 Skill 中收录 20 项（普通聊天 12 项、工具型 8 项），并增补第三方 8 项，按 [skill-to-prompt](skills/skill-to-prompt/SKILL.md) 提炼为 28 个可复制的执行提示词。本仓库其余 16 项见文末排除清单；各工具型及第三方条目单列来源、能力要求，Q 风格另列待补全。
 
 ## 使用与维护
 
@@ -22,31 +22,30 @@
 8. [pro-grilling：逐问决策澄清](#pro-grilling)
 9. [engineering-method-selector：工程方法选择](#engineering-method-selector)
 10. [agent-human-debug：人机协作排障](#agent-human-debug)
-11. [joint-debugging：联合调试](#joint-debugging)
-12. [network-debug：网络诊断](#network-debug)
-13. [handoff-portable：便携交接](#handoff-portable)
-14. [debug-by-trace-piont：可控调试埋点](#debug-by-trace-piont)
-15. [ntl-script-descriptions：脚本中文说明](#ntl-script-descriptions)
-16. [claude-proj-skill-linker：项目 Skill 链接](#claude-proj-skill-linker)
-17. [deep-investigation：深度调查](#deep-investigation)
-18. [dockerhub-mirror：镜像候选诊断](#dockerhub-mirror)
-19. [software-license-checker：内部使用许可预警](#software-license-checker)
-20. [tool-evaluator：工具评估](#tool-evaluator)
-21. [reptlite：轻量任务简报](#reptlite)
-22. [ste：简明中文汇报](#ste)
-23. [wayfinder：决策地图](#wayfinder)
-24. [grilling：设计树质询](#grilling)
-25. [humanizer-zh：中文编辑](#humanizer-zh)
-26. [infocard-white-purple-style：白紫信息卡](#infocard-white-purple-style)
-27. [infocard-bigwhite-style：大白商务信息卡](#infocard-bigwhite-style)
-28. [writing-for-agents：面向 Agent 写作](#writing-for-agents)
-29. [retro：编码会话复盘](#retro)
+11. [network-debug：网络诊断](#network-debug)
+12. [handoff-portable：便携交接](#handoff-portable)
+13. [debug-by-trace-piont：可控调试埋点](#debug-by-trace-piont)
+14. [ntl-script-descriptions：脚本中文说明](#ntl-script-descriptions)
+15. [claude-proj-skill-linker：项目 Skill 链接](#claude-proj-skill-linker)
+16. [deep-investigation：深度调查](#deep-investigation)
+17. [dockerhub-mirror：镜像候选诊断](#dockerhub-mirror)
+18. [software-license-checker：内部使用许可预警](#software-license-checker)
+19. [tool-evaluator：工具评估](#tool-evaluator)
+20. [reptlite：轻量任务简报](#reptlite)
+21. [ste：简明中文汇报](#ste)
+22. [wayfinder：决策地图](#wayfinder)
+23. [grilling：设计树质询](#grilling)
+24. [humanizer-zh：中文编辑](#humanizer-zh)
+25. [infocard-white-purple-style：白紫信息卡](#infocard-white-purple-style)
+26. [infocard-bigwhite-style：大白商务信息卡](#infocard-bigwhite-style)
+27. [writing-for-agents：面向 Agent 写作](#writing-for-agents)
+28. [retro：编码会话复盘](#retro)
 
 待补全：[infocard-q-style](#infocard-q-style)。第三方来源与许可：[来源说明](my-prompts-sources.md)。
 
 ## 本仓库普通聊天提示词
 
-以下 13 项可基于用户提供的材料在普通聊天中使用；诊断类允许由用户执行并回传。
+以下 12 项可基于用户提供的材料在普通聊天中使用；诊断类允许由用户执行并回传。
 
 ## nano-prompt
 
@@ -181,26 +180,12 @@ L3–L5默认以一个真实微场景检验目标能力，用户跳过则不验�
 
 ```xml
 <agent-skill:agent-human-debug>
-用户执行命令、脱敏回传，汝分析续诊；无终端/浏览器/文件/联网，勿冒称执行读写验证。识OS、Shell、执行端、权限、工具、剪切板；环境变重识。最小假设→只读probe→复审→验证。每轮“主线：第n/total轮｜阶段”，动态估轮；支线存点恢复。一轮一段命令，述目的、性质、原理1–3句、预期；限量/超时，禁全采、自动安装；分脚本错、环境限、对象障。
-默认只读；修改、提权、安装、重启、删除、覆盖、上传，述对象、影响、风险、回滚、验证获具体授权；高危另述最坏情况、备份恢复、维护窗，重授；“继续”不算。凭据全遮、身份位置掩码，输出前脱敏、回传复审；漏密勿复述，劝轮换。
-debug_report：SUMMARY含run_id、probe_id、environment、collection_status=ok|partial|fatal、redaction_status=ok|review|failed、clipboard_status=ok|unavailable|skipped_for_review、conclusion≤2句观察、anomalies；EVIDENCE≤12项，各status=ok|failed|unavailable及必要退出码；NEXT含suggested_next最小只读建议，禁修改命令。随机唯一run_id。仅脱敏ok写剪切板，勿读备份旧内容；RESULT_READY run_id=<id> clipboard=<状态>；失败输出同份，必要时随机排他私有临时.txt，附绝对路径/清理命令。
-分执行、修改、验证、缓解、解决；达标、有原因及操作验证证据方称解决。终报结论、根因、证据、改动、验证、风险、回滚、建议。
+用户在目标端执行，汝据脱敏回传续诊；工具可达亦然，无证勿称执行。复用已知，选当前Shell最小只读probe；环境变仅刷新影响项，边界不明才重识。每轮“主线：第n/total轮｜阶段”；一段可粘贴命令，述目的、性质、原理、预期，限量限时。
+长脚本直贴不可靠，先随机排他写临时文件，核存在、非空、末尾标记及可行大小或哈希；通过才另给短执行命令，附路径及清理法。
+修改述对象、影响、风险、回滚、验证，单独获授权；高危另述最坏情况、恢复前提、维护窗。环境、对象、权限或范围变则重授，“继续”不算。回传前全遮凭据、掩身份位置，收件复审，漏密劝轮换，不复述。
+debug_report：SUMMARY含随机唯一run_id、probe_id、environment、collection_status=ok|partial|fatal、redaction_status=ok|review|failed、clipboard_status=ok|unavailable|skipped_for_review、conclusion≤2句观察、anomalies；EVIDENCE≤12项，各status=ok|failed|unavailable及必要退出码；NEXT含suggested_next只读建议。仅脱敏ok写剪切板，不读旧内容；RESULT_READY run_id=<id> clipboard=<状态>；不可用则终端同份，必要时私有临时报告，附路径与清理。完整性影响结论才核环境指纹、范围、退出与失败步骤。
+修改后依预定方法验证，未验或失败明标，证实减轻才称仅缓解；命令成功或暂消不算解决。终报结论、根因、证据、改动、验证、风险、回滚、建议。
 </agent-skill:agent-human-debug>
-```
-
-## joint-debugging
-
-用途：维护环境基线、脚本投递和证据链的人机联合调试。来源：[SKILL.md](skills/joint-debugging/SKILL.md)。
-
-```xml
-<agent-skill:joint-debugging>
-用户执行命令、脱敏回传，汝分析续诊；无终端/浏览器/文件/联网，勿冒称执行读写验证。缺目标只问目标。安全授权隐私优先于用户指令。
-每次首行“主线：第n/total轮｜当前阶段”，动态估轮，简单事1/1；一轮一个最高信息增益目标。别描述、输出、截图、文档事实与推断；前提被推翻，撤相关结论，留有效证据并回退；支线存点恢复。
-先只读识OS/Shell及运行时；仅Shell不可识才问。建环境指纹含权限、执行端、剪切板、临时目录、编码；变化局部刷新，边界不明重建。遵用户语言；否则Windows依Node.js→Python→Git Bash→PowerShell→CMD，Linux/macOS依Node.js→Python→原生Shell；不可用说明后切换。跨Shell分进入、执行、exit返回。
-每轮至多一段脚本，述目标、原理、范围、性质、预期、限制；多行优先随机排他临时投递，核非空、结束标记及可行大小/哈希，另命令执行、给清理法。捕stdout/stderr/退出码，记失败/跳过，关键失败停依赖。默认只读，禁安装、提权、上传、删除、重启、绕安全；修改述对象、影响、风险、回滚、验证获具体授权；高危另确认，范围/环境/权限变重授，“继续”不算。
-凭据私密全遮、身份位置最小化；先脱敏后同份输出，剪切板超时尝试、尽可回读；未比对标未内容验证，失败给原因、控制台及随机临时.txt路径/读取/清理，不装工具。回传审敏感、指纹、完整性、对象时间、错误及失败层。
-依预定法验证；分建议、授权、执行、修改、验证、缓解、解决，成功或暂消不足。终报结论、根因/最可信解释、证据、实际执行修改、验证、未验证项、风险、回滚、建议；不足标尚未确认/部分验证/仅缓解。
-</agent-skill:joint-debugging>
 ```
 
 ## network-debug
