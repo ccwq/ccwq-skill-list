@@ -1,20 +1,26 @@
-import test from 'node:test';
+import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { MemorySession } from '../scripts/memory-session.mjs';
 
 // 作用期与跳过语义（工单 04 验收第 4 条）：任务级开关只作用一次任务，
 // 会话级开关持续至会话结束；--no-load 跳过启动时库探测、缺库提示和自动召回，
 // 收尾需要库时再查。项目必读规则属于 skill 文档行为，不在本 seam 内。
 
-// 临时项目根建在本任务登记的隔离目录下，用例自清理；不触碰系统临时目录。
-const tempRootBase = path.join(
-  path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '.scratch', '04-temp',
-);
+// 不依赖仓库内预建路径；调用方可用 TEMP/TMP/TMPDIR 隔离测试。
+const tempRoots = new Set();
+const temp = () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'psm-dispatch-session-'));
+  tempRoots.add(root);
+  return root;
+};
 
-const temp = () => fs.mkdtempSync(path.join(tempRootBase, 'psm-dispatch-session-'));
+afterEach(() => {
+  for (const root of tempRoots) fs.rmSync(root, { recursive: true, force: true });
+  tempRoots.clear();
+});
 
 const statusOutput = (state) => JSON.stringify({
   state, label: state, writable: state === 'valid', failure_point: null,
@@ -64,7 +70,6 @@ test('--no-load skips the startup probe and recall entirely', async () => {
   assert.equal(invoked.includes('inspect'), false, '--no-load 不得做结构化召回');
   assert.deepEqual(payload.memory, []);
   assert.equal(payload.library, null, '--no-load 不做库探测，payload 不带库状态');
-  fs.rmSync(root, { recursive: true, force: true });
 });
 
 /**
@@ -84,7 +89,6 @@ test('--no-load skips the missing-library notice on a missing library', async ()
   assert.equal(audit.filter((e) => e.action === 'library').length, 0, '--no-load 不发缺库提示');
   assert.equal(runner.calls.some((c) => c.startsWith('library-status')), false);
   assert.deepEqual(payload.memory, []);
-  fs.rmSync(root, { recursive: true, force: true });
 });
 
 /**
@@ -109,7 +113,6 @@ test('--no-load rechecks the library at wrap-up when saving needs it', async () 
   assert.equal(probes.length, 1, '库探测应恰好发生在收尾');
   assert.ok(result.savePreview, '收尾应出保存预览');
   assert.equal(result.savePreview.items.length, 1, '合格候选应进预览');
-  fs.rmSync(root, { recursive: true, force: true });
 });
 
 /**
@@ -130,7 +133,6 @@ test('--no-load wrap-up on a still-missing library stages nothing', async () => 
   assert.equal(runner.calls.some((c) => c.startsWith('cache')), false, '缺库时收尾不得写 cache');
   assert.equal(runner.calls.some((c) => c.startsWith('add')), false, '缺库时收尾不得写记忆库');
   assert.equal(result.savePreview, null, '缺库时收尾不得出预览');
-  fs.rmSync(root, { recursive: true, force: true });
 });
 
 /**
@@ -154,5 +156,4 @@ test('session-level no-save persists across the task, task-level applies once', 
   assert.equal(inSessionResult.savePreview, null, '会话级关闭应贯穿本任务收尾');
   assert.equal(inSessionResult.cache.total, 0, '会话级 --no-save-session 下无内容候选');
   assert.ok(plainResult.savePreview, '无会话覆盖的任务不受影响');
-  fs.rmSync(root, { recursive: true, force: true });
 });
