@@ -1,15 +1,19 @@
-// 项目内缺省 Wiki 落盘 IO（工单 09）。memory-session.mjs 的 defaultWikiIo
-// 以本模块为准（单处实现，会话层只引用）。
+// 项目内缺省 Wiki 落盘 IO（工单 09，原生 Wiki 契约，spec §0.1/§3.1/§5）。
+//
+// 固定根：<项目根>/.project-self-memory/wiki/，唯一自动索引 index.md；
+// 只由 PSM 管理，不查找、不迁移、不采纳任何旧共享 Wiki 位置。
 //
 // 安全契约（HC 门禁）：
-//   1. 选址：目标页的父目录（Wiki 位置）必须已存在——未选址不创建、不 mkdir，
-//      未与用户商定位置不写入（spec：优先复用已有共享 Wiki）。
-//   2. 写前复核：正文按预览版本写入（本模块不做内容裁剪）；索引更新逐条以
-//      预览 snippet 写前检查目标索引文件存在且含插入锚点缺失时如实报缺口。
-//   3. 物理包含性：所有现存路径与最近现存父链做 realpath，逐段核对仍在项目
-//      根内；拒绝符号链接/目录越界、拒绝非普通文件目标。
+//   1. 首写创建：固定根目录与 index.md 只在首次确认页写入时创建；预览、
+//      校验、未确认、只选短判断零创建（resolveInside 只读、不 mkdir）。
+//   2. 物理包含性：所有路径限固定根内；绝对路径、.. 穿越、绝对盘符一律
+//      拒绝；现存父链 realpath 核对不逃出固定根（junction/符号链接越界拒绝）；
+//      已存在目标必须是普通文件（目录/设备拒绝）。
+//   3. 真执行真回读：授权索引更新逐条追加写（已存在 snippet 不重复）、
+//      临时文件 + rename 原子替换，写后回读命中；正文回读逐字节比对。
 //   4. retryIndexOnly 重试轮：只执行授权索引更新，绝不重写页面正文。
-//   5. 真执行真回读：索引更新实际写文件并回读校验，不返回假成功。
+//   5. 现场报告：verifyWikiPage 返回 exists/current（现场正文），供并发
+//      守卫与按现状重预览取基准。
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -17,22 +21,21 @@ import path from 'node:path';
 const refuse = (message) => { const e = new Error(message); e.name = 'WikiIoRefused'; throw e; };
 
 /**
- * 解析 rel 为项目根内的绝对路径，并做物理包含性检查：
- * 从 rel 的最近现存祖先起 realpath，核对真实位置仍在项目根内。
+ * 解析 rel 为固定 Wiki 根内的绝对路径，并做物理包含性检查：
+ * 从 rel 的最近现存祖先起 realpath，核对真实位置仍在固定根内。
  * 返回 { abs, real }；越界、链接逃逸、非普通文件一律 WikiIoRefused。
  */
-function resolveInside(projectRoot, rel, { mustBeFile = false } = {}) {
-  const root = path.resolve(String(projectRoot || ''));
+function resolveInsideWikiRoot(wikiRootAbs, rel, { mustBeFile = false } = {}) {
   const raw = String(rel ?? '');
   if (!raw.trim()) refuse('Wiki 路径不能为空');
-  if (path.isAbsolute(raw) || /^[a-zA-Z]:/.test(raw)) refuse(`Wiki 路径越出项目根（绝对路径）: ${raw}`);
-  const abs = path.resolve(root, raw);
-  const relToRoot = path.relative(root, abs);
+  if (path.isAbsolute(raw) || /^[a-zA-Z]:/.test(raw)) refuse(`Wiki 路径越出固定 Wiki 根（绝对路径）: ${raw}`);
+  const abs = path.resolve(wikiRootAbs, raw);
+  const relToRoot = path.relative(wikiRootAbs, abs);
   if (!relToRoot || relToRoot.startsWith('..') || path.isAbsolute(relToRoot)) {
-    refuse(`Wiki 路径越出项目根: ${raw}`);
+    refuse(`Wiki 路径越出固定 Wiki 根: ${raw}`);
   }
   // 最近现存父链 realpath：从 abs 往上找到第一个现存节点，realpath 后核对
-  // 包含性（符号链接可能把子树引出项目根）。
+  // 包含性（junction/符号链接可能把子树引出固定根）。
   let anchor = abs;
   while (!fs.existsSync(anchor)) {
     const parent = path.dirname(anchor);
@@ -46,43 +49,37 @@ function resolveInside(projectRoot, rel, { mustBeFile = false } = {}) {
     refuse(`Wiki 路径真实位置不可读: ${raw}`);
   }
   if (anchor !== abs) real = path.join(real, path.relative(anchor, abs));
-  const realRel = path.relative(root, real);
+  const realRel = path.relative(wikiRootAbs, real);
   if (realRel.startsWith('..') || path.isAbsolute(realRel)) {
-    refuse(`Wiki 路径经符号链接解析后越出项目根: ${raw} → ${real}`);
+    refuse(`Wiki 路径经符号链接解析后越出固定 Wiki 根: ${raw} → ${real}`);
   }
-  // 目标本身若已存在：必须是普通文件（目录、设备等拒绝）；且再次 realpath
-  // 核对（链接文件本身）。
+  // 目标本身若已存在：必须是普通文件（目录、设备等拒绝）。
   let stat = null;
   try {
     stat = fs.statSync(real);
   } catch {
-    stat = null; // 不存在 → 写入时新建（父目录已由选址检查保证存在）
+    stat = null; // 不存在 → 写入时新建
   }
   if (stat && !stat.isFile()) refuse(`Wiki 目标不是常规文件（目录或其他特殊文件）: ${raw}`);
   if (mustBeFile && !stat) refuse(`Wiki 目标不存在: ${raw}`);
   return { abs, real };
 }
 
-/** 选址检查：页面父目录必须已存在（未选址不创建）。 */
-function requireDeclaredLocation(abs, rel) {
-  const dir = path.dirname(abs);
-  if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) {
-    refuse(`Wiki 选址未确认：父目录不存在，未与用户商定位置前不创建（${rel}）`);
-  }
-}
-
 /**
- * 真正执行授权索引更新：索引文件必须已存在（不新建索引）；snippet 非空；
- * 追加式写入（索引行插入由宿主预览时定稿，本 IO 只把 snippet 落进文件）。
- * 写后回读核对包含性；失败如实抛错，不假成功。
+ * 真正执行授权索引更新（只允许固定索引 index.md）：snippet 非空；追加式
+ * 写入（已存在 snippet 不重复）；写后回读核对包含性；失败如实抛错。
  */
-function applyIndexUpdates(projectRoot, updates) {
+function applyIndexUpdates(wikiRootAbs, updates) {
   const results = [];
   for (const u of updates || []) {
-    const { real } = resolveInside(projectRoot, u.path, { mustBeFile: true });
+    if (path.resolve(wikiRootAbs, String(u.path ?? '')) !== path.join(wikiRootAbs, 'index.md')) {
+      refuse(`索引更新路径越出固定索引（只允许 index.md，且不得穿越根外）: ${u.path}`);
+    }
+    const { real } = resolveInsideWikiRoot(wikiRootAbs, u.path);
     const snippet = String(u.snippet ?? '');
     if (!snippet.trim()) refuse(`索引更新缺少 snippet: ${u.path}`);
-    const before = fs.readFileSync(real, 'utf8');
+    let before = '';
+    if (fs.existsSync(real)) before = fs.readFileSync(real, 'utf8');
     if (before.includes(snippet)) { results.push({ path: u.path, already: true }); continue; }
     const tmp = `${real}.${Math.random().toString(36).slice(2, 8)}.tmp`;
     fs.writeFileSync(tmp, before.endsWith('\n') || before === '' ? before + snippet + '\n' : before + '\n' + snippet + '\n', 'utf8');
@@ -95,9 +92,10 @@ function applyIndexUpdates(projectRoot, updates) {
 }
 
 /** 回读校验索引更新（不写入）。 */
-function checkIndexUpdates(projectRoot, updates) {
+function checkIndexUpdates(wikiRootAbs, updates) {
   for (const u of updates || []) {
-    const { real } = resolveInside(projectRoot, u.path, { mustBeFile: true });
+    if (path.resolve(wikiRootAbs, String(u.path ?? '')) !== path.join(wikiRootAbs, 'index.md')) return false;
+    const { real } = resolveInsideWikiRoot(wikiRootAbs, u.path);
     let body = '';
     try { body = fs.readFileSync(real, 'utf8'); } catch { return false; }
     if (!body.includes(String(u.snippet ?? ''))) return false;
@@ -106,29 +104,42 @@ function checkIndexUpdates(projectRoot, updates) {
 }
 
 /**
- * 构造项目内缺省 Wiki IO。见模块头注释的安全契约。
+ * 构造项目内缺省 Wiki IO（固定根 .project-self-memory/wiki/）。见模块头
+ * 注释的安全契约。首写创建由 applyWikiPage 的 mkdir 承担（只在确认写入
+ * 路径上发生）；resolveInside/verifyWikiPath 均只读、零创建。
  */
 export function defaultWikiIo(projectRoot) {
   const root = path.resolve(String(projectRoot || ''));
+  // 固定 Wiki 根（spec §0.1）：唯一自动入口 index.md。
+  const wikiRootAbs = path.join(root, '.project-self-memory', 'wiki');
   return {
     async applyWikiPage(page) {
-      const { abs } = resolveInside(root, page.path);
-      requireDeclaredLocation(abs, page.path);
+      // 先验证整份提案（页 + 全部索引更新都限固定根内），再写：
+      // 任一路径越界 → 整体拒绝、零创建零写入。
+      const resolvedPage = resolveInsideWikiRoot(wikiRootAbs, page.path);
+      for (const u of page.indexUpdates || []) {
+        if (path.resolve(wikiRootAbs, String(u.path ?? '')) !== path.join(wikiRootAbs, 'index.md')) {
+          refuse(`索引更新路径越出固定索引（只允许 index.md，且不得穿越根外）: ${u.path}`);
+        }
+        resolveInsideWikiRoot(wikiRootAbs, u.path);
+      }
       if (page.retryIndexOnly === true) {
-        // 重试轮：只补授权索引，正文保持已写（绝不整页重写）。
-        const applied = applyIndexUpdates(root, page.indexUpdates);
+        // 重试轮：只补授权索引，正文保持已写（绝不整页重写、不建目录）。
+        const applied = applyIndexUpdates(wikiRootAbs, page.indexUpdates);
         return { ok: true, indexOnly: true, applied };
       }
-      // 首轮：正文原子写 + 授权索引更新真执行。
-      const tmp = `${abs}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+      // 首写创建（spec §3.1）：只有走到这条确认写入路径才建固定根目录。
+      fs.mkdirSync(wikiRootAbs, { recursive: true });
+      const tmp = `${resolvedPage.abs}.${Math.random().toString(36).slice(2, 8)}.tmp`;
       fs.writeFileSync(tmp, String(page.content), 'utf8');
-      fs.renameSync(tmp, abs);
-      const applied = applyIndexUpdates(root, page.indexUpdates);
-      return { ok: true, path: abs, applied };
+      fs.renameSync(tmp, resolvedPage.abs);
+      const applied = applyIndexUpdates(wikiRootAbs, page.indexUpdates);
+      return { ok: true, path: resolvedPage.abs, applied };
     },
     async verifyWikiPage(page) {
-      const { real } = resolveInside(root, page.path);
+      const { real } = resolveInsideWikiRoot(wikiRootAbs, page.path);
       // 现场报告（并发守卫依据）：exists + current（现场正文逐字回读）。
+      // 全程只读：不创建固定根、不创建索引。
       let exists = false;
       let current = null;
       let bodyOk = false;
@@ -138,7 +149,7 @@ export function defaultWikiIo(projectRoot) {
         bodyOk = current === String(page.content);
       } catch { exists = false; current = null; bodyOk = false; }
       const updates = page.indexUpdates || [];
-      const indexOk = checkIndexUpdates(root, updates);
+      const indexOk = checkIndexUpdates(wikiRootAbs, updates);
       if (page.retryIndexOnly === true && !bodyOk && exists) {
         // 重试轮正文保持已写：正文已存在即视为 body 通过（内容以现场为准，
         // 重试轮预览正文仅用于页面不存在时的意外检测）。

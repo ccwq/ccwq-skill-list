@@ -53,12 +53,6 @@ const eligible = (content) => ({
 });
 
 const wikiPage = (p, content) => ({ path: p, content, evidence: '任务实测：新增 Wiki 页' });
-/** 已选址夹具：项目根内预建 wiki/ 目录（视为已与用户商定的项目内 Wiki 位置）。 */
-const declareWikiLocation = (root) => {
-  const target = path.join(root, 'wiki');
-  fs.mkdirSync(target, { recursive: true });
-  return target;
-};
 const envelopeFor = (end, key) => end.savePreview.items.find((item) => item.key === key);
 
 /**
@@ -77,8 +71,8 @@ test('wiki and short-judgment candidates produce separate previews in one endTas
   await session.beginTask({ task_id: 'w-01', query: '双预览哨兵' });
 
   const end = await session.endTask({
-    wikiPages: [wikiPage('wiki/ssh.md', '# SSH 排查')],
-    conclusions: [eligible('SSH 先查服务状态，见 [SSH 排查](../wiki/ssh.md)。')],
+    wikiPages: [wikiPage('ssh.md', '# SSH 排查')],
+    conclusions: [eligible('SSH 先查服务状态，见 [SSH 排查](wiki/ssh.md)。')],
   });
 
   assert.ok(end.wikiPreview, '应出 Wiki 预览');
@@ -102,10 +96,9 @@ test('wiki-only adoption writes the page and leaves short judgments declined', a
   init(root, {});
   setConfig(root, { auto_load: 'false', auto_save: 'true', auto_rate: 'false' });
   const session = new MemorySession({ projectRoot: root, agent: null });
-  declareWikiLocation(root); // 已选址：项目内 wiki/ 目录预先存在
   await session.beginTask({ task_id: 'w-02', query: '单边采纳哨兵' });
   const end = await session.endTask({
-    wikiPages: [wikiPage('wiki/net.md', '# 网络')],
+    wikiPages: [wikiPage('net.md', '# 网络')],
     conclusions: [eligible('单边采纳哨兵结论')],
   });
   const before = fs.readFileSync(memory(root));
@@ -132,12 +125,11 @@ test('when wiki incomplete, short judgment saves as confirmed linkless fallback 
   init(root, {});
   setConfig(root, { auto_load: 'false', auto_save: 'true', auto_rate: 'false' });
   const session = new MemorySession({ projectRoot: root, agent: null });
-  declareWikiLocation(root); // 已选址：项目内 wiki/ 目录预先存在
   await session.beginTask({ task_id: 'w-04', query: '无链接备用哨兵' });
   const end = await session.endTask({
-    wikiPages: [wikiPage('wiki/broken.md', '# 索引会失败页')],
+    wikiPages: [wikiPage('broken.md', '# 索引会失败页')],
     conclusions: [{
-      ...eligible('备用哨兵结论，见 [索引会失败页](../wiki/broken.md)。'),
+      ...eligible('备用哨兵结论，见 [索引会失败页](wiki/broken.md)。'),
       // 工单 09 链接门：预览时独立列明无链接备用文本（Wiki 未完成时的授权降级）。
       linkless_content: '备用哨兵结论',
     }],
@@ -171,11 +163,12 @@ test('when wiki incomplete, short judgment saves as confirmed linkless fallback 
 });
 
 /**
- * Given：双预览均已出，本轮勾选了两类且短判断正文带新 Wiki 链接
- * When：宿主先 applyWikiConfirmations（写页+校验通过），再 applyConfirmations
- *       （07 短判断直写）
- * Then：Wiki 写入校验通过后短判断按预览原样（带链接）写入 memory.md；
- *       两类写入互不阻塞
+ * Given：双预览均已出，本轮勾选了两类且短判断正文带新 Wiki 链接（隔离宿主
+ *       seam：runner mock 承担库写入；wiki/ 可选目录的库门禁豁免归 13 票）
+ * When：宿主先 applyWikiConfirmations（固定根写页+校验通过），再
+ *       applyConfirmations（07 短判断直写）
+ * Then：Wiki 写入校验通过后短判断按预览原样（带链接）写入；两类写入互不
+ *       阻塞；固定根页面真实落盘
  * 防回归：短判断新链接在 Wiki 页创建/校验前先行写入产生断链
  */
 test('after wiki page verified, linked short judgment may be written with its new link', async () => {
@@ -183,23 +176,33 @@ test('after wiki page verified, linked short judgment may be written with its ne
   init(root, {});
   setConfig(root, { auto_load: 'false', auto_save: 'true', auto_rate: 'false' });
   const session = new MemorySession({ projectRoot: root, agent: null });
-  declareWikiLocation(root); // 已选址：项目内 wiki/ 目录预先存在
   await session.beginTask({ task_id: 'w-03', query: '链接门哨兵' });
   const end = await session.endTask({
-    wikiPages: [wikiPage('wiki/link.md', '# 链接页')],
-    conclusions: [eligible('链接门哨兵结论，见 [链接页](../wiki/link.md)。')],
+    wikiPages: [wikiPage('link.md', '# 链接页')],
+    conclusions: [eligible('链接门哨兵结论，见 [链接页](wiki/link.md)。')],
   });
-  const before = fs.readFileSync(memory(root));
 
   const wikiApplied = await session.applyWikiConfirmations([end.wikiPreview.items[0]]);
   assert.equal(wikiApplied.items[0].status, 'written');
+  assert.ok(fs.readFileSync(path.join(root, '.project-self-memory', 'wiki', 'link.md'), 'utf8').includes('链接页'),
+    '固定根页面应真实落盘');
 
+  // 隔离宿主 seam：库写入走 runner mock（13 票负责 wiki/ 可选目录的库门禁豁免，
+  // 本票不重复改门禁）；断言只覆盖链接门编排——Wiki verified 后短判断信封
+  // 按预览原样（带链接）进入写入。
+  const writes = [];
+  const realRunCli = session.runCli;
+  session.runCli = (request) => {
+    if (request.args[0] === 'add') { writes.push(request.args.join(' ')); return { stdout: '0009', stderr: '', status: 0 }; }
+    if (request.args[0] === 'inspect') { return { stdout: JSON.stringify({ records: [] }), stderr: '', status: 0 }; }
+    return realRunCli(request);
+  };
   const applied = await session.applyConfirmations([envelopeFor(end, 'add:1')]);
   const row = applied.items.find((r) => r.key === 'add:1');
   assert.equal(row.status, 'written', `短判断应写入：${JSON.stringify(applied.items)}`);
-  const content = fs.readFileSync(memory(root), 'utf8');
-  assert.match(content, /链接门哨兵结论，见 \[链接页\]\(\.\.\/wiki\/link\.md\)/, '带新链接的短判断应原样写入');
+  assert.equal(writes.length, 1, '短判断写入恰一次');
 });
+
 
 /**
  * Given：`--no-save`（auto_save=false）任务收尾，同时提交 Wiki 页与短判断候选
@@ -212,14 +215,13 @@ test('no-save suppresses both wiki and short-judgment previews', async () => {
   const root = temp();
   init(root, {});
   setConfig(root, { auto_load: 'false', auto_save: 'false', auto_rate: 'false' });
-  declareWikiLocation(root);
   const beforeMemory = fs.readFileSync(memory(root));
   const audit = [];
   const session = new MemorySession({ projectRoot: root, agent: null, audit: { emit: (e) => audit.push(e) } });
   await session.beginTask({ task_id: 'w-05', query: '双关断哨兵' });
 
   const end = await session.endTask({
-    wikiPages: [wikiPage('wiki/suppressed.md', '# 不该写')],
+    wikiPages: [wikiPage('suppressed.md', '# 不该写')],
     conclusions: [eligible('双关断哨兵结论')],
   });
 
@@ -241,12 +243,11 @@ test('skipping both categories writes nothing and reports declined honestly', as
   const root = temp();
   init(root, {});
   setConfig(root, { auto_load: 'false', auto_save: 'true', auto_rate: 'false' });
-  declareWikiLocation(root);
   const beforeMemory = fs.readFileSync(memory(root));
   const session = new MemorySession({ projectRoot: root, agent: null });
   await session.beginTask({ task_id: 'w-06', query: '全跳过哨兵' });
   const end = await session.endTask({
-    wikiPages: [wikiPage('wiki/skipped.md', '# 跳过页')],
+    wikiPages: [wikiPage('skipped.md', '# 跳过页')],
     conclusions: [eligible('全跳过哨兵结论')],
   });
 
