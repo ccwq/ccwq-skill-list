@@ -53,6 +53,12 @@ const eligible = (content) => ({
 });
 
 const wikiPage = (p, content) => ({ path: p, content, evidence: '任务实测：新增 Wiki 页' });
+/** 已选址夹具：项目根内预建 wiki/ 目录（视为已与用户商定的项目内 Wiki 位置）。 */
+const declareWikiLocation = (root) => {
+  const target = path.join(root, 'wiki');
+  fs.mkdirSync(target, { recursive: true });
+  return target;
+};
 const envelopeFor = (end, key) => end.savePreview.items.find((item) => item.key === key);
 
 /**
@@ -96,6 +102,7 @@ test('wiki-only adoption writes the page and leaves short judgments declined', a
   init(root, {});
   setConfig(root, { auto_load: 'false', auto_save: 'true', auto_rate: 'false' });
   const session = new MemorySession({ projectRoot: root, agent: null });
+  declareWikiLocation(root); // 已选址：项目内 wiki/ 目录预先存在
   await session.beginTask({ task_id: 'w-02', query: '单边采纳哨兵' });
   const end = await session.endTask({
     wikiPages: [wikiPage('wiki/net.md', '# 网络')],
@@ -112,6 +119,58 @@ test('wiki-only adoption writes the page and leaves short judgments declined', a
 });
 
 /**
+ * Given：双预览已出，短判断正文带指向本轮 Wiki 页的新链接；
+ *       注入 IO 使 Wiki verifyWikiPage 索引失败且重试仍失败（Wiki 未完成）
+ * When：宿主两类都勾选，先 applyWikiConfirmations（partial-failure），
+ *       再按链接门规则以无链接备用正文 applyConfirmations
+ * Then：Wiki 条目 partial-failure；短判断以预览时已确认的无链接备用文本写入
+ *       （不含本轮新链接），分项报告互不拖垮；无断链落入 memory.md
+ * 防回归：Wiki 未完成时带新链接写入造成断链，或整批拒绝丢失已确认短判断
+ */
+test('when wiki incomplete, short judgment saves as confirmed linkless fallback text', async () => {
+  const root = temp();
+  init(root, {});
+  setConfig(root, { auto_load: 'false', auto_save: 'true', auto_rate: 'false' });
+  const session = new MemorySession({ projectRoot: root, agent: null });
+  declareWikiLocation(root); // 已选址：项目内 wiki/ 目录预先存在
+  await session.beginTask({ task_id: 'w-04', query: '无链接备用哨兵' });
+  const end = await session.endTask({
+    wikiPages: [wikiPage('wiki/broken.md', '# 索引会失败页')],
+    conclusions: [{
+      ...eligible('备用哨兵结论，见 [索引会失败页](../wiki/broken.md)。'),
+      // 工单 09 链接门：预览时独立列明无链接备用文本（Wiki 未完成时的授权降级）。
+      linkless_content: '备用哨兵结论',
+    }],
+  });
+  const before = fs.readFileSync(memory(root));
+
+  // 注入 IO（仅证编排；真实 IO 契约见 wiki-io.test.mjs）：正文首轮写入成功、
+  // 索引校验始终失败（故障注入：正文成功、索引失败，重试补写也不达成）。
+  session.wikiIo = {
+    applyWikiPage: (page) => {
+      if (page.retryIndexOnly === true) throw new Error('模拟索引补写失败');
+      return { ok: true };
+    },
+    verifyWikiPage: () => ({ ok: true, body: true, index: false }),
+  };
+  const wikiApplied = await session.applyWikiConfirmations([end.wikiPreview.items[0]]);
+  assert.equal(wikiApplied.items[0].status, 'partial-failure', 'Wiki 应报部分失败');
+
+  // 链接门：Wiki 未完成 → 勾选无链接备用文本（信封内容须与预览内的
+  // linkless_content 全等，构成对该降级文本的明确确认）。
+  const previewItem = envelopeFor(end, 'add:1');
+  assert.equal(previewItem.linkless_content, '备用哨兵结论', '预览应内嵌无链接备用文本');
+  const fallback = { ...previewItem, content: previewItem.linkless_content, use_linkless_fallback: true };
+  const applied = await session.applyConfirmations([fallback]);
+  const row = applied.items.find((r) => r.key === 'add:1');
+  assert.equal(row.status, 'written', `无链接备用文本应可保存：${JSON.stringify(applied.items)}`);
+  const content = fs.readFileSync(memory(root), 'utf8');
+  assert.match(content, /备用哨兵结论/, '备用文本应写入');
+  assert.doesNotMatch(content, /索引会失败页\]\(/, 'Wiki 未完成时不得写入新链接（断链保护）');
+  void before;
+});
+
+/**
  * Given：双预览均已出，本轮勾选了两类且短判断正文带新 Wiki 链接
  * When：宿主先 applyWikiConfirmations（写页+校验通过），再 applyConfirmations
  *       （07 短判断直写）
@@ -124,6 +183,7 @@ test('after wiki page verified, linked short judgment may be written with its ne
   init(root, {});
   setConfig(root, { auto_load: 'false', auto_save: 'true', auto_rate: 'false' });
   const session = new MemorySession({ projectRoot: root, agent: null });
+  declareWikiLocation(root); // 已选址：项目内 wiki/ 目录预先存在
   await session.beginTask({ task_id: 'w-03', query: '链接门哨兵' });
   const end = await session.endTask({
     wikiPages: [wikiPage('wiki/link.md', '# 链接页')],

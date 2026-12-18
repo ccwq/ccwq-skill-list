@@ -29,6 +29,7 @@ import {
   createWikiConfirmHandle,
   applyConfirmedWikiWrites,
 } from './wiki-confirm.mjs';
+import { defaultWikiIo } from './wiki-io.mjs';
 
 const DEFAULT_POLICY = Object.freeze({ auto_load: true, auto_save: true, auto_rate: true });
 const POLICY_KEYS = Object.keys(DEFAULT_POLICY);
@@ -113,58 +114,12 @@ function defaultRunner({ node, cliPath, projectRoot, args, input }) {
 }
 
 /**
- * 项目内缺省 Wiki 落盘 IO（工单 09）：写入限项目根内相对路径（含索引），
- * mkdir -p 页面目录后原子写正文；写后校验回读正文 + 检查预览列明的授权索引
- * 更新。不触项目外路径、零网络、不建锁（页面写入走临时文件 + rename 原子替换）。
+ * 项目内缺省 Wiki 落盘 IO（工单 09）：实现在 scripts/wiki-io.mjs（选址检查、
+ * 写前复核、realpath 物理包含性、索引真执行回读）；此处仅引用，保持会话层
+ * 与落盘契约单一来源。
  */
-function defaultWikiIo(projectRoot) {
-  const root = path.resolve(projectRoot);
-  const inside = (rel) => {
-    const abs = path.resolve(root, rel);
-    const r = path.relative(root, abs);
-    if (!r || r.startsWith('..') || path.isAbsolute(r)) throw new Error(`Wiki 路径越出项目根: ${rel}`);
-    return abs;
-  };
-  return {
-    // 落盘一页：正文原子写；retryIndexOnly 时只补 indexUpdates，不重写正文。
-    async applyWikiPage(page) {
-      const abs = inside(page.path);
-      if (page.retryIndexOnly === true) {
-        // 只补授权索引更新（正文保持已写）；无授权索引则不动文件。
-        return { ok: true, indexOnly: true, indexUpdates: page.indexUpdates || [] };
-      }
-      fs.mkdirSync(path.dirname(abs), { recursive: true });
-      const tmp = `${abs}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-      fs.writeFileSync(tmp, String(page.content), 'utf8');
-      fs.renameSync(tmp, abs);
-      return { ok: true, path: abs };
-    },
-    // 写后校验：正文存在且等于预期（body）；授权索引更新齐全（index）。
-    async verifyWikiPage(page) {
-      const abs = inside(page.path);
-      let bodyOk = false;
-      try {
-        bodyOk = fs.readFileSync(abs, 'utf8') === String(page.content);
-      } catch { bodyOk = false; }
-      if (page.retryIndexOnly === true) {
-        // 索引补写轮：正文保持已写即视为 body 通过，索引由宿主实现负责。
-        const updates = page.indexUpdates || [];
-        const indexOk = updates.every((u) => {
-          try { return fs.readFileSync(inside(u.path), 'utf8').includes(String(u.snippet ?? '')); }
-          catch { return false; }
-        });
-        return { ok: true, body: bodyOk, index: indexOk };
-      }
-      // 首轮：页面刚写完；索引更新只有全部预列且已存在时才算通过（缺省无
-      // 授权索引更新视为通过——页面本身不强制进索引）。
-      const updates = page.indexUpdates || [];
-      const indexOk = updates.every((u) => {
-        try { return fs.readFileSync(inside(u.path), 'utf8').includes(String(u.snippet ?? '')); }
-        catch { return false; }
-      });
-      return { ok: true, body: bodyOk, index: indexOk };
-    },
-  };
+function defaultWikiIoForSession(projectRoot) {
+  return defaultWikiIo(projectRoot);
 }
 
 /**
@@ -722,7 +677,7 @@ export class MemorySession {
   wikiIoFor() {
     if (this.wikiIo) return this.wikiIo;
     if (!this.defaultWikiIo) {
-      this.defaultWikiIo = defaultWikiIo(this.projectRoot);
+      this.defaultWikiIo = defaultWikiIoForSession(this.projectRoot);
     }
     return this.defaultWikiIo;
   }
