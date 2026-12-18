@@ -1,3 +1,5 @@
+// 选址感知夹具（工单 14）：库文件跟随统一选址。
+import { dataBase } from './helpers/data-base.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -23,7 +25,7 @@ test('CLI derives optional tags, filters reads and keeps evidence identity uncha
   run(root, 'add', '--type', 'fact', '--content-file', body);
   run(root, 'score', '0001', '+1');
   const before = JSON.parse(run(root, 'inspect', '0001'));
-  const main = path.join(root, '.project-self-memory', 'memory.md');
+  const main = path.join(dataBase(root), 'memory.md');
   const raw = fs.readFileSync(main);
   const plan = path.join(root, 'plan.json');
   fs.writeFileSync(plan, JSON.stringify({ version: 1, tags: [{ name: 'host:qxub', any: ['qxub'] }], overrides: {} }));
@@ -37,7 +39,7 @@ test('CLI derives optional tags, filters reads and keeps evidence identity uncha
   assert.match(run(root, 'read', '--tag', 'host:qxub'), /OmniRoute/);
   assert.equal(run(root, 'read', '--tag', 'host:missing'), '');
   assert.equal(JSON.parse(run(root, 'catalog', '--by', 'tag')).find((tag) => tag.name === 'host:qxub').count, 1);
-  const files = ['memory.md', 'evidence.jsonl', 'tags.json'].map((name) => path.join(root, '.project-self-memory', name));
+  const files = ['memory.md', 'evidence.jsonl', 'tags.json'].map((name) => path.join(dataBase(root), name));
   const bytes = files.map((file) => fs.readFileSync(file));
   run(root, 'tags', 'suggest'); run(root, 'tags', 'stats'); run(root, 'inspect');
   files.forEach((file, index) => assert.ok(fs.readFileSync(file).equals(bytes[index])));
@@ -53,7 +55,7 @@ test('malformed taxonomy does not block ordinary memory reads or writes', () => 
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'psm-tags-fallback-'));
   run(root, 'init');
   const body = path.join(root, 'body.txt'); fs.writeFileSync(body, '[host_scope=tenc] original');
-  const tags = path.join(root, '.project-self-memory', 'tags.json'); fs.writeFileSync(tags, '{');
+  const tags = path.join(dataBase(root), 'tags.json'); fs.writeFileSync(tags, '{');
   run(root, 'add', '--type', 'fact', '--content-file', body);
   run(root, 'score', '0001', '+1');
   assert.match(run(root, 'validate'), /PSM_VALID/);
@@ -94,7 +96,7 @@ test('MemorySession receives derived tags through the real inspect command', asy
 test('taxonomy replacement fails closed when its backup cannot be written', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'psm-tags-backup-'));
   run(root, 'init');
-  const base = path.join(root, '.project-self-memory');
+  const base = dataBase(root);
   const file = path.join(base, 'tags.json');
   const old = '{"version":1,"tags":[],"overrides":{}}'; fs.writeFileSync(file, old);
   fs.writeFileSync(path.join(base, 'backups'), 'blocked');

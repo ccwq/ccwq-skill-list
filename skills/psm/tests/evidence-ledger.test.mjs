@@ -1,3 +1,5 @@
+// 选址感知夹具（工单 14）：库文件跟随统一选址。
+import { dataBase } from './helpers/data-base.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
@@ -18,8 +20,10 @@ const cli = path.resolve(here, '../scripts/memory.mjs');
 const temp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'psm-evidence-'));
 const run = (root, ...args) => execFileSync(process.execPath, [cli, '--project-root', root, ...args], { encoding: 'utf8' });
 const runFail = (root, ...args) => assert.throws(() => run(root, ...args));
-const memory = (root) => path.join(root, '.project-self-memory', 'memory.md');
-const ledger = (root) => path.join(root, '.project-self-memory', 'evidence.jsonl');
+const memory = (root) => path.join(dataBase(root), 'memory.md');
+const ledger = (root) => path.join(dataBase(root), 'evidence.jsonl');
+// 模块 API 与 CLI 指向同一库目录（工单 14 统一选址）。
+const baseOpt = (root) => ({ baseDir: dataBase(root) });
 const body = (root, name, value) => { const file = path.join(root, name); fs.writeFileSync(file, value); return file; };
 function init(root) { run(root, 'init'); }
 function add(root, content = 'ledger sentinel') { return run(root, 'add', '--type', 'fact', '--content-file', body(root, 'content.txt', content)).trim(); }
@@ -49,16 +53,16 @@ test('append refuses to initialise a missing ledger', () => {
  */
 test('append is idempotent and rejects event-id conflicts', () => {
   const root = temp();
-  initializeLedger(root);
+  initializeLedger(root, baseOpt(root));
   const record = { id: '0001', type: 'fact', status: 'active', group: null, content: 'x' };
   const version = recordVersion(record);
   const event = { event_id: 'evt-same', record_id: '0001', record_version: version, task_id: 'task-one', kind: 'human_positive', source: 'manual', observed_at: '2026-08-07T00:00:00Z' };
-  const first = appendEvent(root, event);
-  const second = appendEvent(root, event);
+  const first = appendEvent(root, event, baseOpt(root));
+  const second = appendEvent(root, event, baseOpt(root));
   assert.equal(first.applied, true);
   assert.equal(second.duplicate, true);
-  assert.equal(inspectLedger(root).count, 1);
-  assert.throws(() => appendEvent(root, { ...event, kind: 'human_negative' }), /冲突/);
+  assert.equal(inspectLedger(root, {}, baseOpt(root)).count, 1);
+  assert.throws(() => appendEvent(root, { ...event, kind: 'human_negative' }, baseOpt(root)), /冲突/);
 });
 
 /**
@@ -69,13 +73,13 @@ test('append is idempotent and rejects event-id conflicts', () => {
  */
 test('concurrent processes serialize one event', async () => {
   const root = temp();
-  initializeLedger(root);
+  initializeLedger(root, baseOpt(root));
   const record = { id: '0001', type: 'fact', status: 'active', group: null, content: 'x' };
   const version = recordVersion(record);
   const modulePath = new URL('../scripts/evidence-ledger.mjs', import.meta.url).href;
-  const code = `import { appendEvent } from ${JSON.stringify(modulePath)}; const root=process.argv[1]; const result=appendEvent(root, {event_id:'evt-concurrent',record_id:'0001',record_version:${JSON.stringify(version)},task_id:'task-concurrent',kind:'human_positive',source:'manual',observed_at:'2026-08-07T00:00:00Z'}); console.log(JSON.stringify(result));`;
+  const code = `import { appendEvent } from ${JSON.stringify(modulePath)}; const root=process.argv[1]; const baseDir=process.argv[2]; const result=appendEvent(root, {event_id:'evt-concurrent',record_id:'0001',record_version:${JSON.stringify(version)},task_id:'task-concurrent',kind:'human_positive',source:'manual',observed_at:'2026-08-07T00:00:00Z'}, {baseDir}); console.log(JSON.stringify(result));`;
   const invoke = () => new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ['--input-type=module', '-e', code, root], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, ['--input-type=module', '-e', code, root, dataBase(root)], { stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = ''; let stderr = '';
     child.stdout.on('data', (chunk) => { stdout += chunk; });
     child.stderr.on('data', (chunk) => { stderr += chunk; });
@@ -85,7 +89,7 @@ test('concurrent processes serialize one event', async () => {
   const results = await Promise.all([invoke(), invoke()]);
   assert.equal(results.filter((item) => item.applied).length, 1);
   assert.equal(results.filter((item) => item.duplicate).length, 1);
-  assert.equal(inspectLedger(root).count, 1);
+  assert.equal(inspectLedger(root, {}, baseOpt(root)).count, 1);
 });
 
 /**
@@ -153,7 +157,7 @@ test('legacy score migration is idempotent', () => {
   const second = JSON.parse(run(root, 'evidence', 'migrate'));
   assert.equal(first.migrated, 3); assert.equal(second.migrated, 0);
   assert.equal(inspect(root).positive, 2); assert.equal(inspect(root).negative, 1);
-  assert.equal(validateLedger(root).valid, true);
+  assert.equal(validateLedger(root, baseOpt(root)).valid, true);
 });
 
 /**
@@ -164,12 +168,12 @@ test('legacy score migration is idempotent', () => {
  */
 test('live ledger lock is never reclaimed by file age', () => {
   const root = temp(); init(root); add(root);
-  const lockFile = path.join(root, '.project-self-memory', 'evidence.lock');
+  const lockFile = path.join(dataBase(root), 'evidence.lock');
   fs.writeFileSync(lockFile, JSON.stringify({ pid: process.pid, created_at: new Date(Date.now() - 3600e3).toISOString() }));
   const old = new Date(Date.now() - 3600e3);
   fs.utimesSync(lockFile, old, old);
   assert.throws(
-    () => appendEvent(root, { record_id: '0001', record_version: '0000000000000000000000000000000000000000000000000000000000000000', kind: 'human_positive', source: 'manual' }, { timeoutMs: 200 }),
+    () => appendEvent(root, { record_id: '0001', record_version: '0000000000000000000000000000000000000000000000000000000000000000', kind: 'human_positive', source: 'manual' }, { timeoutMs: 200, ...baseOpt(root) }),
     (error) => error instanceof Error && /锁超时/.test(error.message),
   );
   assert.ok(fs.existsSync(lockFile));
@@ -184,9 +188,9 @@ test('live ledger lock is never reclaimed by file age', () => {
  */
 test('dead-owner ledger lock is reclaimed', () => {
   const root = temp(); init(root); add(root);
-  const lockFile = path.join(root, '.project-self-memory', 'evidence.lock');
+  const lockFile = path.join(dataBase(root), 'evidence.lock');
   fs.writeFileSync(lockFile, JSON.stringify({ pid: 424242, created_at: new Date().toISOString() }));
-  const result = appendEvent(root, { record_id: '0001', record_version: '0000000000000000000000000000000000000000000000000000000000000000', kind: 'human_positive', source: 'manual' });
+  const result = appendEvent(root, { record_id: '0001', record_version: '0000000000000000000000000000000000000000000000000000000000000000', kind: 'human_positive', source: 'manual' }, baseOpt(root));
   assert.equal(result.applied, true);
   assert.ok(!fs.existsSync(lockFile));
 });

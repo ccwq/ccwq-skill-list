@@ -1,6 +1,7 @@
 // 项目内缺省 Wiki 落盘 IO（工单 09，原生 Wiki 契约，spec §0.1/§3.1/§5）。
 //
-// 固定根：<项目根>/.project-self-memory/wiki/，唯一自动索引 index.md；
+// 固定根：<所选库目录>/wiki/，唯一自动索引 index.md；
+// 库目录由统一选址决定（工单 14）：新库 .psm/wiki/，沿用旧库 .project-self-memory/wiki/。
 // 只由 PSM 管理，不查找、不迁移、不采纳任何旧共享 Wiki 位置。
 //
 // 安全契约（HC 门禁）：
@@ -16,6 +17,7 @@
 //      守卫与按现状重预览取基准。
 import fs from 'node:fs';
 import path from 'node:path';
+import { selectDataRoot } from './data-root.mjs';
 
 /** 越界/非普通文件/选址缺失统一错误。 */
 const refuse = (message) => { const e = new Error(message); e.name = 'WikiIoRefused'; throw e; };
@@ -111,7 +113,8 @@ function checkIndexUpdates(wikiRootAbs, updates) {
 export function defaultWikiIo(projectRoot) {
   const root = path.resolve(String(projectRoot || ''));
   // 固定 Wiki 根（spec §0.1）：唯一自动入口 index.md。
-  const wikiRootAbs = path.join(root, '.project-self-memory', 'wiki');
+  // 根跟随统一选址（工单 14）：新库 .psm/wiki/，沿用旧库 .project-self-memory/wiki/。
+  const wikiRootAbs = path.join(selectDataRoot(root).dir, 'wiki');
   return {
     async applyWikiPage(page) {
       // 先验证整份提案（页 + 全部索引更新都限固定根内），再写：

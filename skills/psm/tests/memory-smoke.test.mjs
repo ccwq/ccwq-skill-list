@@ -1,3 +1,5 @@
+// 选址感知夹具（工单 14）：库文件跟随统一选址。
+import { dataBase } from './helpers/data-base.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -11,7 +13,7 @@ const run = (root, ...argv) => execFileSync(process.execPath, [cli, '--project-r
 const temp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'psm-invariant-'));
 const store = (next = '0001') => `<!-- <psm-store version="1" next_id="${next}" group_dimension="" /> -->\n`;
 const record = (id, content, status = 'active') => `<!-- <psm id="${id}" type="fact" status="${status}" positive="0" negative="0" created_at="2026-08-05T00:00:00Z" last_scored_at="" /> -->\n${content}\n`;
-const memory = (root) => path.join(root, '.project-self-memory', 'memory.md');
+const memory = (root) => path.join(dataBase(root), 'memory.md');
 function init(root) { run(root, 'init'); }
 
 /**
@@ -92,7 +94,7 @@ test('groups apply requires complete stable plan', () => { const root=temp();ini
  * Then：补齐默认值并模板化文件
  * 防回归：安全缺字段被当成致命错误或开启不确定自动行为
  */
-test('config repair fills missing keys', () => { const root=temp();init(root);const cfg=path.join(root,'.project-self-memory','config.yaml');fs.writeFileSync(cfg,'version: 1\nauto_load: false\nauto_save: true\n');assert.match(run(root,'config','repair'),/REPAIRED/);const repaired=fs.readFileSync(cfg,'utf8');assert.match(repaired,/auto_rate: true/);assert.match(repaired,/# Given：任务开始且 store\/ledger 校验通过。/);assert.match(repaired,/# relevant 特点：先做相关性、质量和预算筛选；适合绝大多数日常任务，能减少无关历史。/);assert.match(repaired,/# 取值：off \| relevant \| all。参考值：relevant。/);assert.match(repaired,/# 取值：0\.\.1。参考值：0；需要更保守筛选时可用 0\.25 或 0\.5。/); });
+test('config repair fills missing keys', () => { const root=temp();init(root);const cfg=path.join(dataBase(root),'config.yaml');fs.writeFileSync(cfg,'version: 1\nauto_load: false\nauto_save: true\n');assert.match(run(root,'config','repair'),/REPAIRED/);const repaired=fs.readFileSync(cfg,'utf8');assert.match(repaired,/auto_rate: true/);assert.match(repaired,/# Given：任务开始且 store\/ledger 校验通过。/);assert.match(repaired,/# relevant 特点：先做相关性、质量和预算筛选；适合绝大多数日常任务，能减少无关历史。/);assert.match(repaired,/# 取值：off \| relevant \| all。参考值：relevant。/);assert.match(repaired,/# 取值：0\.\.1。参考值：0；需要更保守筛选时可用 0\.25 或 0\.5。/); });
 
 /**
  * Given：损坏的 store 头

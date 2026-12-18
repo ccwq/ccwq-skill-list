@@ -22,7 +22,9 @@ afterEach(() => {
   tempRoots.clear();
 });
 
-const memory = (root) => path.join(root, '.project-self-memory', 'memory.md');
+// 选址感知夹具（工单 14）：库文件与固定 Wiki 根跟随统一选址。
+import { dataMemory, dataConfig, wikiBase } from './helpers/data-base.mjs';
+const memory = (root) => dataMemory(root);
 
 function init(root, values = {}) {
   const cli = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../scripts/memory.mjs');
@@ -35,7 +37,7 @@ function addRecord(root, content) {
   execFileSync(process.execPath, [cli, '--project-root', root, 'add', '--type', 'fact', '--content-file', body], { encoding: 'utf8' });
 }
 
-const config = (root) => path.join(root, '.project-self-memory', 'config.yaml');
+const config = (root) => dataConfig(root);
 function setConfig(root, values = {}) {
   const file = config(root);
   const lines = fs.readFileSync(file, 'utf8').split(/\r?\n/);
@@ -184,7 +186,7 @@ test('after wiki page verified, linked short judgment may be written with its ne
 
   const wikiApplied = await session.applyWikiConfirmations([end.wikiPreview.items[0]]);
   assert.equal(wikiApplied.items[0].status, 'written');
-  assert.ok(fs.readFileSync(path.join(root, '.project-self-memory', 'wiki', 'link.md'), 'utf8').includes('链接页'),
+  assert.ok(fs.readFileSync(path.join(wikiBase(root), 'link.md'), 'utf8').includes('链接页'),
     '固定根页面应真实落盘');
 
   // 隔离宿主 seam：库写入走 runner mock（13 票负责 wiki/ 可选目录的库门禁豁免，

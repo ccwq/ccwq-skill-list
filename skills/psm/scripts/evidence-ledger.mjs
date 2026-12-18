@@ -304,8 +304,8 @@ export function projectEvents(events, recordId, recordVersion) {
   return { positive, negative, last_scored_at: lastScoredAt, event_count: relevant.length, lineage };
 }
 
-export function projectRecord(projectRoot, record) {
-  const ledger = readLedger(projectRoot);
+export function projectRecord(projectRoot, record, { baseDir } = {}) {
+  const ledger = readLedger(projectRoot, { baseDir });
   return { ...record, ...projectEvents(ledger.events, record.id, recordVersion(record)), record_version: recordVersion(record) };
 }
 

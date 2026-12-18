@@ -1,3 +1,5 @@
+// 选址感知夹具（工单 14）：库文件跟随统一选址。
+import { dataBase } from './helpers/data-base.mjs';
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -19,8 +21,8 @@ afterEach(() => {
   for (const root of tempRoots) fs.rmSync(root, { recursive: true, force: true });
   tempRoots.clear();
 });
-const memory = (root) => path.join(root, '.project-self-memory', 'memory.md');
-const config = (root) => path.join(root, '.project-self-memory', 'config.yaml');
+const memory = (root) => path.join(dataBase(root), 'memory.md');
+const config = (root) => path.join(dataBase(root), 'config.yaml');
 const store = (next = '0001') => `<!-- <psm-store version="1" next_id="${next}" group_dimension="" /> -->\n`;
 const record = (id, content, status = 'active') => `<!-- <psm id="${id}" type="fact" status="${status}" positive="0" negative="0" created_at="2026-08-05T00:00:00Z" last_scored_at="" /> -->\n${content}\n`;
 
@@ -252,13 +254,13 @@ test('recall measurement never mutates the store or ledger', async () => {
   const content = bigContent(111001 - linePrefix.length, 'NONMUTATING');
   fs.writeFileSync(memory(root), store('0002') + record('0001', content));
   const beforeMemory = fs.readFileSync(memory(root));
-  const beforeLedger = fs.readFileSync(path.join(root, '.project-self-memory', 'evidence.jsonl'));
+  const beforeLedger = fs.readFileSync(path.join(dataBase(root), 'evidence.jsonl'));
   const session = new MemorySession({ projectRoot: root, agent: fakeAgent() });
   await session.beginTask({ query: 'NONMUTATING', maintenance: true, retrieval: { load_mode: 'all' } });
   await session.endTask();
   assert.equal(session.recallUsage.exceeded, true);
   assert.deepEqual(fs.readFileSync(memory(root)), beforeMemory);
-  assert.deepEqual(fs.readFileSync(path.join(root, '.project-self-memory', 'evidence.jsonl')), beforeLedger);
+  assert.deepEqual(fs.readFileSync(path.join(dataBase(root), 'evidence.jsonl')), beforeLedger);
 });
 
 /**

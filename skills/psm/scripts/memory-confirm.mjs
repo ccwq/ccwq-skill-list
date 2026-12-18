@@ -322,7 +322,9 @@ function judgeDone(item, record) {
  * --expect-version）语义不变，仍按宿主授权独立使用。
  */
 function cliRateWrite(io, item) {
-  const { root } = memoryPaths(io.projectRoot);
+  // 统一选址（工单 14）：锁、记忆正文与账本都在所选库目录内。
+  const { root } = memoryPaths(io.projectRoot, { baseDir: io.baseDir });
+  const baseOpt = io.baseDir ? { baseDir: io.baseDir } : {};
   const payload = {
     schema_version: 1,
     event_id: item.evidence.event_id,
@@ -332,17 +334,17 @@ function cliRateWrite(io, item) {
     kind: item.evidence.event_kind,
     source: 'automatic',
   };
-  const lease = acquireStoreLocksSync(root, { timeoutMs: 15000 });
+  const lease = acquireStoreLocksSync(root, { timeoutMs: 15000, ...baseOpt });
   try {
     // 锁内重读（不是用锁外缓存）：目标必须存在且版本与确认条目基准一致。
-    const memoryFile = memoryPaths(root).memory;
+    const memoryFile = memoryPaths(root, baseOpt).memory;
     const model = parseStore(fs.readFileSync(memoryFile, 'utf8'));
     const record = (model.records || []).find((r) => String(r.id) === item.target);
     const currentVersion = record ? recordVersion(record) : null;
     if (!record || currentVersion !== item.target_record_version) {
       throw Error(`PSM_VERSION_CONFLICT: 记录 ${item.target} 已并发变更（期望 ${item.target_record_version}，现状 ${currentVersion ?? '不存在'}）；请重新预览确认`);
     }
-    const result = appendEventLockedHeld(root, payload);
+    const result = appendEventLockedHeld(root, payload, baseOpt);
     return { stdout: JSON.stringify(result), stderr: '', status: 0 };
   } finally {
     lease.release();

@@ -14,9 +14,18 @@ import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
+import { selectDataRoot } from './data-root.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SOURCE_ENTRY = path.join(here, 'memory.mjs');
+
+/**
+ * 库目录（工单 14）：统一选址——已有旧目录就沿用旧槽，没有旧目录才选 .psm/；
+ * 两者并存用旧。凭据与库文件同槽，接入批准绑定实际目录。
+ */
+function libraryBase(projectRoot) {
+  return selectDataRoot(projectRoot).dir;
+}
 
 /** 拟写入根规则的标准提示句（spec §1 定稿文案，一字不改）。 */
 export const RULE_SENTENCE = '开始非简单任务时，使用 `psm` 读取相关项目经验，按需查阅关联 Wiki；任务结束时，检查是否有值得保留的新结论。';
@@ -55,9 +64,10 @@ function containmentViolation(projectRoot, target) {
 
 /** 接入涉及的所有潜在写入目标的包含性复核（任何一项越界即阻断）。 */
 function checkContainment(projectRoot) {
+  const base = libraryBase(projectRoot);
   const targets = [
-    path.join(projectRoot, '.project-self-memory'),
-    path.join(projectRoot, '.project-self-memory', RESUME_CREDENTIAL_FILE),
+    base,
+    path.join(base, RESUME_CREDENTIAL_FILE),
     path.join(projectRoot, 'AGENTS.md'),
   ];
   return targets.map((t) => containmentViolation(projectRoot, t)).filter((e) => e !== null);
@@ -105,7 +115,7 @@ function inspectRootRule(projectRoot) {
 
 /** 读取并解析接入中断凭据；只读，任何不符都按「无可用凭据」处理。 */
 function inspectResumeCredential(projectRoot) {
-  const file = path.join(projectRoot, '.project-self-memory', RESUME_CREDENTIAL_FILE);
+  const file = path.join(libraryBase(projectRoot), RESUME_CREDENTIAL_FILE);
   if (!fs.existsSync(file)) return { path: file, credential: null };
   let parsed = null;
   try {
@@ -133,7 +143,7 @@ function checkResumable(projectRoot, credential) {
   if (JSON.stringify([...targets].sort()) !== JSON.stringify([...expectedTargets].sort())) {
     return { resumable: false, reason: '凭据目标清单与本次计划不一致' };
   }
-  const base = path.join(projectRoot, '.project-self-memory');
+  const base = libraryBase(projectRoot);
   const entries = fs.existsSync(base) ? fs.readdirSync(base) : [];
   // 凭据 targets 内的文件属预期进度（init 可能已写完一部分）；其余条目是不明内容。
   const declared = new Set([...targets, RESUME_CREDENTIAL_FILE]);
@@ -185,10 +195,35 @@ export function planSetup({ projectRoot, lockFiles = [], runCli = defaultRunCli 
     projectRoot,
     order: ['init', 'root-rule'],
     install: null,
-    library: { state: library.state, label: library.label, action: libraryAction, reasons: [...library.reasons, ...containment] },
+    library: {
+      state: library.state, label: library.label, action: libraryAction,
+      // 所选库目录（工单 14）：统一选址结果；接入批准绑定此目录。
+      base: libraryBase(projectRoot),
+      reasons: [...library.reasons, ...containment],
+    },
     rootRule: { ...rootRule, state: rootRuleState, action: rootRuleAction },
     resume: { ...resume, check: resumeCheck },
+    // 库内说明文件计划（spec §3.5/§3.6）：确认后才新建，已有文件不覆盖。
+    readme: planReadme(projectRoot),
     containment,
     blocked,
   };
+}
+
+/**
+ * 库内 README 计划（spec §3.5/§3.6，工单 14）：
+ * - 缺失 → 计划在所选库内创建（预览须展示是否补说明）。
+ * - 已存在 → 计划跳过，原字节保留，不覆盖。
+ * - 非常规文件（非普通文件）→ 计划 'refuse'，不得覆盖。
+ * 只读判定，不写任何文件。
+ */
+function planReadme(projectRoot) {
+  const file = path.join(libraryBase(projectRoot), 'README.md');
+  if (!fs.existsSync(file)) return { path: file, action: 'create' };
+  try {
+    if (!fs.statSync(file).isFile()) return { path: file, action: 'refuse', reason: '已存在但不是普通文件，不覆盖' };
+  } catch (error) {
+    return { path: file, action: 'refuse', reason: `状态不可读：${error.message}` };
+  }
+  return { path: file, action: 'skip' };
 }

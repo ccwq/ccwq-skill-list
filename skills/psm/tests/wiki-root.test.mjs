@@ -9,6 +9,8 @@ import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
+// 选址感知夹具（工单 14）：固定 Wiki 根跟随统一选址。
+import { wikiBase } from './helpers/data-base.mjs';
 
 const tempRoots = new Set();
 const temp = () => {
@@ -41,9 +43,9 @@ function initProject(root) {
 test('library gate treats wiki/ directory as optional, not unknown', () => {
   const root = temp();
   initProject(root);
-  fs.mkdirSync(path.join(root, '.project-self-memory', 'wiki'), { recursive: true });
-  fs.writeFileSync(path.join(root, '.project-self-memory', 'wiki', 'index.md'), '# Wiki 索引\n');
-  fs.writeFileSync(path.join(root, '.project-self-memory', 'wiki', 'ssh.md'), '# SSH 排查\n');
+  fs.mkdirSync(wikiBase(root), { recursive: true });
+  fs.writeFileSync(path.join(wikiBase(root), 'index.md'), '# Wiki 索引\n');
+  fs.writeFileSync(path.join(wikiBase(root), 'ssh.md'), '# SSH 排查\n');
 
   const status = JSON.parse(runCli(['library-status', '--project-root', root]));
 
@@ -60,9 +62,9 @@ test('library gate treats wiki/ directory as optional, not unknown', () => {
 test('library gate still flags truly unknown entries alongside wiki', () => {
   const root = temp();
   initProject(root);
-  fs.mkdirSync(path.join(root, '.project-self-memory', 'wiki'), { recursive: true });
-  fs.writeFileSync(path.join(root, '.project-self-memory', 'wiki', 'index.md'), '# Wiki 索引\n');
-  fs.writeFileSync(path.join(root, '.project-self-memory', 'stray.bin'), '不明内容');
+  fs.mkdirSync(wikiBase(root), { recursive: true });
+  fs.writeFileSync(path.join(wikiBase(root), 'index.md'), '# Wiki 索引\n');
+  fs.writeFileSync(path.join(path.dirname(wikiBase(root)), 'stray.bin'), '不明内容');
 
   const status = JSON.parse(runCli(['library-status', '--project-root', root]));
 
@@ -98,7 +100,7 @@ test('index location follows fixed root only, not shared entries', async () => {
 test('fixed-root wiki index is the sole automatic entry', async () => {
   const root = temp();
   initProject(root);
-  const indexFile = path.join(root, '.project-self-memory', 'wiki', 'index.md');
+  const indexFile = path.join(wikiBase(root), 'index.md');
   fs.mkdirSync(path.dirname(indexFile), { recursive: true });
   fs.writeFileSync(indexFile, '# 固定根 Wiki 索引\n');
   const { locateWikiIndex } = await import('../scripts/wiki-recall.mjs');
@@ -145,7 +147,7 @@ test('page inside project but outside wiki root is refused even with allowOutsid
 test('symlink escaping wiki root physically is refused', () => {
   const root = temp();
   initProject(root);
-  const wikiDir = path.join(root, '.project-self-memory', 'wiki');
+  const wikiDir = wikiBase(root);
   fs.mkdirSync(wikiDir, { recursive: true });
   const escapeDir = path.join(root, 'docs', 'elsewhere');
   fs.mkdirSync(escapeDir, { recursive: true });
@@ -191,7 +193,7 @@ test('target physically outside project root is refused even with allowOutside',
 test('locateWikiIndex refuses non-regular-file index', async () => {
   const root = temp();
   initProject(root);
-  const indexFile = path.join(root, '.project-self-memory', 'wiki', 'index.md');
+  const indexFile = path.join(wikiBase(root), 'index.md');
   fs.mkdirSync(indexFile, { recursive: true }); // 目录占位，非常规文件
   const { locateWikiIndex } = await import('../scripts/wiki-recall.mjs');
 

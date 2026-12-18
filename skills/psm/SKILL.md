@@ -1,12 +1,12 @@
 ---
 name: psm
 argument-hint: "[--setup] [-g] [-r] [-t] [-l] [--no-load <body>] [--no-save <body>] [--no-rate <body>] [--no-load-session] [--no-save-session] [--no-rate-session] [body]"
-description: 维护项目级、可自进化的结论记忆，并独立提供固定根 Wiki（.project-self-memory/wiki/）的按需阅读；用于非简单仓库调查、诊断、实现、验证、维护或确定长期项目决策；开始时加载相关记忆，结束时用 CLI 保存已验证、可复用的事实、约束、决策和避坑。用户要求盘点经验时进入逐问 Grilling，要求整理或清理时进入 Trim。
+description: 维护项目级、可自进化的结论记忆，并独立提供固定根 Wiki（所选库目录下的 `wiki/`）的按需阅读；用于非简单仓库调查、诊断、实现、验证、维护或确定长期项目决策；开始时加载相关记忆，结束时用 CLI 保存已验证、可复用的事实、约束、决策和避坑。用户要求盘点经验时进入逐问 Grilling，要求整理或清理时进入 Trim。
 ---
 
 # 项目自记忆
 
-本 Skill 把项目经验保存在 `<project-root>/.project-self-memory/`，由 Node CLI 独占读写。`self-memory/` 是只读 legacy 来源；不要直接编辑任一活动文件。
+本 Skill 把项目经验保存在项目根的**所选记忆库目录**里，由 Node CLI 独占读写：已有 `.project-self-memory/` 就沿用旧库，没有旧目录才用 `.psm/`（仅显式接入时创建）；两者并存沿用旧库，旧路径异常只诊断、不静默回退。`self-memory/` 是只读 legacy 来源；不要直接编辑任一活动文件。
 
 ## 运行时定位
 
@@ -52,7 +52,7 @@ description: 维护项目级、可自进化的结论记忆，并独立提供固�
 - 查步骤（「项目以前怎么排查」）：解析末尾链接直达相关页，只读适用环境、步骤与版本依据，足够即停；不适用、断链或证据不足再查索引。
 - 重大变更（生产可用性、数据完整性、权限边界、难回滚）：即使已有直达页也查索引，核对取代记录、回退条件与现场；历史步骤不授权执行。
 
-固定根为 `<项目根>/.project-self-memory/wiki/`，唯一自动入口是其中的 `index.md`（工单 13，spec §0.1）。链接相对 `memory.md` 解析；解析实际目标（含符号链接）后核对项目边界，项目外、固定根外或远程目标未经项目规则或用户允许不跟随，说明原因并回退固定索引。旧索引声明、共享 Wiki 与外部链接不回退、不探测；没有固定索引或有效替代页时如实报告，不创建、不探测旧 Wiki。冲突按环境、版本、取代关系与现场证据裁决，不以日期或评分武断取舍；证据足够、链接循环或无新证据时停止。缺库或损坏时仍可按需只读已存在且通过边界检查的固定根 Wiki，但明确未使用 PSM 短记忆；`--no-load` 禁止自动召回。断链核实主题后可改用替代页，修订留到收尾确认。读路径不创建 Wiki；首次确认保存 Wiki 页才创建目录及索引（收尾写入由工单 09 承接）。
+固定根为 `<所选库目录>/wiki/`（新库 `.psm/wiki/`，沿用旧库 `.project-self-memory/wiki/`），唯一自动入口是其中的 `index.md`（工单 13/14，spec §0.1/§2.1）。链接相对 `memory.md` 解析；解析实际目标（含符号链接）后核对项目边界，项目外、固定根外或远程目标未经项目规则或用户允许不跟随，说明原因并回退固定索引。旧索引声明、共享 Wiki 与外部链接不回退、不探测；没有固定索引或有效替代页时如实报告，不创建、不探测旧 Wiki。冲突按环境、版本、取代关系与现场证据裁决，不以日期或评分武断取舍；证据足够、链接循环或无新证据时停止。缺库或损坏时仍可按需只读已存在且通过边界检查的固定根 Wiki，但明确未使用 PSM 短记忆；`--no-load` 禁止自动召回。断链核实主题后可改用替代页，修订留到收尾确认。读路径不创建 Wiki；首次确认保存 Wiki 页才创建目录及索引（收尾写入由工单 09 承接）。
 
 ## 库状态与门禁
 
@@ -80,7 +80,7 @@ node <skill-path>/runtime-dist/psm-cli.js <command> [options]
 `<skill-path>` 是本 Skill 自身目录，即 `SKILL.md` 所在目录，定位规则见[运行时定位](#运行时定位)。它与当前工作目录无关。记忆库的位置由 `--project-root`、运行时绑定或当前工作目录决定，与 skill 目录无关：
 
 - 显式 `--project-root` 优先；
-- 运行时落在某项目的 `.project-self-memory/` 内时，默认操作该项目；
+- 运行时落在某项目的库目录（`.psm/` 或旧库 `.project-self-memory/`）内时，默认操作该项目；
 - 其余安装位置使用当前工作目录。
 
 源码入口 `scripts/memory.mjs` 是同一份实现的薄兼容层，供宿主适配器与源码调试使用；它与运行时产物行为一致，不是另一套实现。
@@ -91,7 +91,7 @@ node <skill-path>/runtime-dist/psm-cli.js <command> [options]
 
 宿主把 `/psm` 调用（含项目规则隐式触发）接入生命周期时，入口是 `scripts/psm-entry.mjs`：`runInvocation(raw, { projectRoot, sessionState })` 先分流后动作——help 与 refuse 路由零 CLI 调用，task 路由创建 `MemorySession` 并 `beginTask`，session 路由把会话级开关写入 `createSessionState()` 返回的宿主持有对象（同一对象跨任务传递，换新对象即新会话）；`implicit: true` 让无斜杠参数的项目规则触发走同一任务路径。原始参数只作为字符串值参与解析，不经 shell 拼接；CLI 调用一律走 runner 参数数组。
 
-`--setup` 路由的执行器经 `runSetupDeps.runSetup` 注入：未注入时只回「未注入」提示，零 CLI 调用、零写入；注入后入口层永远以 `confirmed: false` 调用——只产出只读预检差异，写入授权由宿主交互层确认后再以 `confirmed: true` 调用 `runSetup`。预检（`scripts/setup-preflight.mjs` 的 `planSetup`）核对库状态、根 `AGENTS.md` 差异与接入中断凭据（`.project-self-memory/setup-resume.json`）；执行（`scripts/setup-runner.mjs` 的 `runSetup`）按「`init` 建库并验证 → 写根规则」顺序推进，中断保留已成功部分与凭据，重跑凭据核对通过才补缺。原生接入不安装任何其他技能：PSM 不安装、查找、加载或调用 `chief-of-staff`，已有其他技能入口不阻塞接入且保持原样；接入不创建 Wiki。全流程写入面与判据见 [setup.md](references/setup.md)。
+`--setup` 路由的执行器经 `runSetupDeps.runSetup` 注入：未注入时只回「未注入」提示，零 CLI 调用、零写入；注入后入口层永远以 `confirmed: false` 调用——只产出只读预检差异，写入授权由宿主交互层确认后再以 `confirmed: true` 调用 `runSetup`。预检（`scripts/setup-preflight.mjs` 的 `planSetup`）核对库状态、根 `AGENTS.md` 差异与接入中断凭据（所选库目录下的 `setup-resume.json`）；执行（`scripts/setup-runner.mjs` 的 `runSetup`）按「`init` 建库并验证 → 写根规则」顺序推进，中断保留已成功部分与凭据，重跑凭据核对通过才补缺。原生接入不安装任何其他技能：PSM 不安装、查找、加载或调用 `chief-of-staff`，已有其他技能入口不阻塞接入且保持原样；接入不创建 Wiki。全流程写入面与判据见 [setup.md](references/setup.md)。
 
 每个计量会话的首次成功交付非空 `memoryContext` 时，`MemorySession` 对最终交付文本整体估算一次 token（UTF-16 长度除以 3 向上取整）。估算严格大于 37,000 时，通过 audit 通道发出非阻断 `recall-usage` warning，payload 上同时有 `recallUsage` 结构化结果；宿主必须把提醒展示给用户（含估算值、37,000 阈值与「压缩或复盘记忆」建议），当前任务继续，提醒不是整理授权。空召回、`auto_load` 关闭和加载失败不消耗检查机会。默认实例各自独立计量；多任务宿主显式传入同一 `recallState` 对象共享一次检查。原始 CLI `read` 不承担会话提醒。宿主接入细节见 [reference-host.md](references/reference-host.md)。
 
@@ -115,7 +115,7 @@ node <skill-path>/runtime-dist/psm-cli.js runtime status
 node <skill-path>/runtime-dist/psm-cli.js runtime update
 ```
 
-部署只落一个文件 `.project-self-memory/psm-cli.js`，不复制 skill 指令、参考文档、源码模块或测试。普通 `init`、`read`、`validate`、`preview` 不构成部署授权。已存在的旧独立查看器 `view-memoery.js` 保留原样、仍可自行运行，新版不再部署或升级它。运行时部署、升级保护与旧命令兼容见 [runtime.md](references/runtime.md)。
+部署只落一个文件到所选库目录（`.psm/psm-cli.js` 或旧库 `.project-self-memory/psm-cli.js`），不复制 skill 指令、参考文档、源码模块或测试。普通 `init`、`read`、`validate`、`preview` 不构成部署授权。已存在的旧独立查看器 `view-memoery.js` 保留原样、仍可自行运行，新版不再部署或升级它。运行时部署、升级保护与旧命令兼容见 [runtime.md](references/runtime.md)。
 
 正文使用 `--content-file <path>` 或标准输入，避免 shell 转义。常用命令（`<skill-path>` 是本 Skill 自身目录）：
 
@@ -141,7 +141,7 @@ node <skill-path>/runtime-dist/psm-cli.js cache apply --id <id> --decision write
 
 **短判断保存改为收尾确认直写**（不再经候选队列）：宿主接入 `MemorySession` 后，`endTask()` 把内容候选与当前库内存比对，只把有依据、可复用且有变化的新增或修订放进 `savePreview`（逐条含差异与依据；删除项标 `requires_standalone` 须独立明确选择；重复、无变化、无依据条目列在 `skipped`）。预览未确认时不写任何文件、不产生候选队列；`--no-save`（任务级或会话级）连预览都不出。宿主逐条勾选后调 `applyConfirmations(confirmed)` 直写 `memory.md`：写入走既有锁与备份栈，对既有记录的修订带 `--expect-version` 复核并发；并发变更影响已确认条目时该项 `paused-conflict` 暂停并附基于现状的重预览，独立项继续。确认句柄绑定本轮预览、单次有效；跨会话或重新发起须重新收尾出预览再确认。未选中的条目如实报 `declined`，不误报失败。
 
-**Wiki 页分开采纳**（工单 09）：`endTask({ wikiPages })` 在同一轮收尾并列产出 `wikiPreview`（逐页 `{ key, kind:'wiki', path, content, evidence, indexUpdates, confirm_token }`，勾选一并授权预览列明的必要索引更新；涉及其他主题页的反向链接须另列，不顺带改写），与短判断 handle token 独立、逐页分开勾选：可只选一类、两类都选或全跳过，全跳过零写入且如实 `declined`。宿主勾选后调 `applyWikiConfirmations(confirmed)` 逐页直写：写入经注入的 Wiki IO（缺省实现 `scripts/wiki-io.mjs`：首写创建——只管理固定根 `.project-self-memory/wiki/`，首次确认页写入才建目录与 `index.md`，预览、校验、拒绝、只选短判断均零创建；realpath 物理包含性——越界/逃逸一律拒绝；授权索引更新真执行并回读）。两类都选且短判断带新链接时，先写 Wiki 并验证正文与索引，验证通过后才写带链接的短判断；Wiki 未完成时仅可保存预览时独立列明的无链接备用文本（`linkless_content` + `use_linkless_fallback`）。页面被并发修改时该页 `paused-conflict` 暂停并附按现状重预览，独立页继续；正文成功、索引失败报 `partial-failure`，本轮重试只补授权索引、不重写正文。分项报告，不误报成功。
+**Wiki 页分开采纳**（工单 09）：`endTask({ wikiPages })` 在同一轮收尾并列产出 `wikiPreview`（逐页 `{ key, kind:'wiki', path, content, evidence, indexUpdates, confirm_token }`，勾选一并授权预览列明的必要索引更新；涉及其他主题页的反向链接须另列，不顺带改写），与短判断 handle token 独立、逐页分开勾选：可只选一类、两类都选或全跳过，全跳过零写入且如实 `declined`。宿主勾选后调 `applyWikiConfirmations(confirmed)` 逐页直写：写入经注入的 Wiki IO（缺省实现 `scripts/wiki-io.mjs`：首写创建——只管理所选库目录下的固定根 `wiki/`，首次确认页写入才建目录与 `index.md`，预览、校验、拒绝、只选短判断均零创建；realpath 物理包含性——越界/逃逸一律拒绝；授权索引更新真执行并回读）。两类都选且短判断带新链接时，先写 Wiki 并验证正文与索引，验证通过后才写带链接的短判断；Wiki 未完成时仅可保存预览时独立列明的无链接备用文本（`linkless_content` + `use_linkless_fallback`）。页面被并发修改时该页 `paused-conflict` 暂停并附按现状重预览，独立页继续；正文成功、索引失败报 `partial-failure`，本轮重试只补授权索引、不重写正文。分项报告，不误报成功。
 
 **使用反馈同为收尾确认直写**（不再经 cache 投票候选）：可信宿主的可归因结果出现在 `ratePreview`（`kind: 'rate'` 条目，与 `savePreview` 共用同一确认句柄与勾选流，逐条列明评分依据）。没有内容变更也能只确认反馈；确认后经 CLI `evidence append` 直写证据账本，不改评分算法。写入前复核目标记录仍存在且版本未变，已并发变更的反馈项 `paused-conflict` 暂停并附基于新版本的重预览。`--no-rate`（任务级或会话级）独立关闭反馈预览；`--no-save` 只关内容预览、不关反馈；两者都关闭时收尾不出任何确认。
 

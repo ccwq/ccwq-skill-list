@@ -1,3 +1,5 @@
+// 选址感知夹具（工单 14）：锁与备份跟随统一选址。
+import { dataBase } from './helpers/data-base.mjs';
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, execFile } from 'node:child_process';
@@ -19,8 +21,8 @@ afterEach(() => {
   for (const root of tempRoots) fs.rmSync(root, { recursive: true, force: true });
   tempRoots.clear();
 });
-const memory = (root) => path.join(root, '.project-self-memory', 'memory.md');
-const lock = (root) => path.join(root, '.project-self-memory', 'memory.lock');
+const memory = (root) => path.join(dataBase(root), 'memory.md');
+const lock = (root) => path.join(dataBase(root), 'memory.lock');
 const body = (root, text) => { const f = path.join(root, 'body.txt'); fs.writeFileSync(f, text); return f; };
 const record = (id, content) => `<!-- <psm id="${id}" type="fact" status="active" positive="0" negative="0" created_at="2026-08-05T00:00:00Z" last_scored_at="" /> -->\n${content}\n`;
 const store = (next = '0002') => `<!-- <psm-store version="1" next_id="${next}" group_dimension="" /> -->\n`;
@@ -35,7 +37,7 @@ test('every durable write creates a verified backup', () => {
   const root = temp(); run(root, 'init');
   const before = fs.readFileSync(memory(root));
   run(root, 'add', '--type', 'fact', '--content-file', body(root, '甲'));
-  const dir = path.join(root, '.project-self-memory', 'backups');
+  const dir = path.join(dataBase(root), 'backups');
   const names = fs.readdirSync(dir);
   assert.equal(names.length, 1);
   assert.ok(fs.readFileSync(path.join(dir, names[0])).equals(before));
@@ -111,7 +113,7 @@ test('dead-owner lock is reclaimed', () => {
 test('no-change save skips backup and rewrite', () => {
   const root = temp(); run(root, 'init');
   run(root, 'add', '--type', 'fact', '--content-file', body(root, '甲'));
-  const dir = path.join(root, '.project-self-memory', 'backups');
+  const dir = path.join(dataBase(root), 'backups');
   const backupsBefore = fs.readdirSync(dir).length;
   const before = fs.readFileSync(memory(root));
   run(root, 'status', '0001', 'active');
@@ -175,7 +177,7 @@ test('concurrent CLI writers serialize through the lock', async () => {
  */
 test('an atomic temp covered by the registered owner lock is not an unknown entry', () => {
   const root = temp(); run(root, 'init');
-  const base = path.join(root, '.project-self-memory');
+  const base = dataBase(root);
   // 寄存一个活跃锁：属主是当前测试进程（活着），使 pid 存活检查成立。
   fs.writeFileSync(lock(root), JSON.stringify({ pid: process.pid, created_at: new Date().toISOString() }));
   const tempName = `memory.md.psm-${process.pid}-${Date.now()}.tmp`;
@@ -209,7 +211,7 @@ test('an atomic temp covered by the registered owner lock is not an unknown entr
  */
 test('an orphan same-shaped temp from an unrelated live pid stays unknown', () => {
   const root = temp(); run(root, 'init');
-  const base = path.join(root, '.project-self-memory');
+  const base = dataBase(root);
   const tempName = `memory.md.psm-${process.pid}-${Date.now()}.tmp`;
   fs.writeFileSync(path.join(base, tempName), '无主同形文件');
 
@@ -227,7 +229,7 @@ test('an orphan same-shaped temp from an unrelated live pid stays unknown', () =
  */
 test('a same-shaped orphan temp with a dead owner pid remains unknown', () => {
   const root = temp(); run(root, 'init');
-  const base = path.join(root, '.project-self-memory');
+  const base = dataBase(root);
   const tempName = 'memory.md.psm-4294967294-1797548324664.tmp';
   fs.writeFileSync(path.join(base, tempName), '崩溃残留');
 
@@ -246,7 +248,7 @@ test('a same-shaped orphan temp with a dead owner pid remains unknown', () => {
 test('backup failure aborts the write and keeps the original readable', () => {
   const root = temp(); run(root, 'init');
   // Occupy the backups path with a file so mkdir fails.
-  fs.writeFileSync(path.join(root, '.project-self-memory', 'backups'), 'blocked');
+  fs.writeFileSync(path.join(dataBase(root), 'backups'), 'blocked');
   const before = fs.readFileSync(memory(root));
   assert.throws(() => run(root, 'add', '--type', 'fact', '--content-file', body(root, '甲')));
   assert.ok(fs.readFileSync(memory(root)).equals(before));
@@ -262,7 +264,7 @@ test('backup failure aborts the write and keeps the original readable', () => {
 test('update preserves created_at and does not append ledger events', () => {
   const root = temp(); run(root, 'init');
   fs.writeFileSync(memory(root), store('0002') + record('0001', '原文'));
-  const ledger = path.join(root, '.project-self-memory', 'evidence.jsonl');
+  const ledger = path.join(dataBase(root), 'evidence.jsonl');
   const eventsBefore = fs.readFileSync(ledger, 'utf8');
   run(root, 'update', '0001', '--content-file', body(root, '新文'));
   const after = JSON.parse(run(root, 'inspect', '0001'));

@@ -17,8 +17,10 @@ const runFail = (root, ...argv) => {
   }
 };
 const temp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'psm-cache-'));
-const cacheFile = (root) => path.join(root, '.project-self-memory', 'cache.jsonl');
-const memoryFile = (root) => path.join(root, '.project-self-memory', 'memory.md');
+// 选址感知夹具（工单 14）：库文件跟随实际选中的库目录（.psm/ 或旧槽）。
+import { dataBase, dataMemory } from './helpers/data-base.mjs';
+const cacheFile = (root) => path.join(dataBase(root), 'cache.jsonl');
+const memoryFile = (root) => dataMemory(root);
 const write = (root, name, text) => {
   const file = path.join(root, name);
   fs.writeFileSync(file, text);
@@ -266,7 +268,7 @@ test('cache apply rejects rewritten content that violates the single-line contra
   const proposed = write(root, 'proposed.txt', 'CACHE_CONTRACT_PROPOSED_b3c4');
   const added = JSON.parse(run(root, 'cache', 'add', '--op', 'update', '--target', id, '--content-file', proposed));
   const before = fs.readFileSync(memoryFile(root), 'utf8');
-  const backups = path.join(root, '.project-self-memory', 'backups');
+  const backups = path.join(dataBase(root), 'backups');
   const backupsBefore = fs.existsSync(backups) ? fs.readdirSync(backups).length : 0;
   const rewritten = write(root, 'rewritten.txt', '第一行\n第二行');
   const failure = runFail(root, 'cache', 'apply', '--id', added.event_id, '--decision', 'write', '--content-file', rewritten);
@@ -394,15 +396,16 @@ test('cache prune removes processed entries and keeps pending ones', () => {
 /**
  * Given：init 后的项目
  * When：检查项目根 .gitignore
- * Then：cache 文件与锁文件被忽略，暂存内容不入版本库
- * 防回归：cache 内容被提交进仓库
+ * Then：cache 文件与锁文件被忽略，暂存内容不入版本库；屏蔽路径跟随实际选中的库目录
+ * 防回归：cache 内容被提交进仓库；或屏蔽块仍写死旧路径而库已迁到 .psm/
  */
 test('init ignores the cache file and its lock in git', () => {
   const root = temp();
   run(root, 'init');
   const ignore = fs.readFileSync(path.join(root, '.gitignore'), 'utf8');
-  assert.match(ignore, /\.project-self-memory\/cache\.jsonl/);
-  assert.match(ignore, /\.project-self-memory\/cache\.lock/);
+  const slot = path.basename(dataBase(root));
+  assert.match(ignore, new RegExp(`/${slot}/cache\\.jsonl`));
+  assert.match(ignore, new RegExp(`/${slot}/cache\\.lock`));
 });
 
 /**

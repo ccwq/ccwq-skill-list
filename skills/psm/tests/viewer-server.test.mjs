@@ -1,3 +1,5 @@
+// 选址感知夹具（工单 14）：库文件跟随统一选址。
+import { dataBase } from './helpers/data-base.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
@@ -12,7 +14,7 @@ const cli = path.resolve(here, '../scripts/memory.mjs');
 const builder = path.resolve(here, '../scripts/build-viewer.mjs');
 const dist = path.resolve(here, '../viewer-dist/view-memoery.js');
 const temp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'psm-viewer-'));
-const memory = (root) => path.join(root, '.project-self-memory', 'memory.md');
+const memory = (root) => path.join(dataBase(root), 'memory.md');
 const record = (id, content, status = 'active') => `<!-- <psm id="${id}" type="fact" status="${status}" positive="0" negative="0" created_at="2026-08-05T00:00:00Z" last_scored_at="" /> -->\n${content}\n`;
 const store = (next = '0002') => `<!-- <psm-store version="1" next_id="${next}" group_dimension="" /> -->\n`;
 
@@ -116,7 +118,7 @@ test('stale snapshot is rejected with 409 and disk keeps the newer write', async
     assert.match(fs.readFileSync(memory(root), 'utf8'), /第一次写入/);
     assert.equal(JSON.parse(runCli(root, 'inspect', '0001')).content, '第一次写入');
     // 写入产生了备份。
-    const backups = fs.readdirSync(path.join(root, '.project-self-memory', 'backups'));
+    const backups = fs.readdirSync(path.join(dataBase(root), 'backups'));
     assert.ok(backups.length >= 1);
   } finally { await viewer.stop(); }
 });
@@ -147,7 +149,7 @@ test('ledger changes invalidate the snapshot token', async () => {
 test('busy lock answers 503 immediately', async () => {
   const root = project(store('0002') + record('0001', '甲'));
   const viewer = await startViewer(root);
-  const lockFile = path.join(root, '.project-self-memory', 'memory.lock');
+  const lockFile = path.join(dataBase(root), 'memory.lock');
   fs.writeFileSync(lockFile, JSON.stringify({ pid: process.pid, created_at: new Date().toISOString() }));
   try {
     const rev = (await snapshot(viewer)).store_revision;
@@ -245,7 +247,7 @@ test('single PATCH commits content, type and status atomically', async () => {
     assert.equal(after.type, 'pitfall');
     assert.equal(after.status, 'review');
     assert.equal(after.created_at, '2026-08-05T00:00:00Z');
-    const ledger = fs.readFileSync(path.join(root, '.project-self-memory', 'evidence.jsonl'), 'utf8');
+    const ledger = fs.readFileSync(path.join(dataBase(root), 'evidence.jsonl'), 'utf8');
     assert.equal(ledger, '');
   } finally { await viewer.stop(); }
 });
@@ -261,7 +263,7 @@ test('unchanged save does not write or back up', async () => {
   // Write through the CLI so the fixture is byte-canonical.
   const body = path.join(root, 'b.txt'); fs.writeFileSync(body, '甲');
   runCli(root, 'add', '--type', 'fact', '--content-file', body);
-  const backupsDir = path.join(root, '.project-self-memory', 'backups');
+  const backupsDir = path.join(dataBase(root), 'backups');
   const backupsBefore = fs.readdirSync(backupsDir).length;
   const viewer = await startViewer(root);
   try {
@@ -281,7 +283,7 @@ test('unchanged save does not write or back up', async () => {
  */
 test('backup failure aborts the write', async () => {
   const root = project(store('0002') + record('0001', '甲'));
-  fs.writeFileSync(path.join(root, '.project-self-memory', 'backups'), 'blocked');
+  fs.writeFileSync(path.join(dataBase(root), 'backups'), 'blocked');
   const viewer = await startViewer(root);
   try {
     const rev = (await snapshot(viewer)).store_revision;
@@ -376,6 +378,8 @@ async function startSourceViewer(root) {
   const { server } = serverModule.createViewerServer({
     fs, path, crypto, http, store: storeModule, lock: lockModule, ledger: ledgerModule, tags: tagsModule,
     projectRoot: root, token, pageHtml: pageModule.VIEWER_PAGE_HTML,
+    // 统一选址（工单 14）：查看器读所选库目录。
+    baseDir: dataBase(root),
   });
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
   return {
@@ -395,12 +399,12 @@ async function startSourceViewer(root) {
  */
 test('tag snapshot derives prefixes and project rules without writing files', async () => {
   const root = project(store('0002') + record('0001', '[host_scope=tenc] Redis backup'));
-  const tagFile = path.join(root, '.project-self-memory', 'tags.json');
+  const tagFile = path.join(dataBase(root), 'tags.json');
   fs.writeFileSync(tagFile, JSON.stringify({ version: 1, tags: [
     { name: 'backup', any: ['backup'], all: [] },
     { name: 'redis', any: [], all: ['REDIS', 'backup'] },
   ], overrides: {} }));
-  const files = [memory(root), path.join(root, '.project-self-memory', 'evidence.jsonl'), tagFile];
+  const files = [memory(root), path.join(dataBase(root), 'evidence.jsonl'), tagFile];
   const before = files.map((file) => fs.readFileSync(file));
   const viewer = await startSourceViewer(root);
   try {
@@ -432,7 +436,7 @@ test('tag snapshot supports missing taxonomy and recomputes tags after PATCH', a
     } });
     assert.equal(saved.status, 200);
     assert.deepEqual(saved.body.snapshot.records[0].tags, ['scope:new']);
-    assert.ok(!fs.existsSync(path.join(root, '.project-self-memory', 'tags.json')));
+    assert.ok(!fs.existsSync(path.join(dataBase(root), 'tags.json')));
     assert.doesNotMatch(fs.readFileSync(memory(root), 'utf8'), /tags=/);
   } finally { await viewer.stop(); }
 });
@@ -446,7 +450,7 @@ test('tag snapshot supports missing taxonomy and recomputes tags after PATCH', a
 test('tag snapshot warnings degrade to no tags without blocking saves', async () => {
   for (const invalid of ['{broken', JSON.stringify({ version: 1, tags: [{ name: 'INVALID' }], overrides: {} })]) {
     const root = project(store('0002') + record('0001', '[scope=old] 原文'));
-    const tagFile = path.join(root, '.project-self-memory', 'tags.json');
+    const tagFile = path.join(dataBase(root), 'tags.json');
     fs.writeFileSync(tagFile, invalid);
     const viewer = await startSourceViewer(root);
     try {
@@ -473,7 +477,7 @@ test('tag snapshot warnings degrade to no tags without blocking saves', async ()
  */
 test('tag metadata changes neither revisions nor the PATCH whitelist', async () => {
   const root = project(store('0002') + record('0001', 'Redis backup'));
-  const tagFile = path.join(root, '.project-self-memory', 'tags.json');
+  const tagFile = path.join(dataBase(root), 'tags.json');
   const viewer = await startSourceViewer(root);
   try {
     const before = await snapshot(viewer);
@@ -494,7 +498,7 @@ test('tag metadata changes neither revisions nor the PATCH whitelist', async () 
 
 // ---- 工单 02：快照 cache 节与三条 POST 路由 ------------------------------
 
-const cacheFile = (root) => path.join(root, '.project-self-memory', 'cache.jsonl');
+const cacheFile = (root) => path.join(dataBase(root), 'cache.jsonl');
 
 /** 造候选走 CLI（正文必须 --content-file，单行契约）。 */
 function cacheAdd(root, ...argv) {
@@ -678,7 +682,7 @@ test('discard state machine: pending ok, applied 409, repeat idempotent', async 
     const r2 = await api(viewer, `/api/cache/${added.event_id}/discard`, { method: 'POST', body: { store_revision: rev } });
     assert.equal(r2.status, 200);
     // cache-only 变更不产生备份（backups 目录不应被创建）
-    assert.equal(fs.existsSync(path.join(root, '.project-self-memory', 'backups')), false);
+    assert.equal(fs.existsSync(path.join(dataBase(root), 'backups')), false);
     // applied 条目拒绝 discard
     const body2 = path.join(root, 'b2.txt');
     fs.writeFileSync(body2, '落库候选');
@@ -708,7 +712,7 @@ test('score apply appends idempotent ledger event and updates projection', async
     const r1 = await api(viewer, `/api/cache/${added.event_id}/apply`, { method: 'POST', body: { store_revision: rev } });
     assert.equal(r1.status, 200);
     assert.equal(r1.body.record_id, '0001');
-    const ledgerPath = path.join(root, '.project-self-memory', 'evidence.jsonl');
+    const ledgerPath = path.join(dataBase(root), 'evidence.jsonl');
     const ledgerText = fs.readFileSync(ledgerPath, 'utf8');
     assert.equal(ledgerText.split('\n').filter((line) => line.includes(`cache-apply-${added.event_id}`)).length, 1);
     const after = JSON.parse(runCli(root, 'inspect', '0001'));
@@ -732,7 +736,7 @@ test('cache routes enforce token, origin, field whitelist and lock', async () =>
   fs.writeFileSync(body, '安检候选');
   const added = cacheAdd(root, '--op', 'update', '--target', '0001', '--content-file', body);
   const viewer = await startViewer(root);
-  const lockFile = path.join(root, '.project-self-memory', 'cache.lock');
+  const lockFile = path.join(dataBase(root), 'cache.lock');
   try {
     const rev = (await snapshot(viewer)).store_revision;
     assert.equal((await api(viewer, `/api/cache/${added.event_id}/apply`, { method: 'POST', token: '', body: { store_revision: rev } })).status, 401);

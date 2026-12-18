@@ -1008,7 +1008,7 @@ Codex 用 `$` 前缀显式调用；Claude Code 用 `/` 前缀（`/psm --setup`�
 
 讨论量默认预计约 3 轮、复杂时可展开；以结论和具体操作授权为准，详见 [讨论轮次与结束条件](skills/psm/SKILL.md#讨论轮次与结束条件)。
 
-活动目录固定为 `.project-self-memory/`；`self-memory/` 仅能通过 `legacy` 命令只读迁移。所有命令均可附 `--project-root <path>`。不记录凭据、个人数据、易失机器状态或未经验证推断。
+活动目录按统一选址确定：已有 `.project-self-memory/` 就沿用旧库，没有旧目录才用 `.psm/`；两者并存沿用旧库。`self-memory/` 仅能通过 `legacy` 命令只读迁移。所有命令均可附 `--project-root <path>`。不记录凭据、个人数据、易失机器状态或未经验证推断。
 
 CLI 随 skill 安装，路径与当前工作目录无关：Codex 装在 `.agents/skills/psm/`，Claude Code 装在 `.claude/skills/psm/`。下面的示例用 `<skill-path>` 表示该目录。
 
@@ -1018,7 +1018,7 @@ CLI 随 skill 安装，路径与当前工作目录无关：Codex 装在 `.agents
 node <skill-path>/runtime-dist/psm-cli.js <command> [options]
 ```
 
-记忆库位置按 `--project-root` → 运行时所在项目的 `.project-self-memory/` 绑定 → 启动工作目录依次判定。skill 安装位置与项目记忆库位置互相独立：读取或维护某个项目的记忆，不需要在那个项目里再装一份 skill。
+记忆库位置按 `--project-root` → 运行时所在项目的库目录（`.psm/` 或旧库 `.project-self-memory/`）绑定 → 启动工作目录依次判定。skill 安装位置与项目记忆库位置互相独立：读取或维护某个项目的记忆，不需要在那个项目里再装一份 skill。
 
 源码入口 `scripts/memory.mjs` 是同一份实现的薄兼容层，供宿主适配器与源码调试使用。
 
@@ -1041,7 +1041,7 @@ node <skill-path>/runtime-dist/psm-cli.js tags apply --plan-file taxonomy.json
 node <skill-path>/runtime-dist/psm-cli.js tags set 0001 --add component:api --remove host_scope:tenc
 ```
 
-活动目录固定为 `.project-self-memory/`；`self-memory/` 仅能通过 `legacy` 命令只读迁移。所有命令均可附 `--project-root <path>`。不记录凭据、个人数据、易失机器状态或未经验证推断。
+活动目录按统一选址确定：已有 `.project-self-memory/` 就沿用旧库，没有旧目录才用 `.psm/`；两者并存沿用旧库。`self-memory/` 仅能通过 `legacy` 命令只读迁移。所有命令均可附 `--project-root <path>`。不记录凭据、个人数据、易失机器状态或未经验证推断。
 
 <details>
 <summary>命令族</summary>
@@ -1064,7 +1064,7 @@ node <skill-path>/runtime-dist/psm-cli.js tags set 0001 --add component:api --re
 | `cache prune [--older-than <N>d]` | 清理已处理与已失效条目 | `pending` 候选无 TTL，不自动过期 |
 | `migrate-schema` | v1 明确报告无可迁移前版；未知版本拒绝 | 当前格式为 v1 |
 | `preview` | 启动统一 Web 预览（前台长驻、本机回环、令牌保护） | 不部署任何脚本；缺库只读 |
-| `runtime install` / `runtime status` / `runtime update` | 部署、查询、升级项目运行时副本 `.project-self-memory/psm-cli.js` | 仅显式要求项目独立运行时执行 |
+| `runtime install` / `runtime status` / `runtime update` | 部署、查询、升级项目运行时副本（所选库目录下的 `psm-cli.js`） | 仅显式要求项目独立运行时执行 |
 | `viewer status` | 只读检查旧独立查看器（`viewer install`/`update` 已弃用，退出 1 且不执行） | `init` 不再部署旧查看器 |
 
 命令的 JSON 输出和退出语义见 [cli-contract.md](skills/psm/references/cli-contract.md)。新写入正文必须单行（宿主按内置 STE 表达契约改写，CLI 校验；历史多行记录保持可读），错误带 `PSM_CONTRACT` 前缀；`MemorySession` 首次召回超过 37,000 估算 token 时发非阻断提醒。规则见 [expression-contract.md](skills/psm/references/expression-contract.md) 与 [memory-format.md](skills/psm/references/memory-format.md)。

@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defaultWikiIo } from '../scripts/wiki-io.mjs';
+// 选址感知夹具（工单 14）：固定 Wiki 根跟随统一选址。
+import { wikiBase } from './helpers/data-base.mjs';
 
 // 测试隔离：临时根统一放本工单登记目录 .scratch/09-temp，用后即清。
 const ticketTempRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)),
@@ -21,7 +23,7 @@ afterEach(() => {
   tempRoots.clear();
 });
 
-const wikiRoot = (root) => path.join(root, '.project-self-memory', 'wiki');
+const wikiRoot = (root) => wikiBase(root);
 const pageIndex = (root) => path.join(wikiRoot(root), 'index.md');
 
 /**

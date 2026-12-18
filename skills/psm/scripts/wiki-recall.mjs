@@ -10,6 +10,7 @@
 //   - 历史步骤不授权执行；本模块只产出「去哪读、为什么」的只读线索。
 import fs from 'node:fs';
 import path from 'node:path';
+import { selectDataRoot } from './data-root.mjs';
 
 /** 短判断末尾的 Markdown 链接语法：[text](target)，容忍尾部标点与空白。 */
 const MD_LINK = /\[([^\]]+)\]\(([^)\s]+)\)(?:[。.!?！？,，;；:\s]*)$/;
@@ -29,7 +30,8 @@ export function extractWikiLink(content) {
  * 解析记忆正文里相对路径链接的实际目标（含符号链接 realpath）。
  *
  * 工单 13 原生 Wiki 边界（spec §0.1/§4）：可跟随目标的词法路径与物理
- * （realpath）位置都必须落在固定 Wiki 根 `<projectRoot>/.project-self-memory/wiki/`
+ * （realpath）位置都必须落在固定 Wiki 根 `<所选库目录>/wiki/`（工单 14 跟随
+ * 统一选址：新库 .psm/wiki/，沿用旧库 .project-self-memory/wiki/）
  * 内，且同时落在项目根内。allowOutside 仅保留兼容签名，不再放行任何
  * 越出 Wiki 根或项目根的目标——原生 Wiki 边界不可被调用方授权绕开。
  * 返回 { followable, reason, realTarget, insideProject }；不可跟随
@@ -46,8 +48,9 @@ export function resolveWikiLink(memoryPath, link, options = {}) {
   }
 
   const projectRootResolved = path.resolve(options.projectRoot || base);
-  // 固定 Wiki 根（工单 13）：词法包含性基准。
-  const wikiRootLexical = path.resolve(projectRootResolved, '.project-self-memory', 'wiki');
+  // 固定 Wiki 根（工单 13/14）：跟随统一选址——新库 .psm/wiki/，沿用旧库
+  // .project-self-memory/wiki/；词法包含性基准。
+  const wikiRootLexical = path.resolve(selectDataRoot(projectRootResolved).dir, 'wiki');
 
   const resolved = path.resolve(base, raw);
   const rel = path.relative(projectRootResolved, resolved);
@@ -59,7 +62,7 @@ export function resolveWikiLink(memoryPath, link, options = {}) {
     return {
       followable: false,
       reason: lexicallyOutsideWiki
-        ? '链接目标不在固定 Wiki 根内（' + relWiki + '）：原生 Wiki 只读 .project-self-memory/wiki/ 下的页；不跟随，回退到固定索引。'
+        ? '链接目标不在固定 Wiki 根内（' + relWiki + '）：原生 Wiki 只读所选库目录 wiki/ 下的页；不跟随，回退到固定索引。'
         : '链接目标在项目外（' + rel + '），未经项目规则或用户明确允许，不跟随；回退到项目内索引。',
       realTarget: null,
       insideProject: !lexicallyOutsideProject,
@@ -217,7 +220,9 @@ export function buildWikiRecall({ memoryPath, records, projectRoot, need = 'shor
  */
 export function locateWikiIndex(projectRoot, { memoryDir, declaredEntry } = {}) {
   const root = path.resolve(projectRoot || process.cwd());
-  const wikiRoot = path.resolve(root, '.project-self-memory', 'wiki');
+  // 固定 Wiki 根跟随统一选址（工单 14）：新库 .psm/wiki/，沿用旧库
+  // .project-self-memory/wiki/。
+  const wikiRoot = path.resolve(selectDataRoot(root).dir, 'wiki');
   const candidates = [];
   const push = (absPath) => {
     try {

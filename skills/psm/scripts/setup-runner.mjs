@@ -23,13 +23,19 @@ import {
   RESUME_CREDENTIAL_FILE,
   RULE_SENTENCE,
 } from './setup-preflight.mjs';
+import { selectDataRoot } from './data-root.mjs';
+import { renderLibraryReadme } from './readme-template.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SOURCE_ENTRY = path.join(here, 'memory.mjs');
 
-/** 库目录路径与凭据路径。 */
+/**
+ * 库目录路径与凭据路径（工单 14）：统一选址——已有旧目录就沿用旧槽，没有
+ * 旧目录才选 .psm/；两者并存用旧。凭据与库文件同槽，接入批准绑定实际目录。
+ */
 function libraryBase(projectRoot) {
-  return path.join(projectRoot, '.project-self-memory');
+  const picked = selectDataRoot(projectRoot);
+  return picked.dir;
 }
 
 function credentialPath(projectRoot) {
@@ -80,6 +86,14 @@ function checkApprovalBinding(projectRoot, approvedPlan, runCli, lockFiles) {
   }
   if (current.library.action !== approvedPlan.library.action) {
     reasons.push(`库状态已变化：展示时 ${approvedPlan.library.state}/${approvedPlan.library.action}，现场 ${current.library.state}/${current.library.action}`);
+  }
+  // 选址漂移（工单 14）：展示时绑定的库目录与现场不一致即拒绝——授权不转到另一库。
+  if (approvedPlan.library?.base && current.library?.base && current.library.base !== approvedPlan.library.base) {
+    reasons.push(`所选库目录已变化：展示时 ${approvedPlan.library.base}，现场 ${current.library.base}；不把原授权转到另一库`);
+  }
+  // README 计划变化：展示时缺文件、现场已存在（或反之）时按现场重新预览，不静默覆盖。
+  if ((approvedPlan.readme?.action ?? null) !== (current.readme?.action ?? null)) {
+    reasons.push(`库内说明文件计划已变化：展示时 ${approvedPlan.readme?.action ?? '无'}，现场 ${current.readme?.action ?? '无'}`);
   }
   // 展示与现场的内容逐字节比对：分类相同的 append 也可能落在不同字节上。
   const shownText = approvedPlan.rootRule.contentAtPlan;
@@ -139,6 +153,33 @@ function writeRootRule(projectRoot, expectAction) {
     : `${RULE_SENTENCE}\n`;
   fs.writeFileSync(file, next);
   return expectAction;
+}
+
+/**
+ * 库内 README 写入（spec §3.5/§3.6，工单 14）：
+ * 只在确认接入时补缺；已有文件原样保留、非常规文件不覆盖；
+ * 写入前复核所选库目录与文件状态（选址漂移或文件已出现则拒绝）。
+ */
+function writeLibraryReadme(projectRoot, file) {
+  const base = libraryBase(projectRoot);
+  // 写入前复核：文件须落在所选库目录内（选址漂移即拒绝）。
+  const expected = path.join(base, 'README.md');
+  if (path.resolve(file) !== path.resolve(expected)) {
+    return { ok: false, reason: `所选库目录已变化，拒绝写入：${file}` };
+  }
+  if (fs.existsSync(file)) {
+    let isFile = false;
+    try { isFile = fs.statSync(file).isFile(); } catch { isFile = false; }
+    if (!isFile) return { ok: false, reason: '目标已存在且不是普通文件，不覆盖' };
+    return { ok: true, skipped: true };
+  }
+  fs.mkdirSync(base, { recursive: true });
+  const content = renderLibraryReadme({
+    slot: path.basename(base) === '.psm' ? 'new' : 'legacy',
+    hasLegacyViewer: fs.existsSync(path.join(base, 'view-memoery.js')),
+  });
+  fs.writeFileSync(file, content, { flag: 'wx' });
+  return { ok: true, file };
 }
 
 /**
@@ -252,6 +293,22 @@ export function runSetup({ projectRoot, lockFiles = [], confirmed = false, appro
     const ruleAction = writeRootRule(projectRoot, plan.rootRule.action);
     applied.push({ stage: 'root-rule', kind: `rule-${ruleAction}`, status: 'done' });
     stages['root-rule'] = true;
+
+    // 2b) 库内 README（spec §3.5/§3.6，工单 14）：只在确认接入时补缺；
+    //     已有文件原样保留、非常规文件不覆盖；写入前复核所选目录与文件状态。
+    //     README 是可选说明文档，不创建 Wiki、不改 .gitignore。
+    if (plan.readme?.action === 'create') {
+      guard(failAt, 'readme');
+      const readmeResult = writeLibraryReadme(projectRoot, plan.readme.path);
+      if (!readmeResult.ok) {
+        errors.push(`库内说明文件写入失败：${readmeResult.reason}`);
+        return { ok: false, applied, pending: [], errors, stages };
+      }
+      applied.push({ stage: 'readme', kind: 'write-readme', status: 'done' });
+      stages.readme = true;
+    } else if (plan.readme?.action === 'skip') {
+      applied.push({ stage: 'readme', kind: 'readme-kept', status: 'done' });
+    }
 
     // 3) 成功清除临时凭据；重跑不重复。
     clearCredential(projectRoot);

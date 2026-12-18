@@ -680,8 +680,8 @@ function projectEvents(events, recordId, recordVersion) {
   return { positive, negative, last_scored_at: lastScoredAt, event_count: relevant.length, lineage };
 }
 
-function projectRecord(projectRoot, record) {
-  const ledger = readLedger(projectRoot);
+function projectRecord(projectRoot, record, { baseDir } = {}) {
+  const ledger = readLedger(projectRoot, { baseDir });
   return { ...record, ...projectEvents(ledger.events, record.id, recordVersion(record)), record_version: recordVersion(record) };
 }
 
@@ -1116,8 +1116,12 @@ function createViewerServer(deps) {
   const { fs, path, crypto, http, store, lock, ledger, tags, cache } = deps;
   const { projectRoot, token, pageHtml } = deps;
 
-  const paths = lock.memoryPaths(projectRoot);
-  const cacheFile = cache ? cache.cachePaths(projectRoot) : null;
+  // 统一选址（工单 14）：调用方传入所选库目录时，记忆、账本、缓存、标签与
+  // 锁都在同一库；缺省维持旧目录形态。
+  const baseDir = deps.baseDir || null;
+  const baseOpt = baseDir ? { baseDir } : {};
+  const paths = lock.memoryPaths(projectRoot, baseOpt);
+  const cacheFile = cache ? cache.cachePaths(projectRoot, baseOpt) : null;
   const MAX_BODY = 256 * 1024;
   const ALLOWED_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
   const SCORE_KINDS = new Set([
@@ -1151,7 +1155,7 @@ function createViewerServer(deps) {
   function buildSnapshot() {
     const diagnostics = [];
     // 标签只是只读旁路元数据：每次快照重载，不能影响存储版本或保存权限。
-    const tagState = tags.loadTagTaxonomy(projectRoot);
+    const tagState = tags.loadTagTaxonomy(projectRoot, baseOpt);
     diagnostics.push(...tagState.diagnostics);
     let model = null;
     let ledgerEvents = [];
@@ -1166,7 +1170,7 @@ function createViewerServer(deps) {
       }
     }
     try {
-      ledgerEvents = ledger.readLedger(paths.root, { required: false }).events;
+      ledgerEvents = ledger.readLedger(paths.root, { required: false, ...baseOpt }).events;
     } catch (error) {
       diagnostics.push({ kind: 'evidence', message: error.message, impact: 'fatal' });
     }
@@ -1225,7 +1229,7 @@ function createViewerServer(deps) {
     if (!cache) return { count: 0, groups: [] };
     let scoped = [];
     try {
-      scoped = cache.readCache(projectRoot).filter((entry) => entry.status === 'pending');
+      scoped = cache.readCache(projectRoot, baseOpt).filter((entry) => entry.status === 'pending');
     } catch (error) {
       diagnostics.push({ kind: 'cache', message: error.message, impact: 'warning' });
       return { count: 0, groups: [] };
@@ -1293,7 +1297,7 @@ function createViewerServer(deps) {
     }
     // Non-blocking lock: a busy store answers 503 immediately instead of
     // stalling the event loop behind a synchronous wait.
-    const lease = lock.tryAcquireStoreLocks(paths.root);
+    const lease = lock.tryAcquireStoreLocks(paths.root, baseOpt);
     if (!lease) return json(res, 503, { error: 'LOCK_BUSY', message: 'memory.lock 或 evidence.lock 正被其他进程持有；稍后重试' });
     try {
       const currentRevision = storeRevision();
@@ -1305,7 +1309,7 @@ function createViewerServer(deps) {
         return json(res, 422, { error: 'READ_ONLY', message: `库损坏，只读: ${error.message}` });
       }
       const writeErrors = store.writeErrors(model);
-      try { ledger.validateLedger(paths.root); } catch (error) { writeErrors.push({ kind: 'evidence', message: error.message, impact: 'fatal' }); }
+      try { ledger.validateLedger(paths.root, baseOpt); } catch (error) { writeErrors.push({ kind: 'evidence', message: error.message, impact: 'fatal' }); }
       if (writeErrors.length) {
         return json(res, 422, { error: 'READ_ONLY', message: `库损坏，只读: ${writeErrors.map((x) => x.message).join('；')}` });
       }
@@ -1324,7 +1328,7 @@ function createViewerServer(deps) {
       record.type = payload.type;
       record.status = payload.status;
       // Sync compatibility projections exactly like the CLI does.
-      const events = ledger.readLedger(paths.root).events;
+      const events = ledger.readLedger(paths.root, baseOpt).events;
       for (const item of model.records) {
         const projection = ledger.projectEvents(events, item.id, ledger.recordVersion(item));
         item.positive = projection.positive;
@@ -1343,7 +1347,7 @@ function createViewerServer(deps) {
         return json(res, 500, { error: 'SERIALIZE_GUARD', message: `序列化结果校验失败，未写入: ${revalidate.map((x) => x.message).join('；')}` });
       }
       let backup;
-      try { backup = lock.backupMemoryFile(paths.root, onDisk); } catch (error) {
+      try { backup = lock.backupMemoryFile(paths.root, onDisk, baseOpt); } catch (error) {
         return json(res, 500, { error: 'BACKUP_FAILED', message: `备份失败，未写入: ${error.message}` });
       }
       try { lock.atomicReplace(paths.memory, bytes); } catch (error) {
@@ -1445,7 +1449,7 @@ function createViewerServer(deps) {
     assertBaselineFresh(model);
     // 调用方已持 evidence.lock，不能走会自取阻塞锁的 ledger.appendEvent；
     // 用其导出原语按 appendEvent 的幂等语义内联复刻（duplicate 视为幂等成功）。
-    const current = ledger.readLedger(paths.root);
+    const current = ledger.readLedger(paths.root, baseOpt);
     const event = {
       schema_version: ledger.LEDGER_VERSION,
       event_id: `cache-apply-${entry.event_id}`,
@@ -1484,9 +1488,9 @@ function createViewerServer(deps) {
    */
   function saveModel(model) {
     const writeErrors = store.writeErrors(model);
-    try { ledger.validateLedger(paths.root); } catch (error) { writeErrors.push({ kind: 'evidence', message: error.message, impact: 'fatal' }); }
+    try { ledger.validateLedger(paths.root, baseOpt); } catch (error) { writeErrors.push({ kind: 'evidence', message: error.message, impact: 'fatal' }); }
     if (writeErrors.length) throw Error(`拒绝写入损坏库: ${writeErrors.map((x) => x.message).join('；')}`);
-    const ledgerEvents = ledger.readLedger(paths.root).events;
+    const ledgerEvents = ledger.readLedger(paths.root, baseOpt).events;
     for (const item of model.records) {
       const projection = ledger.projectEvents(ledgerEvents, item.id, ledger.recordVersion(item));
       item.positive = projection.positive;
@@ -1523,7 +1527,7 @@ function createViewerServer(deps) {
     const bytes = Buffer.from(store.serialize(model), 'utf8');
     if (onDisk.equals(bytes)) return false;
     let backup;
-    try { backup = lock.backupMemoryFile(paths.root, onDisk); } catch (error) {
+    try { backup = lock.backupMemoryFile(paths.root, onDisk, baseOpt); } catch (error) {
       throw Object.assign(Error(`备份失败，未写入: ${error.message}`), { code: 'BACKUP_FAILED' });
     }
     try { lock.atomicReplace(file, bytes); } catch (error) {
@@ -1564,7 +1568,7 @@ function createViewerServer(deps) {
     const cacheLease = lock.tryAcquireLock(cacheFile.lock);
     if (!cacheLease) return json(res, 503, { error: 'LOCK_BUSY', message: 'cache.lock 正被其他进程持有；稍后重试' });
     try {
-      const entries = cache.readCache(projectRoot);
+      const entries = cache.readCache(projectRoot, baseOpt);
       const index = entries.findIndex((entry) => entry.event_id === eventId);
       if (index < 0) return json(res, 404, { error: 'NOT_FOUND', message: `不存在 cache 条目: ${eventId}` });
       // 持锁后重读确认条目仍 pending，防 TOCTOU。
@@ -1585,7 +1589,7 @@ function createViewerServer(deps) {
         const contractErrors = store.contentContractErrors(content);
         if (contractErrors.length) return json(res, 400, { error: 'CONTRACT', message: contractErrors.join('；') });
       }
-      const storeLease = lock.tryAcquireStoreLocks(paths.root);
+      const storeLease = lock.tryAcquireStoreLocks(paths.root, baseOpt);
       if (!storeLease) return json(res, 503, { error: 'LOCK_BUSY', message: 'memory.lock 或 evidence.lock 正被其他进程持有；稍后重试' });
       try {
         // 只读守卫在持锁后：库损坏一律 422，条目保持 pending。
@@ -1594,7 +1598,7 @@ function createViewerServer(deps) {
           return json(res, 422, { error: 'READ_ONLY', message: `库损坏，只读: ${error.message}` });
         }
         const writeErrors = store.writeErrors(model);
-        try { ledger.validateLedger(paths.root); } catch (error) { writeErrors.push({ kind: 'evidence', message: error.message, impact: 'fatal' }); }
+        try { ledger.validateLedger(paths.root, baseOpt); } catch (error) { writeErrors.push({ kind: 'evidence', message: error.message, impact: 'fatal' }); }
         if (writeErrors.length) {
           return json(res, 422, { error: 'READ_ONLY', message: `库损坏，只读: ${writeErrors.map((x) => x.message).join('；')}` });
         }
@@ -1632,7 +1636,7 @@ function createViewerServer(deps) {
         // 持久化次序与 CLI cacheApply 一致：库写成功才标 applied + processed_at。
         const next = entries.slice();
         next[index] = { ...entry, status: 'applied', processed_at: store.timestamp() };
-        cache.writeCache(projectRoot, next);
+        cache.writeCache(projectRoot, next, baseOpt);
         const applied = { ...next[index] };
         return json(res, 200, { applied: true, record_id: result.record_id, entry: applied, snapshot: buildSnapshot() });
       } finally { storeLease.release(); }
@@ -1654,7 +1658,7 @@ function createViewerServer(deps) {
     const cacheLease = lock.tryAcquireLock(cacheFile.lock);
     if (!cacheLease) return json(res, 503, { error: 'LOCK_BUSY', message: 'cache.lock 正被其他进程持有；稍后重试' });
     try {
-      const entries = cache.readCache(projectRoot);
+      const entries = cache.readCache(projectRoot, baseOpt);
       const index = entries.findIndex((entry) => entry.event_id === eventId);
       if (index < 0) return json(res, 404, { error: 'NOT_FOUND', message: `不存在 cache 条目: ${eventId}` });
       const entry = entries[index];
@@ -1664,7 +1668,7 @@ function createViewerServer(deps) {
       if (entry.status !== 'discarded') {
         const next = entries.slice();
         next[index] = { ...entry, status: 'discarded', processed_at: store.timestamp() };
-        cache.writeCache(projectRoot, next);
+        cache.writeCache(projectRoot, next, baseOpt);
       }
       // 已是 discarded：幂等 200，不重复写。
       return json(res, 200, { applied: true, snapshot: buildSnapshot() });
@@ -1693,7 +1697,7 @@ function createViewerServer(deps) {
     const cacheLease = lock.tryAcquireLock(cacheFile.lock);
     if (!cacheLease) return json(res, 503, { error: 'LOCK_BUSY', message: 'cache.lock 正被其他进程持有；稍后重试' });
     try {
-      const entries = cache.readCache(projectRoot);
+      const entries = cache.readCache(projectRoot, baseOpt);
       let model = null;
       try { model = store.parseStore(fs.readFileSync(paths.memory, 'utf8')); } catch { model = null; }
       const versions = model ? new Map(model.records.map((record) => [record.id, ledger.recordVersion(record)])) : null;
@@ -1709,7 +1713,7 @@ function createViewerServer(deps) {
         if (processed && oldEnough) removed += 1;
         else kept.push(entry);
       }
-      if (removed) cache.writeCache(projectRoot, kept);
+      if (removed) cache.writeCache(projectRoot, kept, baseOpt);
       return json(res, 200, { removed, snapshot: buildSnapshot() });
     } catch (error) {
       return json(res, 500, { error: 'IO_FAILED', message: error.message });
@@ -2891,21 +2895,26 @@ function launchBrowser(url) {
 
 // Memory directory is pinned to the nearest '.project-self-memory/' inside the
 // script's own directory; arbitrary paths are refused.
-// 部署契约：脚本随 init 放在 '.project-self-memory/' 内（basename 为
-// '.project-self-memory' 时取父目录）；复制到项目根手动启动也受支持。
+// 部署契约：脚本随 init 放在库目录内（'.project-self-memory' 或新槽 '.psm'，
+// 工单 14）时取父目录为项目根；复制到项目根手动启动也受支持。
 // 不用 require.resolve：ESM 宿主没有 require。
 const scriptDir = path.dirname(path.resolve(process.argv[1] || '.'));
-const projectRoot = path.basename(scriptDir) === '.project-self-memory' ? path.dirname(scriptDir) : scriptDir;
+const slotName = path.basename(scriptDir);
+const inLibrary = slotName === '.project-self-memory' || slotName === '.psm';
+const projectRoot = inLibrary ? path.dirname(scriptDir) : scriptDir;
+// 统一选址（工单 14）：查看器读所选库目录（新库 .psm/、旧库 .project-self-memory/）。
+const libraryBase = inLibrary ? scriptDir : path.join(projectRoot, '.project-self-memory');
 const token = crypto.randomBytes(32).toString('hex');
 const { server: httpServer } = server.createViewerServer({
   fs, path, crypto, http, store, lock, ledger, tags, cache,
   projectRoot, token, pageHtml: page.VIEWER_PAGE_HTML,
+  baseDir: libraryBase,
 });
 httpServer.listen(port, '127.0.0.1', () => {
   const address = httpServer.address();
   const url = 'http://127.0.0.1:' + address.port + '/#token=' + token;
   console.log('PSM_VIEWER_URL: ' + url);
-  console.log('记忆目录: ' + path.join(projectRoot, '.project-self-memory'));
+  console.log('记忆目录: ' + libraryBase);
   console.log('只监听本机回环；停止服务请按 Ctrl+C。');
   if (openMode === 'open' || openMode === 'echo' || openMode === '1') launchBrowser(url);
 });

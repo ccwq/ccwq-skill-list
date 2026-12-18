@@ -31,6 +31,7 @@ import {
   applyConfirmedWikiWrites,
 } from './wiki-confirm.mjs';
 import { defaultWikiIo } from './wiki-io.mjs';
+import { selectDataRoot } from './data-root.mjs';
 
 const DEFAULT_POLICY = Object.freeze({ auto_load: true, auto_save: true, auto_rate: true });
 const POLICY_KEYS = Object.keys(DEFAULT_POLICY);
@@ -407,7 +408,13 @@ export class MemorySession {
 
   /** 记忆正文文件路径（Wiki 链接相对它解析；只读用途）。 */
   memoryPath() {
-    return path.join(this.projectRoot, '.project-self-memory', 'memory.md');
+    // 跟随统一选址（工单 14）：新库 .psm/memory.md，沿用旧库 .project-self-memory/memory.md。
+    return path.join(selectDataRoot(this.projectRoot).dir, 'memory.md');
+  }
+
+  /** 所选库目录（工单 14）：锁、账本、缓存、标签与写入都在同一库。 */
+  get baseDir() {
+    return selectDataRoot(this.projectRoot).dir;
   }
 
   /** Record structured evidence; durable idempotency is delegated to the ledger. */

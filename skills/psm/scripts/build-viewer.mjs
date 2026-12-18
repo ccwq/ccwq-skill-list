@@ -177,21 +177,26 @@ function launchBrowser(url) {
 
 // Memory directory is pinned to the nearest '.project-self-memory/' inside the
 // script's own directory; arbitrary paths are refused.
-// 部署契约：脚本随 init 放在 '.project-self-memory/' 内（basename 为
-// '.project-self-memory' 时取父目录）；复制到项目根手动启动也受支持。
+// 部署契约：脚本随 init 放在库目录内（'.project-self-memory' 或新槽 '.psm'，
+// 工单 14）时取父目录为项目根；复制到项目根手动启动也受支持。
 // 不用 require.resolve：ESM 宿主没有 require。
 const scriptDir = path.dirname(path.resolve(process.argv[1] || '.'));
-const projectRoot = path.basename(scriptDir) === '.project-self-memory' ? path.dirname(scriptDir) : scriptDir;
+const slotName = path.basename(scriptDir);
+const inLibrary = slotName === '.project-self-memory' || slotName === '.psm';
+const projectRoot = inLibrary ? path.dirname(scriptDir) : scriptDir;
+// 统一选址（工单 14）：查看器读所选库目录（新库 .psm/、旧库 .project-self-memory/）。
+const libraryBase = inLibrary ? scriptDir : path.join(projectRoot, '.project-self-memory');
 const token = crypto.randomBytes(32).toString('hex');
 const { server: httpServer } = server.createViewerServer({
   fs, path, crypto, http, store, lock, ledger, tags, cache,
   projectRoot, token, pageHtml: page.VIEWER_PAGE_HTML,
+  baseDir: libraryBase,
 });
 httpServer.listen(port, '127.0.0.1', () => {
   const address = httpServer.address();
   const url = 'http://127.0.0.1:' + address.port + '/#token=' + token;
   console.log('PSM_VIEWER_URL: ' + url);
-  console.log('记忆目录: ' + path.join(projectRoot, '.project-self-memory'));
+  console.log('记忆目录: ' + libraryBase);
   console.log('只监听本机回环；停止服务请按 Ctrl+C。');
   if (openMode === 'open' || openMode === 'echo' || openMode === '1') launchBrowser(url);
 });

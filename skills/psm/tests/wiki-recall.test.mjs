@@ -22,8 +22,11 @@ afterEach(() => {
   tempRoots.clear();
 });
 
-const memoryDir = (root) => path.join(root, '.project-self-memory');
-const memoryFile = (root) => path.join(memoryDir(root), 'memory.md');
+// 选址感知夹具（工单 14）：库目录与固定 Wiki 根跟随统一选址。
+import { dataBase, wikiBase } from './helpers/data-base.mjs';
+
+const memoryDir = (root) => dataBase(root);
+const memoryFile = (root) => path.join(dataBase(root), 'memory.md');
 
 /**
  * Given：短判断末尾附带一个指向 https:// 远程 Wiki 的 Markdown 链接，无任何项目授权
@@ -143,8 +146,8 @@ test('symlink escaping project boundary is refused and falls back to index', () 
   sshFixture(root);
   // 让固定根 wiki/escape.md → 项目外 runbook
   const outside = temp(); // 另一个临时根，天然在项目外
-  fs.mkdirSync(path.join(root, '.project-self-memory', 'wiki'), { recursive: true });
-  fs.symlinkSync(path.join(outside, 'outside-wiki.md'), path.join(root, '.project-self-memory', 'wiki', 'escape.md'));
+  fs.mkdirSync(wikiBase(root), { recursive: true });
+  fs.symlinkSync(path.join(outside, 'outside-wiki.md'), path.join(wikiBase(root), 'escape.md'));
   fs.writeFileSync(path.join(outside, 'outside-wiki.md'), '# 外部 Wiki\n');
   const recall = buildWikiRecall({
     memoryPath: memoryFile(root),
@@ -247,7 +250,7 @@ test('no-load skips automatic wiki recall entirely', async () => {
 test('symlink link cycle stops following and reports', () => {
   const root = temp();
   sshFixture(root);
-  const wikiDir = path.join(root, '.project-self-memory', 'wiki');
+  const wikiDir = wikiBase(root);
   fs.mkdirSync(wikiDir, { recursive: true });
   const a = path.join(wikiDir, 'loop-a.md');
   const b = path.join(wikiDir, 'loop-b.md');
@@ -275,7 +278,7 @@ test('symlink link cycle stops following and reports', () => {
 test('library without core files still allows on-demand fixed-root wiki, marks psm unused', async () => {
   const { MemorySession } = await import('../scripts/memory-session.mjs');
   const root = temp();
-  const wikiDir = path.join(root, '.project-self-memory', 'wiki');
+  const wikiDir = wikiBase(root);
   fs.mkdirSync(wikiDir, { recursive: true });
   fs.writeFileSync(path.join(wikiDir, 'index.md'), '# 固定根索引\n- [SSH](ssh.md)\n');
   fs.writeFileSync(path.join(wikiDir, 'ssh.md'), '# SSH 排查\n');
@@ -406,10 +409,10 @@ test('beginTask payload wiki index is the fixed root index', async () => {
     '<!-- <psm-store version="1" next_id="0002" group_dimension="" /> -->\n'
     + '<!-- <psm id="0001" type="fact" status="active" positive="0" negative="0" created_at="2026-08-05T00:00:00Z" last_scored_at="" /> -->\n'
     + 'SSH 连不上先查 sshd 状态，直达 [SSH 排查](wiki/runbook-ssh.md)。\n');
-  const indexFile = path.join(root, '.project-self-memory', 'wiki', 'index.md');
+  const indexFile = path.join(wikiBase(root), 'index.md');
   fs.mkdirSync(path.dirname(indexFile), { recursive: true });
   fs.writeFileSync(indexFile, '# 固定根索引\n');
-  fs.writeFileSync(path.join(root, '.project-self-memory', 'wiki', 'runbook-ssh.md'), '# SSH 排查\n');
+  fs.writeFileSync(path.join(wikiBase(root), 'runbook-ssh.md'), '# SSH 排查\n');
   const session = new MemorySession({ projectRoot: root });
   const payload = await session.beginTask({ query: 'SSH 连不上', wikiNeed: 'major-change', wikiIndexEntry: 'docs/INDEX.md' });
   await session.endTask();
@@ -429,8 +432,8 @@ test('allowOutside can no longer bypass the native wiki boundary', () => {
   const root = temp();
   sshFixture(root);
   const outside = temp();
-  fs.mkdirSync(path.join(root, '.project-self-memory', 'wiki'), { recursive: true });
-  fs.symlinkSync(path.join(outside, 'shared-wiki.md'), path.join(root, '.project-self-memory', 'wiki', 'shared.md'));
+  fs.mkdirSync(wikiBase(root), { recursive: true });
+  fs.symlinkSync(path.join(outside, 'shared-wiki.md'), path.join(wikiBase(root), 'shared.md'));
   fs.writeFileSync(path.join(outside, 'shared-wiki.md'), '# 共享 Wiki\n');
   const resolution = resolveWikiLink(memoryFile(root), 'wiki/shared.md', { projectRoot: root, allowOutside: true });
   assert.equal(resolution.followable, false, '授权位不放行越根目标');
@@ -448,7 +451,7 @@ test('allowOutside can no longer bypass the native wiki boundary', () => {
 test('directory target is refused as non-regular file', () => {
   const root = temp();
   sshFixture(root);
-  const wikiDir = path.join(root, '.project-self-memory', 'wiki');
+  const wikiDir = wikiBase(root);
   fs.mkdirSync(path.join(wikiDir, 'runbook-dir'), { recursive: true });
   const resolution = resolveWikiLink(memoryFile(root), 'wiki/runbook-dir', { projectRoot: root });
   assert.equal(resolution.followable, false);

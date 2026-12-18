@@ -121,9 +121,9 @@ function build() {
   const nodeModules = [...new Set(factories.flatMap((f) => f.nodeImports).concat(['http']))];
   const entry = `#!/usr/bin/env node
 /*
- * psm-cli.js — project-self-memory 自包含运行时（单文件产物）。
+ * psm-cli.js — psm 自包含运行时（单文件产物）。
  *
- * 由 skills/project-self-memory/scripts/build-runtime.mjs 生成。
+ * 由 skills/psm/scripts/build-runtime.mjs 生成。
  * 重新生成：node scripts/build-runtime.mjs
  * 一致性校验（不写文件）：node scripts/build-runtime.mjs --check
  *
@@ -132,11 +132,11 @@ function build() {
  *
  * 用法：
  *   node psm-cli.js <command> [options]
- *   node .project-self-memory/psm-cli.js <command> [options]
+ *   node .psm/psm-cli.js <command> [options]
  *   node psm-cli.js preview [--port N] [--no-open]
  *
- * 记忆库位置：显式 --project-root > 运行时所在项目的 .project-self-memory/
- * 绑定 > 当前工作目录。
+ * 记忆库位置（统一选址，工单 14）：显式 --project-root > 运行时所在项目的库
+ * 目录（.psm/ 或旧库 .project-self-memory/）绑定 > 当前工作目录。
  */
 'use strict';
 

@@ -58,8 +58,9 @@ export function createCli(deps) {
   const die = (message) => { console.error(`PSM_ERROR: ${message}`); process.exit(1); };
   const json = (data) => console.log(JSON.stringify(data, null, 2));
   /**
-   * 运行时绑定：单文件产物落在某项目的 .project-self-memory/ 内时，该项目就是
-   * 默认记忆库。用真实路径判定，指向全局产物的链接不会伪装成项目独立副本。
+   * 运行时绑定：单文件产物落在某项目的库目录内时（.project-self-memory/ 或
+   * 新槽 .psm/，工单 14），该项目就是默认记忆库。用真实路径判定，指向全局
+   * 产物的链接不会伪装成项目独立副本。
    */
   let boundRootCache;
   function boundProjectRoot() {
@@ -68,7 +69,8 @@ export function createCli(deps) {
     try {
       const real = fs.realpathSync(selfPath);
       const dir = path.dirname(real);
-      if (path.basename(dir) === '.project-self-memory') boundRootCache = path.dirname(dir);
+      const slot = path.basename(dir);
+      if (slot === '.project-self-memory' || slot === '.psm') boundRootCache = path.dirname(dir);
     } catch { /* 运行时文件不可读：按未绑定处理 */ }
     return boundRootCache;
   }
@@ -339,6 +341,9 @@ min_freshness: ${config.min_freshness}
     'config.yaml', 'memory.md', 'evidence.jsonl', 'tags.json',
     'cache.jsonl', 'cache.lock', 'memory.lock', 'evidence.lock',
     'backups', 'psm-cli.js', 'view-memoery.js',
+    // 库内说明文件（spec §3.5，工单 14）：README 是可选文档，不是核心文件；
+    // 它的存在不得把有效库判为来源不明，也不得被当成核心库。
+    'README.md',
     // 接入中断凭据（工单 05）：存在即代表同一次接入未完成；成功后由执行阶段清除。
     'setup-resume.json',
     // 固定根 Wiki 目录（工单 13，spec §3.1）：正常 wiki/ 是有效库的可选目录，
@@ -690,6 +695,8 @@ min_freshness: ${config.min_freshness}
     const { server: httpServer } = server.createViewerServer({
       fs, path, crypto, http, store, lock, ledger, tags, cache,
       projectRoot: root, token, pageHtml: page.VIEWER_PAGE_HTML,
+      // 统一选址（工单 14）：查看器读同一库（记忆、账本、缓存、标签、锁同库）。
+      baseDir: paths().base,
     });
     try {
       await new Promise((resolve, reject) => {
@@ -702,7 +709,7 @@ min_freshness: ${config.min_freshness}
     }
     const url = 'http://127.0.0.1:' + httpServer.address().port + '/#token=' + token;
     console.log('PSM_VIEWER_URL: ' + url);
-    console.log('记忆目录: ' + path.join(root, '.project-self-memory'));
+    console.log('记忆目录: ' + paths().base);
     console.log('只监听本机回环；停止服务请按 Ctrl+C。');
     if (openMode) launchBrowser(url, openMode);
     return new Promise(() => {}); // 前台长驻：由 HTTP 服务持有事件循环
@@ -792,7 +799,7 @@ min_freshness: ${config.min_freshness}
     requireWritableLibrary();
     const model = loadStore(); mustWritable(model); const record = find(model, args[1]);
     expectRecordVersion(model, record.id);
-    const old = projectRecord(paths().root, record);
+    const old = projectRecord(paths().root, record, baseOpt());
     record.content = contentInputFor(model, record.id);
     if (has('--keep-score')) {
       appendEvent(paths().root, {
@@ -828,7 +835,7 @@ min_freshness: ${config.min_freshness}
     }
     appendEvent(paths().root, input, baseOpt());
     save(model);
-    json(projectRecord(paths().root, record));
+    json(projectRecord(paths().root, record, baseOpt()));
   }
   function merge() {
     requireWritableLibrary();
@@ -948,7 +955,7 @@ min_freshness: ${config.min_freshness}
       const errors = writeErrors(model);
       if (errors.length) throw Error(`拒绝迁移损坏库: ${errors.map((x) => x.message).join('；')}`);
       initializeLedger(paths().root, baseOpt());
-      const result = migrateLegacyScores(paths().root, model.records);
+      const result = migrateLegacyScores(paths().root, model.records, baseOpt());
       save(model);
       return json(result);
     }
@@ -1018,7 +1025,9 @@ min_freshness: ${config.min_freshness}
   function ensureCacheIgnored(root) {
     const file = path.join(root, '.gitignore');
     // 运行时产物一律不入库：暂存区、锁文件与备份目录。
-    const block = `${CACHE_IGNORE_START}\n# 运行时产物：跨会话暂存与并发锁，不入版本库\n/.project-self-memory/cache.jsonl\n/.project-self-memory/cache.lock\n/.project-self-memory/memory.lock\n/.project-self-memory/evidence.lock\n/.project-self-memory/backups\n${CACHE_IGNORE_END}\n`;
+    // 屏蔽路径跟随实际选中的库目录（工单 14）：新库是 .psm/，旧库是 .project-self-memory/。
+    const slot = path.basename(paths().base);
+    const block = `${CACHE_IGNORE_START}\n# 运行时产物：跨会话暂存与并发锁，不入版本库\n/${slot}/cache.jsonl\n/${slot}/cache.lock\n/${slot}/memory.lock\n/${slot}/evidence.lock\n/${slot}/backups\n${CACHE_IGNORE_END}\n`;
     const current = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
     const from = current.indexOf(CACHE_IGNORE_START);
     const to = current.indexOf(CACHE_IGNORE_END);
@@ -1094,13 +1103,13 @@ min_freshness: ${config.min_freshness}
       base_content: baseContent, payload, evidence, source, created_at: timestamp(),
       processed_at: null, status: 'pending',
     });
-    const lease = acquireLockSync(cachePaths(paths().root).lock);
+    const lease = acquireLockSync(cachePaths(paths().root, baseOpt()).lock);
     try {
       const entries = readCache(paths().root, baseOpt());
       const existing = entries.find((item) => item.event_id === eventId);
       if (existing) return json({ event_id: eventId, status: existing.status, duplicate: true });
       entries.push(entry);
-      writeCache(paths().root, entries);
+      writeCache(paths().root, entries, baseOpt());
       return json({ event_id: eventId, status: 'pending', duplicate: false });
     } finally { lease.release(); }
   }
@@ -1139,7 +1148,7 @@ min_freshness: ${config.min_freshness}
    */
   function cacheMarkDiscarded(id) {
     requireWritableLibrary();
-    const lease = acquireLockSync(cachePaths(paths().root).lock);
+    const lease = acquireLockSync(cachePaths(paths().root, baseOpt()).lock);
     try {
       const entries = readCache(paths().root, baseOpt());
       const index = cacheEntryIndex(entries, id);
@@ -1147,7 +1156,7 @@ min_freshness: ${config.min_freshness}
       if (entry.status === 'applied') throw Error(`cache 条目已落库，不能再丢弃: ${id}`);
       if (entry.status !== 'discarded') {
         entries[index] = { ...entry, status: 'discarded', processed_at: timestamp() };
-        writeCache(paths().root, entries);
+        writeCache(paths().root, entries, baseOpt());
       }
       return json({ event_id: id, status: 'discarded' });
     } finally { lease.release(); }
@@ -1170,7 +1179,7 @@ min_freshness: ${config.min_freshness}
     if (!id) throw Error('必须提供 --id');
     if (decision !== 'write' && decision !== 'discard') throw Error('--decision 必须是 write 或 discard');
     if (decision === 'discard') return cacheMarkDiscarded(id);
-    const lease = acquireLockSync(cachePaths(paths().root).lock);
+    const lease = acquireLockSync(cachePaths(paths().root, baseOpt()).lock);
     try {
       const entries = readCache(paths().root, baseOpt());
       const index = cacheEntryIndex(entries, id);
@@ -1187,7 +1196,7 @@ min_freshness: ${config.min_freshness}
       const result = cacheWriteThrough(entry, model);
       const next = entries.slice();
       next[index] = { ...entry, status: 'applied', processed_at: timestamp() };
-      writeCache(paths().root, next);
+      writeCache(paths().root, next, baseOpt());
       return json({ event_id: id, status: 'applied', ...result });
     } finally { lease.release(); }
   }
@@ -1249,7 +1258,7 @@ min_freshness: ${config.min_freshness}
     const olderThan = opt('--older-than');
     const days = olderThan === null ? null : Number(String(olderThan).replace(/d$/, ''));
     if (days !== null && (!Number.isFinite(days) || days < 0)) throw Error('--older-than 必须是天数（如 7d）');
-    const lease = acquireLockSync(cachePaths(paths().root).lock);
+    const lease = acquireLockSync(cachePaths(paths().root, baseOpt()).lock);
     try {
       const entries = readCache(paths().root, baseOpt());
       const { model, versions } = cacheStoreSnapshot();
@@ -1266,7 +1275,7 @@ min_freshness: ${config.min_freshness}
         if (processed && oldEnough) removed.push(entry.event_id);
         else kept.push(entry);
       }
-      if (removed.length) writeCache(paths().root, kept);
+      if (removed.length) writeCache(paths().root, kept, baseOpt());
       return json({ removed: removed.length, kept: kept.length, removed_ids: removed });
     } finally { lease.release(); }
   }
@@ -1287,7 +1296,7 @@ min_freshness: ${config.min_freshness}
     throw Error('未知 cache 子命令');
   }
 
-  async function main() { const command = args[0]; try { if (command === 'init') return initialize(); if (command === 'validate') return validate(); if (command === 'diagnose') return diagnose(); if (command === 'library-status') return libraryStatus(); if (command === 'read') return read(); if (command === 'preview') return preview(); if (command === 'runtime') return runtimeCommand(); if (command === 'tags') return tagsCommand(); if (command === 'catalog') { validateLedger(paths().root, baseOpt()); const model = loadStore(); const invalid = new Set(validateModel(model).filter((x) => x.kind === 'record').map((x) => x.id)); if (opt('--by') === 'tag') { const active = model.records.filter((r) => r.status === 'active' && !invalid.has(r.id)); const result = tagCatalog(active); if (!result.length) console.error(`PSM_CATALOG: ${JSON.stringify({ mode: 'tag', tag_count: 0, record_count: active.length, next_command: active.length ? null : 'init' })}`); return json(result); } const active = model.records.filter((r) => r.status === 'active' && !invalid.has(r.id)); const groups = model.groups.map((g) => ({ ...g, count: active.filter((r) => r.group === g.id).length })); if (!groups.length) console.error(`PSM_CATALOG: ${JSON.stringify({ mode: 'group', group_count: 0, record_count: active.length, next_command: active.length ? 'catalog --by tag' : 'init' })}`); return json(groups); } if (command === 'inspect') { const model = loadStore(); if (has('--legacy')) { const source=legacySource(); return json({ snapshot: source.snapshot, items: source.items.map((item, i) => ({ temporary_id: `U${String(i + 1).padStart(3, '0')}`, source_hash: item.source_hash, content: item.bytes.toString('utf8') })) }); } validateLedger(paths().root, baseOpt()); if (/^\d/.test(args[1] || '')) return json(projectRecord(paths().root, find(model, args[1]))); if (has('--trim-candidates')) return json(model.records.map((r) => projectRecord(paths().root, r)).filter((r) => r.positive - r.negative < 0 || (r.negative >= 3 && r.negative >= r.positive))); return json(has('--groups') ? model.groups : model); } if (command === 'add') return add(); if (command === 'update') return update(); if (command === 'status') { requireWritableLibrary(); const m=loadStore(); mustWritable(m); const r=find(m,args[1]); expectRecordVersion(m, r.id); if(!STATUS.has(args[2])) throw Error('状态非法'); r.status=args[2]; save(m); return console.log(r.id); } if (command === 'delete') { requireWritableLibrary(); const m=loadStore(); mustWritable(m); const ids=new Set((opt('--ids')||'').split(',').filter(Boolean)); if (opt('--expect-version') !== null) { if (ids.size !== 1) throw Error('--expect-version 只支持单 ID 删除'); expectRecordVersion(m, [...ids][0]); } m.records=m.records.filter((r)=>!ids.has(r.id)); save(m); return console.log('PSM_DELETED'); } if (command === 'score') return score('normal'); if (command === 'score-reset') return score('reset'); if (command === 'score-repair') return score('repair'); if (command === 'merge') return merge(); if (command === 'groups' || command === 'group') return groups(); if (command === 'legacy') return legacy(); if (command === 'evidence' || command === 'migrate-evidence') return evidence(); if (command === 'cache') return cacheCommand(); if (command === 'config') return config(); if (command === 'viewer') return viewerCommand(); if (command === 'migrate-schema') { const model=loadStore(); if(model.store?.version === '1') return console.log('PSM_NO_MIGRATION: 当前已是 v1，无可迁移前版'); throw Error('未知或未来结构化版本不能迁移'); } throw Error('未知命令'); } catch (e) { die(e.message); } }
+  async function main() { const command = args[0]; try { if (command === 'init') return initialize(); if (command === 'validate') return validate(); if (command === 'diagnose') return diagnose(); if (command === 'library-status') return libraryStatus(); if (command === 'read') return read(); if (command === 'preview') return preview(); if (command === 'runtime') return runtimeCommand(); if (command === 'tags') return tagsCommand(); if (command === 'catalog') { validateLedger(paths().root, baseOpt()); const model = loadStore(); const invalid = new Set(validateModel(model).filter((x) => x.kind === 'record').map((x) => x.id)); if (opt('--by') === 'tag') { const active = model.records.filter((r) => r.status === 'active' && !invalid.has(r.id)); const result = tagCatalog(active); if (!result.length) console.error(`PSM_CATALOG: ${JSON.stringify({ mode: 'tag', tag_count: 0, record_count: active.length, next_command: active.length ? null : 'init' })}`); return json(result); } const active = model.records.filter((r) => r.status === 'active' && !invalid.has(r.id)); const groups = model.groups.map((g) => ({ ...g, count: active.filter((r) => r.group === g.id).length })); if (!groups.length) console.error(`PSM_CATALOG: ${JSON.stringify({ mode: 'group', group_count: 0, record_count: active.length, next_command: active.length ? 'catalog --by tag' : 'init' })}`); return json(groups); } if (command === 'inspect') { const model = loadStore(); if (has('--legacy')) { const source=legacySource(); return json({ snapshot: source.snapshot, items: source.items.map((item, i) => ({ temporary_id: `U${String(i + 1).padStart(3, '0')}`, source_hash: item.source_hash, content: item.bytes.toString('utf8') })) }); } validateLedger(paths().root, baseOpt()); if (/^\d/.test(args[1] || '')) return json(projectRecord(paths().root, find(model, args[1]), baseOpt())); if (has('--trim-candidates')) return json(model.records.map((r) => projectRecord(paths().root, r, baseOpt())).filter((r) => r.positive - r.negative < 0 || (r.negative >= 3 && r.negative >= r.positive))); return json(has('--groups') ? model.groups : model); } if (command === 'add') return add(); if (command === 'update') return update(); if (command === 'status') { requireWritableLibrary(); const m=loadStore(); mustWritable(m); const r=find(m,args[1]); expectRecordVersion(m, r.id); if(!STATUS.has(args[2])) throw Error('状态非法'); r.status=args[2]; save(m); return console.log(r.id); } if (command === 'delete') { requireWritableLibrary(); const m=loadStore(); mustWritable(m); const ids=new Set((opt('--ids')||'').split(',').filter(Boolean)); if (opt('--expect-version') !== null) { if (ids.size !== 1) throw Error('--expect-version 只支持单 ID 删除'); expectRecordVersion(m, [...ids][0]); } m.records=m.records.filter((r)=>!ids.has(r.id)); save(m); return console.log('PSM_DELETED'); } if (command === 'score') return score('normal'); if (command === 'score-reset') return score('reset'); if (command === 'score-repair') return score('repair'); if (command === 'merge') return merge(); if (command === 'groups' || command === 'group') return groups(); if (command === 'legacy') return legacy(); if (command === 'evidence' || command === 'migrate-evidence') return evidence(); if (command === 'cache') return cacheCommand(); if (command === 'config') return config(); if (command === 'viewer') return viewerCommand(); if (command === 'migrate-schema') { const model=loadStore(); if(model.store?.version === '1') return console.log('PSM_NO_MIGRATION: 当前已是 v1，无可迁移前版'); throw Error('未知或未来结构化版本不能迁移'); } throw Error('未知命令'); } catch (e) { die(e.message); } }
 
   /**
    * 唯一入口：注入参数后运行一次命令。

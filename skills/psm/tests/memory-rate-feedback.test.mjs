@@ -1,3 +1,5 @@
+// 选址感知夹具（工单 14）：库文件跟随统一选址。
+import { dataBase } from './helpers/data-base.mjs';
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -31,13 +33,13 @@ afterEach(() => {
   for (const root of tempRoots) fs.rmSync(root, { recursive: true, force: true });
   tempRoots.clear();
 });
-const memory = (root) => path.join(root, '.project-self-memory', 'memory.md');
-const cacheFile = (root) => path.join(root, '.project-self-memory', 'cache.jsonl');
-const ledgerFile = (root) => path.join(root, '.project-self-memory', 'evidence.jsonl');
+const memory = (root) => path.join(dataBase(root), 'memory.md');
+const cacheFile = (root) => path.join(dataBase(root), 'cache.jsonl');
+const ledgerFile = (root) => path.join(dataBase(root), 'evidence.jsonl');
 
 function init(root, values = {}) {
   run(root, 'init');
-  const file = path.join(root, '.project-self-memory', 'config.yaml');
+  const file = path.join(dataBase(root), 'config.yaml');
   const lines = fs.readFileSync(file, 'utf8').split(/\r?\n/);
   for (const [key, value] of Object.entries(values)) {
     const index = lines.findIndex((line) => new RegExp(`^${key}:`).test(line));
