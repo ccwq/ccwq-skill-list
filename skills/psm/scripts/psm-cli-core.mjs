@@ -1303,20 +1303,26 @@ min_freshness: ${config.min_freshness}
     } finally { lease.release(); }
   }
 
+  /**
+   * 旧暂存子命令退役报停（spec §6.3，工单10）：写语境的 cache 子命令一律明确
+   * 失败并给新版用法——不转换成直接写入或任务，不执行附带任务，不触碰旧候选
+   * 文件（不标记、不落库、不清理）。退役发生在任何读库、取锁、写盘之前。
+   * cache list / cache show 保留为只读复核入口（spec §6.5：用户点名才只读复核）。
+   */
+  function retireCacheWriteCommand(sub) {
+    throw Error(`暂存子命令已退役（cache ${sub}）：新版不再提供暂存或批量落库，旧候选文件保持原状。`
+      + '内容与使用反馈一律经任务收尾确认直写（自然语言收尾或 MemorySession 收尾预览勾选）；'
+      + '旧候选如需只读复核，用 cache list / cache show 查看，确认走新版收尾流程。');
+  }
+
   function cacheCommand() {
     const sub = args[1] || 'list';
-    if (sub === 'add') return cacheAdd();
+    // 写语境子命令：在一切执行前统一报停（不读库、不取锁、不动文件）。
+    if (['add', 'apply', 'discard', 'prune'].includes(sub)) return retireCacheWriteCommand(sub);
     if (sub === 'list') return cacheList();
     if (sub === 'show') return cacheShow();
-    if (sub === 'discard') {
-      // 与 `cache apply --decision discard` 同一入口：`--id` 优先，兼容位置参数。
-      const id = opt('--id') || args[2];
-      if (!id) throw Error('必须提供 --id');
-      return cacheMarkDiscarded(id);
-    }
-    if (sub === 'apply') return cacheApply();
-    if (sub === 'prune') return cachePrune();
-    throw Error('未知 cache 子命令');
+    throw Error('未知 cache 子命令；写语境子命令（add/apply/discard/prune）已随暂存流程退役，'
+      + '仅保留只读的 list / show 用于旧候选复核');
   }
 
   async function main() { const command = args[0]; try { if (command === 'init') return initialize(); if (command === 'validate') return validate(); if (command === 'diagnose') return diagnose(); if (command === 'library-status') return libraryStatus(); if (command === 'read') return read(); if (command === 'preview') return preview(); if (command === 'runtime') return runtimeCommand(); if (command === 'tags') return tagsCommand(); if (command === 'catalog') { validateLedger(paths().root, baseOpt()); const model = loadStore(); const invalid = new Set(validateModel(model).filter((x) => x.kind === 'record').map((x) => x.id)); if (opt('--by') === 'tag') { const active = model.records.filter((r) => r.status === 'active' && !invalid.has(r.id)); const result = tagCatalog(active); if (!result.length) console.error(`PSM_CATALOG: ${JSON.stringify({ mode: 'tag', tag_count: 0, record_count: active.length, next_command: active.length ? null : 'init' })}`); return json(result); } const active = model.records.filter((r) => r.status === 'active' && !invalid.has(r.id)); const groups = model.groups.map((g) => ({ ...g, count: active.filter((r) => r.group === g.id).length })); if (!groups.length) console.error(`PSM_CATALOG: ${JSON.stringify({ mode: 'group', group_count: 0, record_count: active.length, next_command: active.length ? 'catalog --by tag' : 'init' })}`); return json(groups); } if (command === 'inspect') { const model = loadStore(); if (has('--legacy')) { const source=legacySource(); return json({ snapshot: source.snapshot, items: source.items.map((item, i) => ({ temporary_id: `U${String(i + 1).padStart(3, '0')}`, source_hash: item.source_hash, content: item.bytes.toString('utf8') })) }); } validateLedger(paths().root, baseOpt()); if (/^\d/.test(args[1] || '')) return json(projectRecord(paths().root, find(model, args[1]), baseOpt())); if (has('--trim-candidates')) return json(model.records.map((r) => projectRecord(paths().root, r, baseOpt())).filter((r) => r.positive - r.negative < 0 || (r.negative >= 3 && r.negative >= r.positive))); return json(has('--groups') ? model.groups : model); } if (command === 'add') return add(); if (command === 'update') return update(); if (command === 'status') { requireWritableLibrary(); const m=loadStore(); mustWritable(m); const r=find(m,args[1]); expectRecordVersion(m, r.id); if(!STATUS.has(args[2])) throw Error('状态非法'); r.status=args[2]; save(m); return console.log(r.id); } if (command === 'delete') { requireWritableLibrary(); const m=loadStore(); mustWritable(m); const ids=new Set((opt('--ids')||'').split(',').filter(Boolean)); if (opt('--expect-version') !== null) { if (ids.size !== 1) throw Error('--expect-version 只支持单 ID 删除'); expectRecordVersion(m, [...ids][0]); } m.records=m.records.filter((r)=>!ids.has(r.id)); save(m); return console.log('PSM_DELETED'); } if (command === 'score') return score('normal'); if (command === 'score-reset') return score('reset'); if (command === 'score-repair') return score('repair'); if (command === 'merge') return merge(); if (command === 'groups' || command === 'group') return groups(); if (command === 'legacy') return legacy(); if (command === 'evidence' || command === 'migrate-evidence') return evidence(); if (command === 'cache') return cacheCommand(); if (command === 'config') return config(); if (command === 'viewer') return viewerCommand(); if (command === 'migrate-schema') { const model=loadStore(); if(model.store?.version === '1') return console.log('PSM_NO_MIGRATION: 当前已是 v1，无可迁移前版'); throw Error('未知或未来结构化版本不能迁移'); } throw Error('未知命令'); } catch (e) { die(e.message); } }
