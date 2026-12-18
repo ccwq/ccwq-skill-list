@@ -25,12 +25,26 @@
  *   08（可信反馈）可加 kind 'rate'，09（Wiki）可加 kind 'wiki'，共用勾选信封。
  */
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import { TYPES } from './memory-store.mjs';
+import { parseStore } from './memory-store.mjs';
 import { parseStructuredStore } from './memory-retrieval.mjs';
-import { recordVersion } from './evidence-ledger.mjs';
+import { appendEventLockedHeld, recordVersion } from './evidence-ledger.mjs';
+import { acquireStoreLocksSync, memoryPaths } from './memory-lock.mjs';
 
 const KINDS = new Set(['add', 'revise', 'retire', 'delete']);
+const RATE_KINDS = new Set(['applied_success', 'still_valid', 'applied_failure']);
+const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+
 const skip = (key, reason, detail) => ({ key, reason, detail });
+const safeParse = (text) => { try { return JSON.parse(text); } catch { return null; } };
+
+/** 投票方向（不改评分算法：正/负向各记一条既有 kind 的事件）。 */
+const RATE_OPS = new Map([
+  ['applied_success', '+1'],
+  ['still_valid', '+1'],
+  ['applied_failure', '-1'],
+]);
 
 /**
  * 纯函数：对「当前记录 × 提案」做内存比对，产出可确认条目与跳过清单。
@@ -116,6 +130,108 @@ export function planSavePreview({ records = [], proposals = [] } = {}) {
   return { items, skipped };
 }
 
+/**
+ * 纯函数：把「可信宿主、实际采用、可直接归因」的结构化使用证据规划为独立的
+ * 反馈预览条目（spec §5.7/§7.1，工单 08）。
+ *
+ * 提示词宿主不凭模型判断投票（CONTEXT.md「可信宿主证据」）：模型自述、仅召回、
+ * 整体任务成败或原因不明均不得进入反馈；规则与 MemorySession.recordEvidence
+ * 的内存门槛一致——宿主提交（hostProvided）+ 直接因果（direct_causal），
+ * 或宿主确认结果（host_confirmed + direct_adoption/direct_result）。
+ * 方向仍按既有评分语义映射（正/负向事件各计一次），不改评分算法。
+ */
+export function planRatePreview({ records = [], evidence = [], taskId = '' } = {}) {
+  const byId = new Map((records || []).map((r) => [String(r.id), r]));
+  const items = [];
+  const skipped = [];
+  // 按可核验使用结果去重（复核门禁 08-4），不按记录粗去重：同记录的独立结果
+  // （各自稳定的 event_id）互不遮挡。缺少独立结果标识时保守派生（kind+观察
+  // 摘要），同一种声明在本轮仍只计一次；同一 event_id 重复提交必被去重。
+  const seen = new Set();
+  const resultKey = (raw, id, kind) => {
+    const explicit = String(raw.event_id ?? raw.eventId ?? '').trim();
+    if (explicit) return `id:${explicit}`;
+    const observation = isPlainObject(raw.direct_result) || isPlainObject(raw.directResult)
+      ? JSON.stringify(raw.direct_result ?? raw.directResult)
+      : String(raw.observed_at ?? raw.observedAt ?? '');
+    return `derived:${crypto.createHash('sha256').update(`${id}|${kind}|${observation}`, 'utf8').digest('hex')}`;
+  };
+  for (const [index, raw] of (evidence || []).entries()) {
+    if (!raw || typeof raw !== 'object') {
+      skipped.push(skip(null, 'unqualified', '证据必须是对象'));
+      continue;
+    }
+    const id = String(raw.recordId ?? raw.record_id ?? '');
+    const record = byId.get(id);
+    if (!record) { skipped.push(skip(null, 'target-missing', `目标记录不存在: ${id || '(空)'}`)); continue; }
+    const rawKind = String(raw.kind ?? '');
+    const dedupKey = resultKey(raw, id, rawKind);
+    if (seen.has(dedupKey)) { skipped.push(skip(null, 'duplicate', `同一使用结果在本轮重复提交: ${id}（${dedupKey.startsWith('id:') ? `event ${dedupKey.slice(3)}` : '相同声明'}）`)); continue; }
+    seen.add(dedupKey);
+    if (record.status !== 'active') {
+      skipped.push(skip(null, 'unqualified', `目标记录 ${id} 非 active，不计反馈`)); continue;
+    }
+    const version = String(raw.record_version ?? raw.recordVersion ?? record.record_version ?? recordVersion(record));
+    if (version !== (record.record_version || recordVersion(record))) {
+      skipped.push(skip(null, 'paused-conflict', `目标记录 ${id} 版本已变化，须基于现状重新评估`)); continue;
+    }
+    const kind = rawKind;
+    if (!RATE_KINDS.has(kind)) {
+      skipped.push(skip(null, 'unqualified', `证据 kind ${kind || '(空)'} 不构成使用反馈`)); continue;
+    }
+    if (raw.source !== undefined && raw.source !== null && String(raw.source) !== 'automatic'
+      && String(raw.source) !== 'system') {
+      skipped.push(skip(null, 'unqualified', `证据 source ${String(raw.source)} 不属于宿主通道`)); continue;
+    }
+    const hostProvided = raw.hostProvided === undefined ? true : raw.hostProvided === true;
+    const hostConfirmed = raw.host_confirmed === true || raw.hostConfirmed === true;
+    const directCausal = raw.direct_causal === true || raw.directCausal === true;
+    const directAdoption = raw.direct_adoption === true || raw.directAdoption === true
+      || raw.directly_adopted === true || raw.directlyAdopted === true;
+    const directResult = raw.direct_result === true || isPlainObject(raw.direct_result)
+      || raw.directResult === true || isPlainObject(raw.directResult);
+    // 可信门槛（与 recordEvidence 同一规则）：负向须宿主提交且直接因果；
+    // 正向须宿主确认直接采用或直接结果。不满足即「无法直接归因」，
+    // 不投票也不扣分；来源被显式标记为非宿主时正负分均拒绝。
+    let direction = RATE_OPS.get(kind);
+    if (direction === '-1' && (!hostProvided || !directCausal)) direction = null;
+    if (direction === '+1' && (!hostProvided || !(directCausal || (hostConfirmed && (directAdoption || directResult))))) {
+      direction = null;
+    }
+    if (!direction) {
+      skipped.push(skip(null, 'unqualified', `证据 ${id} 缺少可信宿主的直接归因，不计反馈`)); continue;
+    }
+    const outcomeText = isPlainObject(raw.direct_result) || isPlainObject(raw.directResult)
+      ? JSON.stringify(raw.direct_result ?? raw.directResult)
+      : String(raw.observed_at ?? raw.observedAt ?? kind);
+    const eventId = String(raw.event_id ?? raw.eventId ?? `rate-${taskId || 'task'}-${id}-${version.slice(0, 12)}`);
+    items.push({
+      // 键按可核验使用结果区分（复核门禁 08-4）：同记录的独立结果（各自
+      // event_id）各占一条，确认互不遮挡；键尾以 event_id 派生串区分。
+      key: `rate:${id}:${eventId.slice(-12)}`,
+      kind: 'rate',
+      type: record.type,
+      content: null,
+      target: id,
+      target_record_version: version,
+      group: record.group || null,
+      // 依据内嵌宿主结构化观察原文；reason 供勾选界面直接展示。
+      evidence: {
+        reason: `使用反馈：${kind}（${direction === '+1' ? '有效' : '失效'}）`,
+        observation: outcomeText,
+        event_kind: kind,
+        direction,
+        event_id: eventId,
+        task_id: String(taskId || ''),
+      },
+      diff: null,
+      requires_standalone: false,
+      rate: { direction, event_kind: kind },
+    });
+  }
+  return { items, skipped };
+}
+
 /** 只读当前库记录（经 runner 调 CLI inspect，与 beginTask 同一解析路径）。 */
 export function readCurrentRecords({ runCli, projectRoot, node, cliPath }) {
   const result = runCli({ node, cliPath, projectRoot, args: ['inspect'] });
@@ -185,6 +301,9 @@ export function createConfirmHandle(preview) {
 
 /** 重试先查现场：该条目基于当前库记录是否已达目标。 */
 function judgeDone(item, record) {
+  // 反馈条目无「现场已达」判据：幂等由 durable event_id 在写入侧兜底
+  // （appendEventLockedHeld 重复即 duplicate → already-done），不做记录级近似。
+  if (item.kind === 'rate') return false;
   if (item.kind === 'add') {
     return Boolean(record) && record.status === 'active'
       && String(record.content || '').trim() === String(item.content || '').trim();
@@ -195,7 +314,43 @@ function judgeDone(item, record) {
   return false;
 }
 
+/**
+ * 反馈直写（工单 08，复核门禁 08-2）：内部确认通道按 memory.lock→evidence.lock
+ * 锁序取双锁，锁内重读 memory.md 复核目标记录当前版本与条目基准一致后才落账
+ * （appendEvent 在已持锁序内再取 evidence.lock，合法嵌套）；版本漂移抛
+ * PSM_VERSION_CONFLICT，零事件。公共旧 CLI `evidence append`（不带
+ * --expect-version）语义不变，仍按宿主授权独立使用。
+ */
+function cliRateWrite(io, item) {
+  const { root } = memoryPaths(io.projectRoot);
+  const payload = {
+    schema_version: 1,
+    event_id: item.evidence.event_id,
+    record_id: item.target,
+    record_version: item.target_record_version,
+    task_id: item.evidence.task_id,
+    kind: item.evidence.event_kind,
+    source: 'automatic',
+  };
+  const lease = acquireStoreLocksSync(root, { timeoutMs: 15000 });
+  try {
+    // 锁内重读（不是用锁外缓存）：目标必须存在且版本与确认条目基准一致。
+    const memoryFile = memoryPaths(root).memory;
+    const model = parseStore(fs.readFileSync(memoryFile, 'utf8'));
+    const record = (model.records || []).find((r) => String(r.id) === item.target);
+    const currentVersion = record ? recordVersion(record) : null;
+    if (!record || currentVersion !== item.target_record_version) {
+      throw Error(`PSM_VERSION_CONFLICT: 记录 ${item.target} 已并发变更（期望 ${item.target_record_version}，现状 ${currentVersion ?? '不存在'}）；请重新预览确认`);
+    }
+    const result = appendEventLockedHeld(root, payload);
+    return { stdout: JSON.stringify(result), stderr: '', status: 0 };
+  } finally {
+    lease.release();
+  }
+}
+
 function cliWrite(runCli, io, item, envelope = {}) {
+  if (item.kind === 'rate') return cliRateWrite(io, item);
   const base = { node: io.node, cliPath: io.cliPath, projectRoot: io.projectRoot };
   // 工单 09 链接门：Wiki 未完成时的已授权降级——写预览时独立成立的无链接
   // 备用文本；仅 add 类条目降级，修订/失效仍按预览正文（另一路径另行确认）。
@@ -254,6 +409,21 @@ export function applyConfirmedWrites(handle, io, { confirmed = [] } = {}) {
       handle.terminalKeys.add(item.key);
       row(item.key, item.kind, 'refused', '物理删除须独立明确选择'); continue;
     }
+    // 反馈条目写入前复核（§5.6）：目标消失或版本已并发变更时暂停该项，
+    // 附基于现状的重预览重取确认，事件不得写到旧版本上（否则不投影到当前记录）。
+    if (item.kind === 'rate') {
+      try {
+        const record = recordsNow().get(item.target);
+        const currentVersion = record ? (record.record_version || recordVersion(record)) : null;
+        if (!record || currentVersion !== item.target_record_version) {
+          handle.attemptedKeys.add(item.key);
+          row(item.key, item.kind, 'paused-conflict', record
+            ? '目标记录已并发变更，反馈须基于现状重新确认'
+            : '目标记录已不存在，反馈须重新评估');
+          continue;
+        }
+      } catch { /* 现场读不到时按写入侧错误处理 */ }
+    }
     // 重试先查现场（§5.9）：非首次尝试时，先复核该条是否已达目标。
     if (handle.attemptedKeys.has(item.key)) {
       try {
@@ -270,6 +440,17 @@ export function applyConfirmedWrites(handle, io, { confirmed = [] } = {}) {
       const result = cliWrite(io.runCli, io, item, envelope);
       handle.writtenKeys.add(item.key);
       executedKeys.add(item.key);
+      if (item.kind === 'rate') {
+        const staged = safeParse(result.stdout);
+        // 同一次结果不重复计分：durable event_id 已在账本（含此前轮次写入或
+        // `manual-` 授权重提）时如实报 already-done，不报新增成功。
+        if (staged && staged.applied === false && staged.duplicate === true) {
+          row(item.key, item.kind, 'already-done', `反馈事件 ${item.evidence.event_id} 已在证据账本，不重复计分`);
+          continue;
+        }
+        row(item.key, item.kind, 'written', `反馈已计入证据账本（${item.evidence.event_id}）`);
+        continue;
+      }
       const recordId = item.kind === 'add' ? String(result.stdout || '').trim() : item.target;
       row(item.key, item.kind, 'written', item.kind === 'delete' ? '已删除（备份保留于 backups）'
         : item.kind === 'retire' ? '已标记失效，历史保留' : `记录 ${recordId}`);

@@ -71,6 +71,12 @@ function canonicalEvent(event) {
   return JSON.stringify(event);
 }
 
+/** 比对用规范化：observed_at 由宿主生成时省略即补默认，不得把重试变成假冲突（见 appendEvent）。 */
+function comparableEvent(event) {
+  const { observed_at, ...rest } = event;
+  return rest;
+}
+
 function validateProjection(value) {
   if (!isPlainObject(value)) throw Error('projection 必须是对象');
   const keys = Object.keys(value);
@@ -235,6 +241,39 @@ export function appendEvent(projectRoot, input) {
     const events = [...current.events, event];
     return { applied: true, duplicate: false, event, projection: projectEvents(events, event.record_id, event.record_version) };
   });
+}
+
+/**
+ * 在「调用方已按 memory.lock→evidence.lock 持锁」的前提下落账（工单 08 复核
+ * 门禁 08-2 的内部确认通道）。不做任何加锁；校验、幂等与追加语义与 appendEvent
+ * 完全一致（event_id 幂等、observed_at 兼容比对、锁内重读）。公共路径必须继续
+ * 用 appendEvent；只有已持双锁的通道才可调用本函数，否则失去并发保护。
+ */
+export function appendEventLockedHeld(projectRoot, input) {
+  const { ledger } = ledgerPaths(projectRoot);
+  const current = readLedger(projectRoot);
+  const event = {
+    schema_version: LEDGER_VERSION,
+    event_id: input.event_id || defaultEventId(input),
+    record_id: String(input.record_id || input.recordId || ''),
+    record_version: String(input.record_version || input.recordVersion || ''),
+    task_id: String(input.task_id || input.taskId || `manual-${process.pid}`),
+    kind: String(input.kind || ''),
+    observed_at: input.observed_at || input.observedAt || new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
+    source: String(input.source || 'manual'),
+  };
+  if (input.quantity !== undefined) event.quantity = input.quantity;
+  if (input.projection !== undefined) event.projection = input.projection;
+  if (input.lineage !== undefined) event.lineage = input.lineage;
+  validateEvent(event);
+  const existing = current.byId.get(event.event_id);
+  if (existing) {
+    if (canonicalEvent(comparableEvent(existing)) !== canonicalEvent(comparableEvent(event))) throw Error(`event_id 冲突: ${event.event_id}`);
+    return { applied: false, duplicate: true, event: existing, projection: projectEvents(current.events, event.record_id, event.record_version) };
+  }
+  fs.appendFileSync(ledger, `${canonicalEvent(event)}\n`, 'utf8');
+  const events = [...current.events, event];
+  return { applied: true, duplicate: false, event, projection: projectEvents(events, event.record_id, event.record_version) };
 }
 
 export function projectEvents(events, recordId, recordVersion) {
