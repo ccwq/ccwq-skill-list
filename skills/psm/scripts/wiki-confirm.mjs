@@ -70,16 +70,17 @@ export function createWikiConfirmHandle(preview) {
     token,
     items: preview.items.map((item) => ({ ...item, confirm_token: token })),
     writtenKeys: new Set(),
-    attemptedKeys: Set.prototype, // 占位：与 07 同名状态集（见 applyConfirmedWikiWrites 内替换）
+    attemptedKeys: new Set(),
+    // 正文已写、索引未过的条目（partial-failure）：重试只补授权索引，不重写正文。
+    partialKeys: new Set(),
   };
-  // 与 07 对齐的实际可变集合（上面占位立即替换，保持构造简单）。
-  state.attemptedKeys = new Set();
   const byKey = () => new Map(state.items.map((item) => [item.key, item]));
   return {
     get token() { return token; },
     get items() { return state.items; },
     get writtenKeys() { return state.writtenKeys; },
     get attemptedKeys() { return state.attemptedKeys; },
+    get partialKeys() { return state.partialKeys; },
     matches(envelope) {
       return Boolean(envelope)
         && envelope.confirm_token === token
@@ -141,8 +142,31 @@ export async function applyConfirmedWikiWrites(handle, io, { confirmed = [] } = 
     if (!item) { row(envelope.key, 'wiki', 'stale-confirmation', '信封与预览条目字段不一致，须重新预览确认'); continue; }
     if (handle.writtenKeys.has(item.key)) { row(item.key, 'wiki', 'already-done', '本轮已写入，不重复应用'); continue; }
     // 重试先查现场：已达目标（正文+索引校验通过）不重写。
-    if (handle.attemptedKeys.has(item.key)) {
+    if (handle.attemptedKeys.has(item.key) && !handle.partialKeys.has(item.key)) {
       if (await judgeDone(io, item)) { row(item.key, 'wiki', 'already-done', '重试复核：已达目标'); continue; }
+    }
+    // 部分失败（正文已写、索引未过）的原地重试：不重写正文，只补授权索引更新，
+    // 再走同一写后校验；索引仍未过则维持 partial-failure。
+    if (handle.partialKeys.has(item.key)) {
+      handle.attemptedKeys.add(item.key);
+      try {
+        await io.applyWikiPage({ ...item, retryIndexOnly: true });
+        const verify = await io.verifyWikiPage(item);
+        const bodyOk = verify && verify.ok === true && verify.body === true;
+        const indexOk = verify && verify.index === true;
+        if (bodyOk && indexOk) {
+          handle.writtenKeys.add(item.key);
+          handle.partialKeys.delete(item.key);
+          row(item.key, 'wiki', 'written', `索引补写完成并校验通过（正文未重写）：${item.path}`);
+        } else if (bodyOk) {
+          row(item.key, 'wiki', 'partial-failure', '索引补写后校验仍未通过（正文保持已写）；本轮重试只补经复核的已授权索引更新');
+        } else {
+          row(item.key, 'wiki', 'failed', `索引补写后正文校验失败：${verify ? JSON.stringify(verify) : '无校验结果'}`);
+        }
+      } catch (error) {
+        row(item.key, 'wiki', 'partial-failure', `索引补写失败（正文保持已写）：${String((error && error.message) || error)}`);
+      }
+      continue;
     }
     handle.attemptedKeys.add(item.key);
     try {
@@ -152,8 +176,10 @@ export async function applyConfirmedWikiWrites(handle, io, { confirmed = [] } = 
       const indexOk = verify && verify.index === true;
       if (bodyOk && indexOk) {
         handle.writtenKeys.add(item.key);
+        handle.partialKeys.delete(item.key);
         row(item.key, 'wiki', 'written', `页面 ${item.path} 已写入并校验（正文+索引）`);
       } else if (bodyOk && !indexOk) {
+        handle.partialKeys.add(item.key);
         row(item.key, 'wiki', 'partial-failure', '正文已写入但索引校验未通过；本轮重试只补经复核的已授权索引更新');
       } else {
         row(item.key, 'wiki', 'failed', `页面写入校验未通过：${verify ? JSON.stringify(verify) : '无校验结果'}`);
