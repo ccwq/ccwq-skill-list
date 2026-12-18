@@ -50,4 +50,7 @@ export const knownViewerHashes = [
   'cdc43635bbaa01149747f145a0debdf6f0d6e58c3031d07ce6efa8d868a1b7df',
   '0201445aa16e4267179695d28e41467c99eeeb7b5e4ace4740c8c2f9848dcadf',
   '9e2cf0e401e3cfd0c5b9ca445bb3af01d2db6465c7b1ce15380b97c9479a9780',
+  // 工单 08 并入集成树后从合并源码重建的 viewer 产物（appendEventLockedHeld
+  // 内嵌 evidence-ledger；LF 归一哈希）；既有官方哈希零删除。
+  'c22d59bb6d3d6e9f5567368f2e0ae295b0ac94c80d477bec0daa90ba19e16537',
 ];
