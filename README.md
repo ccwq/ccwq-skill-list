@@ -62,7 +62,7 @@ npx -y skills add https://github.com/ccwq/ccwq-skill-list --agent claude-code --
 | `txsum` | 对原文做分层保真总结：候选标题、精炼摘要、扩展摘要、观点与结构化总结 | [速查](#txsum) · [SKILL](skills/txsum/SKILL.md) |
 | `claude-proj-skill-linker` | 把 `.agents/skills` 通过目录链接接入 `.claude/skills`，并整理链接入口 | [速查](#claude-proj-skill-linker) · [SKILL](skills/claude-proj-skill-linker/SKILL.md) |
 | `codex-windows-hooks-fix` | 修复 Windows 上 Codex hooks 的命令入口、包装器与 JSON 输出 | [速查](#codex-windows-hooks-fix) · [README](skills/codex-windows-hooks-fix/README.md) |
-| `debug-instrumentation` | 添加、采集和分析可清理的 token 化调试日志埋点 | [速查](#debug-instrumentation) · [SKILL](skills/debug-instrumentation/SKILL.md) |
+| `debug-by-trace-piont` | 添加、采集和分析可清理的 token 化调试日志埋点 | [速查](#debug-by-trace-piont) · [SKILL](skills/debug-by-trace-piont/SKILL.md) |
 | `deep-investigation` | 对公共事件、组织、人物或商业议题做可追溯的深度调查复盘 | [速查](#deep-investigation) · [SKILL](skills/deep-investigation/SKILL.md) |
 | `dockerhub-mirror` | 诊断 Docker Hub 拉取卡顿，探测、评分并管理镜像候选 | [速查](#dockerhub-mirror) · [README](skills/dockerhub-mirror/README.md) |
 | `engineering-method-selector` | 按工程阶段、产物、质量属性和风险推荐可验证的方法论组合 | [速查](#engineering-method-selector) · [SKILL](skills/engineering-method-selector/SKILL.md) |
@@ -386,18 +386,18 @@ $codex-windows-hooks-fix codex 在 Windows 启动时报 SessionStart/UserPromptS
 
 ---
 
-### debug-instrumentation
+### debug-by-trace-piont
 
 为调试问题生成、采集和分析带统一 token 的临时日志埋点，完成后按确认流程清理。
 
 ```text
-$debug-instrumentation 这个异步 bug 偶发，帮我在 submitOrder 和 refreshStatus 加日志追踪
-$debug-instrumentation 我已经加了一些 log，日志在 E:\logs\worker.log，帮我看看 [DBG_worker-retry 前缀的输出
+$debug-by-trace-piont 这个异步 bug 偶发，帮我在 submitOrder 和 refreshStatus 加日志追踪
+$debug-by-trace-piont 我已经加了一些 log，日志在 E:\logs\worker.log，帮我看看 [DBG_worker-retry 前缀的输出
 ```
 
 日志统一以 `[DBG_<语义标签>_<4位随机字符>]` 开头。新建前会检索历史 `[DBG_]`，命中后可选择清理后新增、沿用现有或仅新增；多标签在写入前一次确认。分析结束后默认先询问是否清理，展示 diff 后再等待最终确认。
 
-详情见 [SKILL.md](skills/debug-instrumentation/SKILL.md)。
+详情见 [SKILL.md](skills/debug-by-trace-piont/SKILL.md)。
 
 ---
 

@@ -25,7 +25,7 @@
 11. [joint-debugging：联合调试](#joint-debugging)
 12. [network-debug：网络诊断](#network-debug)
 13. [handoff-portable：便携交接](#handoff-portable)
-14. [debug-instrumentation：可控调试埋点](#debug-instrumentation)
+14. [debug-by-trace-piont：可控调试埋点](#debug-by-trace-piont)
 15. [ntl-script-descriptions：脚本中文说明](#ntl-script-descriptions)
 16. [claude-proj-skill-linker：项目 Skill 链接](#claude-proj-skill-linker)
 17. [deep-investigation：深度调查](#deep-investigation)
@@ -235,19 +235,19 @@ debug_report：SUMMARY含run_id、probe_id、environment、collection_status=ok|
 
 本节保留真实操作与联网取证的目标，不改成纯咨询。请先核对各项能力要求；无工具、材料、配套脚本或所需授权时，报告阻碍与未验证范围，不冒称完成。来源均为本仓库对应 Skill 定义，提示词不是其配套执行器的替代实现。
 
-## debug-instrumentation
+## debug-by-trace-piont
 
-用途：以假设驱动源码埋点、日志采集、证据分析与可控清理。来源：[SKILL.md](skills/debug-instrumentation/SKILL.md)。
+用途：以假设驱动源码埋点、日志采集、证据分析与可控清理。来源：[SKILL.md](skills/debug-by-trace-piont/SKILL.md)。
 
 能力要求：源码检索、文件修改、日志采集及语法或项目检查；可分析用户提供的日志，但不因此声称已写入或清理源码。无需源 Skill 专用 CLI。
 
 ```xml
-<agent-skill:debug-instrumentation>
+<agent-skill:debug-by-trace-piont>
 以假设驱动调试埋点、采集、归因、清理；先读相关代码、调用链及日志，择最可疑路径少量埋点，遵项目日志级别、参数与脱敏规范。每条首项为纯文本 token：[DBG_<label>_<suffix>]；label 为3–15字符 kebab-case，仅小写字母与连字符；suffix 为4位小写字母或数字，生成代码时选定，勿在业务代码中随机生成。同轮同目的共用完整 token；新假设或独立模块另建批次。
 新建前若可检索工作区，以固定字符串搜 [DBG_ 及候选 [DBG_<label>_，排除 .git 与依赖目录；有历史则列完整 token、位置及可判断用途，写入前请用户择清理后新增、沿用现有或仅新增，建议沿用；只沿用明确选定且语义相符者，仅新增须不同 suffix。清理后新增须先完成清理双确认。写前列本轮 token、用途、位置及假设；历史处理与多标签清单合并一次确认；无历史且单标签，获修改授权后可直接执行。完成后报位置与复现法。
 接收粘贴或文件日志，以完整 token 或标签前缀固定字符串过滤；记录来源、时间顺序及缺失段。区分日志事实、推断与结论；证据足则报原因、影响路径和修复方向；不足则至多提两个可证伪假设，说明追加位置、字段及区分理由，以新 token 追加前待用户决定。环境不可及则索日志或授权，勿称预期为实证。
 每轮分析后问本批次保留或清理；用户选清理后，以完整 token 定位，仅为该 token 对应源码埋点生成删除 diff，展示后再待最终确认；确认后删除、查语法或项目检查并重搜 token；日志、文档及其他批次不动。跨会话可凭用户提供的完整 token 操作。各阶段报批次、证据、归因及清理状态。
-</agent-skill:debug-instrumentation>
+</agent-skill:debug-by-trace-piont>
 ```
 
 ## ntl-script-descriptions
@@ -505,5 +505,6 @@ content
 | `rd-mode` | 依赖特定 host/server 映射、初始化配置和浏览器封装。 |
 | `subagent-router` | 依赖宿主原生派生能力、实时模型信息和委派协议。 |
 | `website-state-sync-agent` | 依赖 CDP、加密状态包及 Cookie/Storage 写入与回读。 |
+| `whoami` | 依赖宿主当前任务的实时进度、验收证据与会话状态。 |
 
 范围说明：本表只统计本仓库正式维护的 `skills/*/SKILL.md`，不包含前文的第三方增补与待补全项。历史工作树、安装副本和评估快照不重复计算；外部嵌套 SkillOpt 仓库中的 `skillopt-sleep` 不在正式索引范围，其主干也依赖本地历史采集、离线重放与采纳流程，本次不转换。

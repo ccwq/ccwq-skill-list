@@ -65,7 +65,7 @@
 | ntl-script-descriptions | [ntl-script-descriptions](docs/changelog/11d6aea.md#ntl-script-descriptions) |
 | gemin-mirror | [gemin-mirror](docs/changelog/5c8f9ca.md#gemin-mirror) |
 | npm-license-declaration | [npm-license-declaration](docs/changelog/78c4fdd.md#npm-license-declaration) |
-| debug-instrumentation | [debug-instrumentation](docs/changelog/e621bad.md#debug-instrumentation) |
+| debug-by-trace-piont | [debug-by-trace-piont](docs/changelog/e621bad.md#debug-by-trace-piont) |
 | psm | [psm](docs/changelog/7fcc8bf.md#psm) |
 | pro-grilling | [pro-grilling](docs/changelog/d1c55c1.md#pro-grilling) |
 | aria-filedown | [aria-filedown](docs/changelog/05df0f6.md#aria-filedown) |

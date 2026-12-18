@@ -16,10 +16,10 @@
       "sourceType": "local",
       "computedHash": "1d1d2392cf882c86368317b6d60137e8908e1d086a214c30003030c6ab8715dd"
     },
-    "debug-instrumentation": {
+    "debug-by-trace-piont": {
       "source": ".",
       "sourceType": "local",
-      "computedHash": "8d786eddb6a8f51053883bac9ded67e7085d7a6a8528abc6aec9f9d647789364"
+      "computedHash": "811b28120d4f58936b9b6c14b43c44c431a8ebe29606e4aa86c9f823b510d518"
     },
     "dockerhub-mirror": {
       "source": ".",

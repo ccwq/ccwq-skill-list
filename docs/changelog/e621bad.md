@@ -7,9 +7,11 @@
 
 批次成员固定；后续变化持续记录在本文件对应 Skill 下，不因调整提交新建该 Skill 的批次。
 
-## debug-instrumentation
+## debug-by-trace-piont
 
-当前说明：[SKILL](../../skills/debug-instrumentation/SKILL.md)。
+当前说明：[SKILL](../../skills/debug-by-trace-piont/SKILL.md)。
+
+- **2026-12-18**：由 `debug-instrumentation` 更名为 `debug-by-trace-piont`，调试流程不变。
 
 ### 首次引入
 

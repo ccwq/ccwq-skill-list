@@ -7,7 +7,7 @@
   },
   "skills": [
     "./skills/chatgpt-web-skill",
-    "./skills/debug-instrumentation",
+    "./skills/debug-by-trace-piont",
     "./skills/dockerhub-mirror",
     "./skills/git-up",
     "./skills/joint-debugging",

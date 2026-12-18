@@ -69,8 +69,8 @@
       "category": "compliance"
     },
     {
-      "name": "debug-instrumentation",
-      "source": "./skills/debug-instrumentation",
+      "name": "debug-by-trace-piont",
+      "source": "./skills/debug-by-trace-piont",
       "description": "为调试新增和分析带统一 token 的日志埋点，按埋点、采集、假设归因与询问式清理闭环执行",
       "version": "1.0.0",
       "category": "devtools"

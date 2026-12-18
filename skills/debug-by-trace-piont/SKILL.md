@@ -1,12 +1,12 @@
 ---
-name: debug-instrumentation
+name: debug-by-trace-piont
 description: 调试埋点闭环。用户明确要求新增用于调试的日志、log、console.log、print 或埋点，或分析已加入的调试日志输出时使用；统一可搜索 token，并按埋点、采集、假设归因、询问清理推进。
 disable-model-invocation: true
 metadata:
   version: "1.0.0"
 ---
 
-# Debug Instrumentation（埋点调试）
+# Debug by Trace Point（埋点调试）
 
 用假设驱动的闭环把一次排查变成可搜索、可验证、可清理的证据链：先在最可疑路径放置少量埋点，再采集证据、归因，并由用户决定何时清理。
 
