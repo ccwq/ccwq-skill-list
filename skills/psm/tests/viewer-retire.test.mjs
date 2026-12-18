@@ -133,12 +133,14 @@ test('viewer staging entry is retired', async (t) => {
     } finally { await viewer.stop(); }
   });
 
-  await t.test('快照 cache 节保留只读复核：pending 分组与 stale 派生不变', async () => {
+    await t.test('默认快照不读旧候选：cache 节恒空，点名复核走显式 CLI', async () => {
     /**
      * Given：一条 add 候选 + 一条已失效（目标被改）的 update 候选
-     * When：GET /api/snapshot
-     * Then：cache 节 count=2，new 与 stale 分组形状不变（冻结 schema），current 为现状
-     * 背景：spec §6.5 只读复核入口必须继续可用，退役只删写路径
+     * When：GET /api/snapshot；随后 CLI cache list / cache show
+     * Then：快照 cache 节恒 {count:0, groups:[]}（spec §6.5 默认不读旧候选）；
+     *       CLI 只读复核返回 count=2 与 stale 派生；退役 POST 仍 410
+     * 背景：合入阻断1——查看器页面每次加载都请求 snapshot，快照读候选等于
+     *       未经点名的复核；点名复核的呈现面是显式 CLI
      */
     const root = project(store('0002') + record('0001', '复核基准正文'));
     seedCandidate(root, { type: 'add', payload: { content: '新候选待复核', record_type: 'fact', group: null } });
@@ -154,8 +156,11 @@ test('viewer staging entry is retired', async (t) => {
     const viewer = await startViewer(root);
     try {
       const snap = await snapshot(viewer);
-      assert.equal(snap.cache.count, 2);
-      const kinds = Object.groupBy(snap.cache.groups, (g) => g.kind);
+      assert.deepEqual(snap.cache, { count: 0, groups: [] }, '默认快照不呈现旧候选');
+      // 点名复核走显式 CLI：count 与 stale 派生照旧
+      const listed = JSON.parse(runCli(root, 'cache', 'list'));
+      assert.equal(listed.count, 2);
+      const kinds = Object.groupBy(listed.groups, (g) => g.kind);
       assert.deepEqual(Object.keys(kinds).sort(), ['new', 'stale']);
       assert.equal(kinds.stale[0].current.exists, true);
       assert.equal(kinds.stale[0].current.content, '外部改动后的现状');

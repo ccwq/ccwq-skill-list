@@ -275,9 +275,15 @@ export function runSetup({ projectRoot, lockFiles = [], confirmed = false, appro
         return { ok: false, applied, pending: [], errors, stages };
       }
     }
-    // 旧名替换（工单10）：到这一步意味着用户已看过替换差异并批准（blocked 计划
-    // 不可能走到 confirmed 执行——批准绑定会把展示态原样带回），放行 replace 写入。
-    if (plan.blocked && plan.rootRule.action !== 'replace') {
+    // 旧名替换（工单10）：blocked 只豁免旧名根规则自身的等待确认——replace
+    // 是用户看过差异并批准的动作。其余阻断来源（坏库 diagnose-only、不明半成品、
+    // 包含性/路径门禁失败、冲突规则）一律照常拦截，不被 replace 连带放行。
+    const rootRuleConfirmationOnly = plan.blocked
+      && plan.rootRule.action === 'replace'
+      && plan.library.action !== 'diagnose-only'
+      && (plan.containment || []).length === 0
+      && plan.rootRule.state === 'old-name';
+    if (plan.blocked && !rootRuleConfirmationOnly) {
       errors.push('预检判定阻断（库只诊断、包含性失败或根规则冲突），未执行任何写入');
       return { ok: false, applied, pending: [], errors, stages };
     }

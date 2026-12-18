@@ -540,7 +540,16 @@ function cliAdd(root, content) {
  *       组对象含冻结 schema 全部字段；store_revision 不受 cache 影响
  * 防回归：分组规则与 CLI cacheList 漂移，或 03 页面拿不到 current 对照
  */
-test('snapshot cache section groups new/target/stale with current snapshot', async () => {
+test('snapshot cache section stays empty; CLI review surfaces the candidates', async () => {
+  /**
+   * Given：cache 里有一条 add 候选与同目标记录的两条 update 候选；目标正文在暂存后被改
+   * When：读取快照 cache 节；再用 CLI cache list 点名复核
+   * Then：快照 cache 节恒 {count:0, groups:[]}（工单10 合入阻断1，spec §6.5 默认
+   *       不读旧候选）；CLI 复核返回 new/stale 分组、stale 组 conflict=true、
+   *       current 为外部新正文；store_revision 不受 cache 影响
+   * 防回归：快照读旧候选等于未经点名的复核；CLI 复核呈现面（分组规则与
+   *         CLI cacheList 一致）被快照改动连带破坏
+   */
   const root = project(store('0002') + record('0001', '原文正文'));
   seedCandidate(root, { type: 'add', payload: { content: '全新候选记录', record_type: 'fact', group: null } });
   seedCandidate(root, {
@@ -562,33 +571,27 @@ test('snapshot cache section groups new/target/stale with current snapshot', asy
   const viewer = await startViewer(root);
   try {
     const snap = await snapshot(viewer);
-    assert.equal(snap.cache.count, 3);
-    const kinds = Object.groupBy(snap.cache.groups, (g) => g.kind);
-    // 同目标 update 成组时 conflict=true（组内多修订），失效后并入 stale 组
+    assert.deepEqual(snap.cache, { count: 0, groups: [] }, '默认快照不呈现旧候选');
+    // 点名复核走显式 CLI：分组、失效派生与现状对照照旧
+    const listed = JSON.parse(runCli(root, 'cache', 'list'));
+    assert.equal(listed.count, 3);
+    const kinds = Object.groupBy(listed.groups, (g) => g.kind);
     assert.deepEqual(Object.keys(kinds).sort(), ['new', 'stale']);
-    assert.equal(kinds.new.length, 1);
-    assert.equal(kinds.stale.length, 1);
     const staleGroup = kinds.stale[0];
     assert.equal(staleGroup.key, 'stale:0001');
     assert.equal(staleGroup.stale, true);
     assert.equal(staleGroup.count, 2);
     assert.equal(staleGroup.conflict, true);
     assert.ok(staleGroup.entries.every((entry) => entry.stale === true));
-    // current 是失效后的新正文（外部 update 已落盘）
     assert.equal(staleGroup.current.exists, true);
     assert.equal(staleGroup.current.content, '外部新正文');
     assert.equal(typeof staleGroup.current.record_version, 'string');
     assert.equal(staleGroup.current.type, 'fact');
-    // new 组：key/refid/current 按冻结 schema
     const newGroup = kinds.new[0];
     assert.match(newGroup.key, /^new:[a-f0-9]{32}$/);
     assert.equal(newGroup.refid, null);
-    assert.equal(newGroup.stale, false);
     assert.equal(newGroup.conflict, false);
-    assert.equal(newGroup.count, 1);
-    assert.equal(newGroup.current, null);
     assert.equal(newGroup.entries[0].payload.content, '全新候选记录');
-    assert.equal(newGroup.entries[0].stale, false);
   } finally { await viewer.stop(); }
 });
 
@@ -664,13 +667,13 @@ test('apply update route is retired: rewrite and multiline requests all 410', as
  * Then：409 且 message 含原基准 vs 现状；条目保持 pending（快照仍见）
  * 防回归：失效候选直接覆盖用户已改过的正文
  */
-test('stale candidate stays visible read-only; apply is retired with 410', async () => {
+test('stale candidate reviewable via CLI; snapshot stays empty; apply 410', async () => {
   /**
    * Given：一条失效（目标被外部改）的修改候选
-   * When：读快照；POST apply
-   * Then：快照仍以 stale 组如实呈现（原基准 vs 现状对照保留）；POST 得 410，
-   *       条目保持 pending
-   * 防回归：退役顺手删掉只读复核的失效对照（spec §6.5 重新生成差异）
+   * When：读快照；POST apply；CLI cache list
+   * Then：快照 cache 节恒空；POST 得 410；CLI 复核仍以 stale 组如实呈现
+   *       （原基准 vs 现状对照保留，spec §6.5 重新生成差异）
+   * 防回归：退役顺手删掉 CLI 复核的失效对照，或快照重新开始读候选
    */
   const root = project(store('0002') + record('0001', '基准正文'));
   const added = seedCandidate(root, {
@@ -687,10 +690,12 @@ test('stale candidate stays visible read-only; apply is retired with 410', async
     const r = await api(viewer, `/api/cache/${added.event_id}/apply`, { method: 'POST', body: { store_revision: rev } });
     assert.equal(r.status, 410);
     assert.equal(r.body.error, 'STAGING_RETIRED');
-    // 只读复核保留：快照里仍能看到失效对照
     const snap = await snapshot(viewer);
-    assert.equal(snap.cache.count, 1);
-    assert.equal(snap.cache.groups[0].kind, 'stale');
+    assert.deepEqual(snap.cache, { count: 0, groups: [] });
+    const listed = JSON.parse(runCli(root, 'cache', 'list'));
+    assert.equal(listed.count, 1);
+    assert.equal(listed.groups[0].kind, 'stale');
+    assert.equal(listed.groups[0].current.content, '外部改动后的现状');
   } finally { await viewer.stop(); }
 });
 

@@ -110,13 +110,24 @@ function probeLibrary(projectRoot, runCli) {
  * - cache 损坏（解析失败）或正式库不可读 → independence/count 为 null（unknown
  *   不猜），只报位置与原因；报告性质，不作为阻断条件。
  */
-function inspectLegacyCandidates(projectRoot) {
+function inspectLegacyCandidates(projectRoot, libraryState = 'valid') {
   const base = libraryBase(projectRoot);
   const file = path.join(base, 'cache.jsonl');
   const report = { independent: null, count: null, file, reason: null };
+  // 未审诊断以可信 valid 库为前提（合入阻断2）：坏库、半初始化等不可安全使用
+  // 的库上不读候选，只报位置；探测异常同样不读。
+  if (libraryState !== 'valid') {
+    return { ...report, reason: `库状态为 ${libraryState}，不可安全读取旧候选；只报位置不报数量` };
+  }
   let raw = null;
   try {
-    raw = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+    const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+    // 候选文件必须落在所选库内的普通文件：链接（含指向库内者）与非常规文件
+    // 一律拒绝读取——不跟随、不解析，只报位置。
+    if (stat && !stat.isFile()) {
+      return { ...report, reason: '旧候选文件不是普通文件（符号链接或非常规），拒绝读取；只报位置不报数量' };
+    }
+    raw = stat ? fs.readFileSync(file, 'utf8') : '';
   } catch (error) {
     return { ...report, reason: `旧候选文件不可读取：${error.message}` };
   }
@@ -165,13 +176,17 @@ function inspectRootRule(projectRoot) {
 
 /**
  * 其他位置的旧名引用只报告不代改（工单10，spec §6.2）。
- * 扫描范围：项目内文本文件（跳过所选库目录、.git、node_modules 与二进制黑名单
- * 后缀），命中旧名 `project-self-memory` 即记录路径；内容不读入计划，只报位置。
- * 根 AGENTS.md 不在此列：它走 rootRule 的替换差异，确认才改。
+ * 扫描范围：项目内文本文件。跳过：两个数据槽（所选库目录与另一槽 .psm/）、
+ * 根 AGENTS.md（走 rootRule 的替换差异，确认才改）、.git、node_modules 与
+ * 二进制黑名单后缀。命中旧名 `project-self-memory` 即记录路径；内容不读入
+ * 计划，只报位置。其他项目规则/文档/脚本里的旧名引用保留报告。
  */
 function inspectOldNameReferences(projectRoot) {
   const base = libraryBase(projectRoot);
-  const skipDirs = new Set(['.git', 'node_modules', path.basename(base)]);
+  // 两个数据槽都跳（合入阻断3）：库内数据不是「仍生效的旧名引用」，另一槽
+  // 未被选址选中时同样只报告数据目录本身（§2.1），不逐文件列举。
+  const skipDirs = new Set(['.git', 'node_modules', path.basename(base), '.psm']);
+  const skipFiles = new Set([path.join(projectRoot, 'AGENTS.md')]);
   const binarySuffix = /\.(png|jpe?g|gif|ico|zip|gz|tgz|7z|exe|dll|pdf|woff2?|ttf|eot|mp[34]|webm|lock|bin)$/i;
   const hits = [];
   const walk = (dir, depth) => {
@@ -185,7 +200,7 @@ function inspectOldNameReferences(projectRoot) {
         if (!skipDirs.has(entry.name)) walk(full, depth + 1);
         continue;
       }
-      if (!entry.isFile() || binarySuffix.test(entry.name)) continue;
+      if (!entry.isFile() || binarySuffix.test(entry.name) || skipFiles.has(full)) continue;
       let text = null;
       try { text = fs.readFileSync(full, 'utf8'); } catch { continue; }
       if (typeof text === 'string' && text.includes('project-self-memory')) hits.push({ path: full });
@@ -284,7 +299,7 @@ export function planSetup({ projectRoot, lockFiles = [], runCli = defaultRunCli 
     install: null,
     // 旧候选报告（工单10）：接入提示未审数量和位置；不以清空为接入条件，
     // 不自动召回、批准、删除或改写旧候选文件，不迁移数据目录。
-    legacyCandidates: inspectLegacyCandidates(projectRoot),
+    legacyCandidates: inspectLegacyCandidates(projectRoot, library.state),
     // 其他位置旧名引用（工单10，spec §6.2）：只报告位置，不代改。
     oldNameReferences: inspectOldNameReferences(projectRoot),
     library: {

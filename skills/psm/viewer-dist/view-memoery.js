@@ -1405,46 +1405,14 @@ function createViewerServer(deps) {
   }
 
   /**
-   * 快照 cache 节（冻结 schema，工单 02-A）：pending 条目经读时失效派生后按
-   * 既有 groupEntries 规则分组，每组附目标记录现状 current。cache 文件缺失
-   * 视为空；store 不可读时 versions 传 null，stale 全部为 null（未知不猜）。
-   * cache 模块缺失或 cache.jsonl 损坏时降级为空节并记诊断，不阻断整个快照。
+   * 快照 cache 节恒空（工单10 合入阻断1，spec §6.5）：「用户点名才只读复核旧
+   * 候选」是默认口径——查看器页面每次加载都会请求 snapshot，若快照读取旧候选
+   * 就等于未经点名的复核。因此这里不读 cache.jsonl、不呈现任何候选；点名复核
+   * 走显式 CLI `cache list` / `cache show`。cache 节保留恒空形状，页面契约不变。
    */
   function buildCacheSection(model, diagnostics) {
-    if (!cache) return { count: 0, groups: [] };
-    let scoped = [];
-    try {
-      scoped = cache.readCache(projectRoot, baseOpt).filter((entry) => entry.status === 'pending');
-    } catch (error) {
-      diagnostics.push({ kind: 'cache', message: error.message, impact: 'warning' });
-      return { count: 0, groups: [] };
-    }
-    // 版本对照用快照已解析的记忆库模型；store 不可读（model=null）时传 null，
-    // deriveStale 全部 stale:null，不猜。
-    const versions = model ? new Map(model.records.map((record) => [record.id, ledger.recordVersion(record)])) : null;
-    const derived = cache.deriveStale(scoped, versions);
-    const groups = cache.groupEntries(derived).map((group) => ({
-      ...group,
-      // 对齐 CLI cacheList（memory.mjs cacheTargetSnapshot）：目标记录不存在
-      // 时 exists:false，各字段为 null。
-      // 冻结 schema：add 组（refid=null）current 为 null；有 refid 但模型里
-      // 查不到（或模型不可用）→ exists:false、各字段 null。
-      current: group.refid === null
-        ? null
-        : (model ? cacheTargetCurrent(model, group.refid) : { exists: false, record_version: null, content: null, type: null }),
-    }));
-    return { count: scoped.length, groups };
-  }
-
-  function cacheTargetCurrent(model, refid) {
-    const record = model.records.find((item) => item.id === refid);
-    if (!record) return { exists: false, record_version: null, content: null, type: null };
-    return {
-      exists: true,
-      record_version: ledger.recordVersion(record),
-      content: String(record.content || ''),
-      type: record.type,
-    };
+    void model; void diagnostics;
+    return { count: 0, groups: [] };
   }
 
   function hostOk(req) {
