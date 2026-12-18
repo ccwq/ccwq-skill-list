@@ -410,7 +410,11 @@ export class MemorySession {
     if (suppliedTaskId !== undefined && String(suppliedTaskId) !== this.taskId) return false;
     const taskId = String(this.taskId || '');
     if (!taskId) return false;
-    if (kind === 'applied_failure' && evidence.direct_causal !== true && evidence.directCausal !== true) kind = 'review_candidate';
+    if (kind === 'applied_failure' && (!hostProvided || evidence.direct_causal !== true && evidence.directCausal !== true)) {
+      // 负向同样须可信宿主且直接因果：来源被显式标记为非宿主时正负分均拒绝
+      // （复核门禁 08-3），与 planRatePreview 同一规则。
+      kind = 'review_candidate';
+    }
     if ((kind === 'applied_success' || kind === 'still_valid')
       && (!hostProvided || !hasDirectHostOutcome(evidence))) kind = 'review_candidate';
     const event = {

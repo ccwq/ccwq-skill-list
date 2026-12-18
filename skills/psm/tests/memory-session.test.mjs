@@ -564,7 +564,8 @@ test('rate write failures are reported, save confirmation unaffected', async () 
 
   const statuses = Object.fromEntries(applied.items.map((row) => [row.key, row.status]));
   assert.equal(statuses['add:1'], 'written', '内容确认不受反馈失败影响');
-  assert.equal(statuses['rate:0001'], 'failed', `反馈写入失败应如实上报：${JSON.stringify(applied.items)}`);
+  const rateRowPartial = applied.items.find((row) => row.kind === 'rate' && row.key.startsWith('rate:0001:'));
+  assert.equal(rateRowPartial.status, 'failed', `反馈写入失败应如实上报：${JSON.stringify(applied.items)}`);
   assert.equal(JSON.parse(run(root, 'evidence', 'inspect')).events.length, before,
     '冲突的反馈不得追加自动事件（不重复计分）');
   assert.match(fs.readFileSync(memory(root), 'utf8'), /会成功/, '内容确认照常写入');

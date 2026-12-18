@@ -63,8 +63,13 @@ const eligible = (content) => ({
   evidence: { reason: '任务实测结论', observation: content },
 });
 
-const envelopeFor = (end, key) => (end.ratePreview.items || []).find((item) => item.key === key)
-  || (end.savePreview ? end.savePreview.items.find((item) => item.key === key) : undefined);
+const envelopeFor = (end, key) => {
+  const pool = [...(end.ratePreview ? end.ratePreview.items : []), ...(end.savePreview ? end.savePreview.items : [])];
+  return pool.find((item) => item.key === key)
+    // rate 键含 event_id 尾段（复核 08-4 按结果去重）；`rate:<id>` 前缀即定位唯一条目。
+    || pool.find((item) => item.key.startsWith(`${key}:`));
+};
+const rateRow = (applied, id) => applied.items.find((row) => row.kind === 'rate' && row.key.startsWith(`rate:${id}:`));
 
 /**
  * Given：有效库，auto_save=false、auto_rate=true（--no-save 不关反馈）
@@ -129,7 +134,7 @@ test('confirmed rate item appends a durable evidence event', async () => {
 
   const applied = await session.applyConfirmations([envelopeFor(end, 'rate:0001')]);
 
-  const row = applied.items.find((r) => r.key === 'rate:0001');
+  const row = rateRow(applied, '0001');
   assert.equal(row.status, 'written', `确认反馈应写入账本：${JSON.stringify(applied.items)}`);
   const events = JSON.parse(run(root, 'evidence', 'inspect')).events;
   assert.equal(events.length, 1, '应恰好新增一条证据事件');
@@ -168,14 +173,14 @@ test('duplicate exact event is idempotent in the ledger', async () => {
   }];
   const firstEnd = await first.endTask({ evidence });
   const firstApplied = await first.applyConfirmations([envelopeFor(firstEnd, 'rate:0001')]);
-  assert.equal(firstApplied.items[0].status, 'written');
+  assert.equal(rateRow(firstApplied, '0001').status, 'written');
   assert.equal(JSON.parse(run(root, 'evidence', 'inspect')).events.length, 1);
 
   const second = new MemorySession({ projectRoot: root, agent: null });
   await second.beginTask({ task_id: 'rate-task-03', query: 'RATE_DUP_SENTINEL' });
   const secondEnd = await second.endTask({ evidence });
   const secondApplied = await second.applyConfirmations([envelopeFor(secondEnd, 'rate:0001')]);
-  assert.equal(secondApplied.items[0].status, 'already-done', `重复事件应报 already-done：${JSON.stringify(secondApplied.items)}`);
+  assert.equal(rateRow(secondApplied, '0001').status, 'already-done', `重复事件应报 already-done：${JSON.stringify(secondApplied.items)}`);
   assert.equal(JSON.parse(run(root, 'evidence', 'inspect')).events.length, 1, '账本不重复计分');
   assert.equal(secondApplied.counts.failed, 0);
 });
@@ -211,9 +216,9 @@ test('concurrent record change pauses the rate item and siblings continue', asyn
   const applied = await session.applyConfirmations([
     envelopeFor(end, 'add:1'), envelopeFor(end, 'rate:0001'),
   ]);
-  const statuses = Object.fromEntries(applied.items.map((r) => [r.key, r.status]));
-  assert.equal(statuses['rate:0001'], 'paused-conflict', `并发变更的反馈应暂停：${JSON.stringify(applied.items)}`);
-  assert.equal(statuses['add:1'], 'written', '独立新增应继续');
+  const rateRowRace = rateRow(applied, '0001');
+  assert.equal(rateRowRace.status, 'paused-conflict', `并发变更的反馈应暂停：${JSON.stringify(applied.items)}`);
+  assert.equal(applied.items.find((r) => r.key === 'add:1').status, 'written', '独立新增应继续');
   assert.equal(JSON.parse(run(root, 'evidence', 'inspect')).events.length, 0, '旧版本上不得写入事件');
   assert.ok(applied.rePreview, '冲突反馈应附现状说明');
   // 复核红线：旧证据不得向并发后的新版本重绑——重预览不返回可执行反馈条目。
@@ -224,7 +229,7 @@ test('concurrent record change pauses the rate item and siblings continue', asyn
 
   // 即使强行再次勾选旧信封（任何途径），账本仍须保持 0——旧内容不再有可执行评分项。
   const second = await session.applyConfirmations([envelopeFor(end, 'rate:0001')]);
-  assert.notEqual(second.items[0].status, 'written', '旧信封不得在新版本上落账');
+  assert.notEqual(rateRow(second, '0001').status, 'written', '旧信封不得在新版本上落账');
   assert.equal(JSON.parse(run(root, 'evidence', 'inspect')).events.length, 0,
     '漂移后账本必须保持 0，直至有实际绑定新版的可信证据');
 });
@@ -267,7 +272,7 @@ test('in-lock version gate rejects a drifted rate write with zero ledger events'
   };
 
   const applied = await session.applyConfirmations([envelopeFor(end, 'rate:0001')]);
-  const row = applied.items.find((r) => r.key === 'rate:0001');
+  const row = rateRow(applied, '0001');
   assert.equal(row.status, 'paused-conflict', `锁内版本复核应拦截漂移写入：${JSON.stringify(applied.items)}`);
   assert.equal(JSON.parse(run(root, 'evidence', 'inspect')).events.length, 0, '漂移写入零事件落账');
 
@@ -278,6 +283,78 @@ test('in-lock version gate rejects a drifted rate write with zero ledger events'
     task_id: 'manual-public-08h8', kind: 'human_positive', source: 'manual',
   }));
   assert.match(publicAppend, /"applied":\s*true/, '公共 evidence append 不受内部确认通道影响');
+});
+
+/**
+ * Given：auto_rate 开启，同批两条负向证据——来源被显式标记为非宿主
+ *       （hostProvided:false + direct_causal:true），与可信宿主提交的
+ *       合格负向（hostProvided:true + direct_causal:true，各自独立记录）
+ * When：endTask 聚合反馈
+ * Then：非宿主来源的负向进 skipped（正负分均拒绝）；可信宿主的负向照常出
+ *       反馈条目（direction -1），不被前面的无效证据遮挡
+ * 防回归：负向分支只查直接因果漏核实宿主来源，非宿主判定被计为 -1
+ */
+test('negative evidence from a non-host source is refused while host negative persists', async () => {
+  const root = temp();
+  init(root, { auto_load: 'true', auto_save: 'false', auto_rate: 'true' });
+  addRecord(root, 'RATE_NEG_HOST_A_08i9');
+  addRecord(root, 'RATE_NEG_HOST_B_08i9');
+  const session = new MemorySession({ projectRoot: root, agent: null });
+  await session.beginTask({ task_id: 'rate-task-09', query: 'RATE_NEG_HOST' });
+  const loadedA = session.loadedRecords.get('0001');
+  const loadedB = session.loadedRecords.get('0002');
+  assert.ok(loadedA && loadedB, '夹具两条记录均应被加载');
+
+  const end = await session.endTask({ evidence: [
+    { recordId: '0001', record_version: loadedA.record_version, task_id: 'rate-task-09',
+      kind: 'applied_failure', source: 'automatic', direct_causal: true, hostProvided: false },
+    { recordId: '0002', record_version: loadedB.record_version, task_id: 'rate-task-09',
+      kind: 'applied_failure', source: 'automatic', direct_causal: true, hostProvided: true },
+  ] });
+
+  assert.equal(end.ratePreview.items.length, 1, `只有可信宿主的负向应出条目：${JSON.stringify(end.ratePreview)}`);
+  const item = end.ratePreview.items[0];
+  assert.equal(item.target, '0002');
+  assert.equal(item.rate.direction, '-1', '可信宿主的合格负向应保持 -1 方向');
+  assert.ok(end.ratePreview.skipped.some((s) => s.detail && s.detail.includes('0001')),
+    '非宿主负向应进 skipped 并说明原因');
+});
+
+/**
+ * Given：同一记录在本轮提交两次实际使用结果，各有稳定且不同的 event_id
+ *       （两个独立事件，如不同环境/不同时间的真实使用）
+ * When：endTask 聚合反馈并确认
+ * Then：两条各出一个反馈条目、确认后账本各计一条（独立结果互不吞并）；
+ *       再提交同一 event_id 的重复才被按结果去重
+ * 防回归：按记录粗去重让同记录的独立使用结果被相互遮挡（无效证据屏蔽效应）
+ */
+test('two independent outcomes on one record each get their own rate item', async () => {
+  const root = temp();
+  init(root, { auto_load: 'true', auto_save: 'false', auto_rate: 'true' });
+  addRecord(root, 'RATE_INDEPENDENT_SENTINEL_08j10');
+  const session = new MemorySession({ projectRoot: root, agent: null });
+  await session.beginTask({ task_id: 'rate-task-10', query: 'RATE_INDEPENDENT_SENTINEL' });
+  const loaded = session.loadedRecords.get('0001');
+
+  const end = await session.endTask({ evidence: [
+    { recordId: '0001', record_version: loaded.record_version, task_id: 'rate-task-10',
+      kind: 'applied_success', source: 'automatic', host_confirmed: true,
+      direct_result: { adopted: true }, event_id: 'independent-event-a-08j10' },
+    { recordId: '0001', record_version: loaded.record_version, task_id: 'rate-task-10',
+      kind: 'still_valid', source: 'automatic', host_confirmed: true,
+      direct_result: { adopted: true }, event_id: 'independent-event-b-08j10' },
+  ] });
+
+  assert.equal(end.ratePreview.items.length, 2, `独立结果应各出一条：${JSON.stringify(end.ratePreview)}`);
+  const eventIds = end.ratePreview.items.map((item) => item.evidence.event_id).sort();
+  assert.deepEqual(eventIds, ['independent-event-a-08j10', 'independent-event-b-08j10'],
+    '两条应绑定各自的稳定 event_id');
+
+  const applied = await session.applyConfirmations(end.ratePreview.items);
+  assert.equal(applied.items.filter((row) => row.status === 'written').length, 2, '两条都应写入');
+  const events = JSON.parse(run(root, 'evidence', 'inspect')).events;
+  assert.equal(events.length, 2, '账本应恰好两条事件');
+  assert.equal(new Set(events.map((e) => e.event_id)).size, 2, '两个独立 event_id 各计一次');
 });
 
 /**

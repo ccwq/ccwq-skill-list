@@ -141,7 +141,18 @@ export function planRatePreview({ records = [], evidence = [], taskId = '' } = {
   const byId = new Map((records || []).map((r) => [String(r.id), r]));
   const items = [];
   const skipped = [];
+  // 按可核验使用结果去重（复核门禁 08-4），不按记录粗去重：同记录的独立结果
+  // （各自稳定的 event_id）互不遮挡。缺少独立结果标识时保守派生（kind+观察
+  // 摘要），同一种声明在本轮仍只计一次；同一 event_id 重复提交必被去重。
   const seen = new Set();
+  const resultKey = (raw, id, kind) => {
+    const explicit = String(raw.event_id ?? raw.eventId ?? '').trim();
+    if (explicit) return `id:${explicit}`;
+    const observation = isPlainObject(raw.direct_result) || isPlainObject(raw.directResult)
+      ? JSON.stringify(raw.direct_result ?? raw.directResult)
+      : String(raw.observed_at ?? raw.observedAt ?? '');
+    return `derived:${crypto.createHash('sha256').update(`${id}|${kind}|${observation}`, 'utf8').digest('hex')}`;
+  };
   for (const [index, raw] of (evidence || []).entries()) {
     if (!raw || typeof raw !== 'object') {
       skipped.push(skip(null, 'unqualified', '证据必须是对象'));
@@ -150,8 +161,10 @@ export function planRatePreview({ records = [], evidence = [], taskId = '' } = {
     const id = String(raw.recordId ?? raw.record_id ?? '');
     const record = byId.get(id);
     if (!record) { skipped.push(skip(null, 'target-missing', `目标记录不存在: ${id || '(空)'}`)); continue; }
-    if (seen.has(id)) { skipped.push(skip(null, 'duplicate', `同一结果在本轮重复提交: ${id}`)); continue; }
-    seen.add(id);
+    const rawKind = String(raw.kind ?? '');
+    const dedupKey = resultKey(raw, id, rawKind);
+    if (seen.has(dedupKey)) { skipped.push(skip(null, 'duplicate', `同一使用结果在本轮重复提交: ${id}（${dedupKey.startsWith('id:') ? `event ${dedupKey.slice(3)}` : '相同声明'}）`)); continue; }
+    seen.add(dedupKey);
     if (record.status !== 'active') {
       skipped.push(skip(null, 'unqualified', `目标记录 ${id} 非 active，不计反馈`)); continue;
     }
@@ -159,7 +172,7 @@ export function planRatePreview({ records = [], evidence = [], taskId = '' } = {
     if (version !== (record.record_version || recordVersion(record))) {
       skipped.push(skip(null, 'paused-conflict', `目标记录 ${id} 版本已变化，须基于现状重新评估`)); continue;
     }
-    const kind = String(raw.kind ?? '');
+    const kind = rawKind;
     if (!RATE_KINDS.has(kind)) {
       skipped.push(skip(null, 'unqualified', `证据 kind ${kind || '(空)'} 不构成使用反馈`)); continue;
     }
@@ -174,10 +187,11 @@ export function planRatePreview({ records = [], evidence = [], taskId = '' } = {
       || raw.directly_adopted === true || raw.directlyAdopted === true;
     const directResult = raw.direct_result === true || isPlainObject(raw.direct_result)
       || raw.directResult === true || isPlainObject(raw.directResult);
-    // 可信门槛（与 recordEvidence 同一规则）：失败须直接因果，正向须宿主确认
-    // 直接采用或直接结果；不满足即「无法直接归因」，不投票也不扣分。
+    // 可信门槛（与 recordEvidence 同一规则）：负向须宿主提交且直接因果；
+    // 正向须宿主确认直接采用或直接结果。不满足即「无法直接归因」，
+    // 不投票也不扣分；来源被显式标记为非宿主时正负分均拒绝。
     let direction = RATE_OPS.get(kind);
-    if (direction === '-1' && !directCausal) direction = null;
+    if (direction === '-1' && (!hostProvided || !directCausal)) direction = null;
     if (direction === '+1' && (!hostProvided || !(directCausal || (hostConfirmed && (directAdoption || directResult))))) {
       direction = null;
     }
@@ -187,8 +201,11 @@ export function planRatePreview({ records = [], evidence = [], taskId = '' } = {
     const outcomeText = isPlainObject(raw.direct_result) || isPlainObject(raw.directResult)
       ? JSON.stringify(raw.direct_result ?? raw.directResult)
       : String(raw.observed_at ?? raw.observedAt ?? kind);
+    const eventId = String(raw.event_id ?? raw.eventId ?? `rate-${taskId || 'task'}-${id}-${version.slice(0, 12)}`);
     items.push({
-      key: `rate:${id}`,
+      // 键按可核验使用结果区分（复核门禁 08-4）：同记录的独立结果（各自
+      // event_id）各占一条，确认互不遮挡；键尾以 event_id 派生串区分。
+      key: `rate:${id}:${eventId.slice(-12)}`,
       kind: 'rate',
       type: record.type,
       content: null,
@@ -201,7 +218,7 @@ export function planRatePreview({ records = [], evidence = [], taskId = '' } = {
         observation: outcomeText,
         event_kind: kind,
         direction,
-        event_id: String(raw.event_id ?? raw.eventId ?? `rate-${taskId || 'task'}-${id}-${version.slice(0, 12)}`),
+        event_id: eventId,
         task_id: String(taskId || ''),
       },
       diff: null,
@@ -276,10 +293,9 @@ export function createConfirmHandle(preview) {
 
 /** 重试先查现场：该条目基于当前库记录是否已达目标。 */
 function judgeDone(item, record) {
-  if (item.kind === 'rate') {
-    // 反馈以 durable event_id 幂等：账本已存在同 id 事件即已达目标。
-    return Boolean(record?.rate_applied);
-  }
+  // 反馈条目无「现场已达」判据：幂等由 durable event_id 在写入侧兜底
+  // （appendEventLockedHeld 重复即 duplicate → already-done），不做记录级近似。
+  if (item.kind === 'rate') return false;
   if (item.kind === 'add') {
     return Boolean(record) && record.status === 'active'
       && String(record.content || '').trim() === String(item.content || '').trim();
