@@ -21,6 +21,7 @@ import { fileURLToPath } from 'node:url';
 import {
   planSetup,
   RESUME_CREDENTIAL_FILE,
+  OLD_RULE_TEXT,
   RULE_SENTENCE,
 } from './setup-preflight.mjs';
 import { dataRootIdentity } from './data-root.mjs';
@@ -138,7 +139,7 @@ function clearCredential(base) {
   if (fs.existsSync(file)) fs.unlinkSync(file);
 }
 
-/** 根规则写入：create / append 都走这里；写入前复核差异仍成立。 */
+/** 根规则写入：create / append / replace 都走这里；写入前复核差异仍成立。 */
 function writeRootRule(projectRoot, expectAction) {
   const file = path.join(projectRoot, 'AGENTS.md');
   const current = ruleTextAt(projectRoot) ?? '';
@@ -149,6 +150,15 @@ function writeRootRule(projectRoot, expectAction) {
   }
   if (expectAction === 'append' && current.trim() === '') {
     throw new Error('根规则现场与计划不符：计划为追加但文件已消失，拒绝写入');
+  }
+  // 旧名替换（工单10）：只换旧句为标准提示句，其余内容逐字节保留；
+  // 现场已不含旧句时授权不转移（须重新预览）。
+  if (expectAction === 'replace') {
+    if (!current.includes(OLD_RULE_TEXT)) {
+      throw new Error('根规则现场与计划不符：旧名规则已不存在，须重新预览，不沿用替换授权');
+    }
+    fs.writeFileSync(file, current.replace(OLD_RULE_TEXT, RULE_SENTENCE));
+    return 'replace';
   }
   const next = current.trim()
     ? `${current.replace(/\s*$/, '\n')}${RULE_SENTENCE}\n`
@@ -265,7 +275,9 @@ export function runSetup({ projectRoot, lockFiles = [], confirmed = false, appro
         return { ok: false, applied, pending: [], errors, stages };
       }
     }
-    if (plan.blocked) {
+    // 旧名替换（工单10）：到这一步意味着用户已看过替换差异并批准（blocked 计划
+    // 不可能走到 confirmed 执行——批准绑定会把展示态原样带回），放行 replace 写入。
+    if (plan.blocked && plan.rootRule.action !== 'replace') {
       errors.push('预检判定阻断（库只诊断、包含性失败或根规则冲突），未执行任何写入');
       return { ok: false, applied, pending: [], errors, stages };
     }

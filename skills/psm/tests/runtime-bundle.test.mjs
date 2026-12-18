@@ -46,16 +46,19 @@ test('single file runs every command without the skill directory', () => {
   assert.equal(runIn(dir, file, 'add', '--type', 'fact', '--content-file', body).trim(), '0001');
   assert.match(runIn(dir, file, 'read'), /单文件运行时可用/);
   assert.match(runIn(dir, file, 'validate'), /PSM_VALID/);
-  assert.match(runIn(dir, file, 'cache', 'add', '--op', 'add', '--record-type', 'fact', '--content-file', body, '--source', 'test'), /pending/);
+  // 工单10：cache 写子命令在单文件产物里同样退役（报停、零写入）；
+  // cache list 只读复核可用（无 cache.jsonl 时 count 0）。
+  assert.match(String(runFailIn(dir, file, 'cache', 'add', '--op', 'add', '--record-type', 'fact', '--content-file', body, '--source', 'test')), /退役/);
+  assert.match(String(runFailIn(dir, file, 'cache', 'apply', '--id', 'x', '--decision', 'write')), /退役/);
   assert.match(runIn(dir, file, 'cache', 'list'), /count/);
 
-  // 目录里除了记忆数据与本次暂存，没有源码、模块树或查看器产物。
+  // 目录里除了记忆数据，没有源码、模块树、查看器产物或暂存文件（写子命令已退役）。
   const base = path.join(dir, '.psm');
   assert.equal(fs.existsSync(path.join(dir, '.project-self-memory')), false);
   const files = fs.readdirSync(base)
     .filter((name) => fs.statSync(path.join(base, name)).isFile())
     .sort();
-  assert.deepEqual(files, ['cache.jsonl', 'config.yaml', 'evidence.jsonl', 'memory.md']);
+  assert.deepEqual(files, ['config.yaml', 'evidence.jsonl', 'memory.md']);
   assert.equal(fs.existsSync(path.join(dir, 'node_modules')), false);
   assert.equal(fs.existsSync(path.join(base, 'view-memoery.js')), false);
 });

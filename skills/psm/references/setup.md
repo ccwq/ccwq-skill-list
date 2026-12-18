@@ -22,6 +22,8 @@
 - **根规则**：缺失计划 `create`；只有无关规则计划原样追加提示句 `append`；已含等价标准句计划 `skip`（重跑不重复追加）；提到 PSM 相关词但缺标准句视为冲突，`confirm` 并整体 `blocked`——确认前不写任何文件，拒绝则两边均不改。
 - **说明**：`readme` 展示将补缺、保留或拒绝覆盖；只有确认后才补普通库内的缺项。
 - **凭据**：所选库的 `setup-resume.json` 只记实际目录身份、拟创建文件与逐文件 SHA-256 预期摘要（经 `init --dry-run`），不存任务内容或授权。
+- **旧候选报告（工单10，spec §6.1）**：旧 `cache.jsonl` 与正式库可确认相互独立时，计划带 `legacyCandidates`（`independent`、`count`、`file`）——报告未审 pending 数量和位置；不以清空为接入条件，不自动召回、批准、删除或改写旧候选，不迁移数据目录。cache 损坏或正式库不可读时只报位置（`independent`/`count` 为 null，不猜），不作为阻断条件。
+- **旧名引用（工单10，spec §6.2）**：`/psm --setup` 只对根 `AGENTS.md` 展示旧名（`project-self-memory`）替换差异，确认才改；脚本、其他文档或全局设置里的旧名引用仅在报告中列出位置，不代改。
 
 `blocked === true` 时接入停止，不做任何写入。
 

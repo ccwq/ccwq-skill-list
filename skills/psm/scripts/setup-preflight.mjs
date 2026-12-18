@@ -15,6 +15,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { dataRootIdentity, selectDataRoot } from './data-root.mjs';
+import { parseCache } from './memory-cache.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SOURCE_ENTRY = path.join(here, 'memory.mjs');
@@ -29,6 +30,13 @@ function libraryBase(projectRoot) {
 
 /** 拟写入根规则的标准提示句（spec §1 定稿文案，一字不改）。 */
 export const RULE_SENTENCE = '开始非简单任务时，使用 `psm` 读取相关项目经验，按需查阅关联 Wiki；任务结束时，检查是否有值得保留的新结论。';
+
+/**
+ * 旧名时代的根规则句（工单10，spec §6.2）：基线 4325aa4 根 README 同文，
+ * 旧版独立安装时代的用户项目副本照抄这两行。识别到整段旧句时按「旧名替换
+ * 差异」展示，确认后整段换成标准提示句；其他写法的旧引用仍走 conflict 确认。
+ */
+export const OLD_RULE_TEXT = '非简单项目任务开始时，读取相关项目记忆。\n任务结束后，只保存经过验证且可以复用的结论。记录范围包括事实、长期决策和避坑经验。';
 
 /** 接入中断凭据的存放位置与文件名（库目录内，随库生命周期）。 */
 export const RESUME_CREDENTIAL_FILE = 'setup-resume.json';
@@ -94,7 +102,41 @@ function probeLibrary(projectRoot, runCli) {
   return JSON.parse(result.stdout);
 }
 
-/** 只读读取根规则并归类：缺失 / 等价 / 可追加 / 需人工确认。 */
+/**
+ * 旧候选独立性报告（spec §6.1，工单10，只读）：
+ * - 旧 cache.jsonl 与正式库可确认相互独立（正式三文件齐备、cache 整体可解析）
+ *   时报告未审 pending 数量与位置；不以清空为接入条件，不自动召回/批准/删除。
+ * - cache.jsonl 缺失或为空 → count 0，独立成立。
+ * - cache 损坏（解析失败）或正式库不可读 → independence/count 为 null（unknown
+ *   不猜），只报位置与原因；报告性质，不作为阻断条件。
+ */
+function inspectLegacyCandidates(projectRoot) {
+  const base = libraryBase(projectRoot);
+  const file = path.join(base, 'cache.jsonl');
+  const report = { independent: null, count: null, file, reason: null };
+  let raw = null;
+  try {
+    raw = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+  } catch (error) {
+    return { ...report, reason: `旧候选文件不可读取：${error.message}` };
+  }
+  let entries;
+  try {
+    entries = parseCache(raw);
+  } catch (error) {
+    return { ...report, reason: `旧候选文件无法整体解析（${error.message}）；只报位置不报数量` };
+  }
+  // 正式库三文件齐备且可解析（经 library-status 的 valid 判定已在上游覆盖库状态；
+  // 这里保守复核文件存在性：不齐备时独立不可确认，不猜）。
+  const required = ['memory.md', 'evidence.jsonl', 'config.yaml'];
+  const missing = required.filter((f) => { try { return !fs.statSync(path.join(base, f)).isFile(); } catch { return true; } });
+  if (missing.length) {
+    return { ...report, reason: `正式库文件不全（缺 ${missing.join('、')}）；与旧候选的独立性不可确认` };
+  }
+  return { ...report, independent: true, count: entries.filter((entry) => entry.status === 'pending').length, reason: null };
+}
+
+/** 只读读取根规则并归类：缺失 / 等价 / 旧名替换 / 可追加 / 需人工确认。 */
 function inspectRootRule(projectRoot) {
   const file = path.join(projectRoot, 'AGENTS.md');
   if (!fs.existsSync(file)) {
@@ -105,12 +147,52 @@ function inspectRootRule(projectRoot) {
   if (hasSentence) {
     return { path: file, state: 'has-rule', action: 'skip', equivalent: true, conflict: false };
   }
+  // 旧名时代整段规则（工单10）：展示替换差异，确认才改；确认前整体阻断。
+  if (text.includes(OLD_RULE_TEXT)) {
+    return {
+      path: file, state: 'old-name', action: 'replace', equivalent: false, conflict: true,
+      diffPreview: { old: OLD_RULE_TEXT, new: RULE_SENTENCE },
+      diffHint: '根规则仍是旧名时代的提示句；确认后整段替换为 psm 标准提示句',
+    };
+  }
   if (RULE_CONFLICT_PATTERN.test(text)) {
     // 手写规则有缺口、冲突或不能判定等价：展示差异，确认前不写任何文件。
     return { path: file, state: 'conflict', action: 'confirm', equivalent: false, conflict: true, diffHint: '文件提到 PSM 相关词但缺少标准提示句，需人工核对差异' };
   }
   // 仅有无关规则：原样追加标准提示句。
   return { path: file, state: 'appendable', action: 'append', equivalent: false, conflict: false };
+}
+
+/**
+ * 其他位置的旧名引用只报告不代改（工单10，spec §6.2）。
+ * 扫描范围：项目内文本文件（跳过所选库目录、.git、node_modules 与二进制黑名单
+ * 后缀），命中旧名 `project-self-memory` 即记录路径；内容不读入计划，只报位置。
+ * 根 AGENTS.md 不在此列：它走 rootRule 的替换差异，确认才改。
+ */
+function inspectOldNameReferences(projectRoot) {
+  const base = libraryBase(projectRoot);
+  const skipDirs = new Set(['.git', 'node_modules', path.basename(base)]);
+  const binarySuffix = /\.(png|jpe?g|gif|ico|zip|gz|tgz|7z|exe|dll|pdf|woff2?|ttf|eot|mp[34]|webm|lock|bin)$/i;
+  const hits = [];
+  const walk = (dir, depth) => {
+    if (depth > 6 || hits.length >= 64) return;
+    let entries = [];
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const entry of entries) {
+      if (hits.length >= 64) return;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (!skipDirs.has(entry.name)) walk(full, depth + 1);
+        continue;
+      }
+      if (!entry.isFile() || binarySuffix.test(entry.name)) continue;
+      let text = null;
+      try { text = fs.readFileSync(full, 'utf8'); } catch { continue; }
+      if (typeof text === 'string' && text.includes('project-self-memory')) hits.push({ path: full });
+    }
+  };
+  walk(projectRoot, 0);
+  return hits;
 }
 
 /** 读取并解析接入中断凭据；只读，任何不符都按「无可用凭据」处理。 */
@@ -191,13 +273,20 @@ export function planSetup({ projectRoot, lockFiles = [], runCli = defaultRunCli 
 
   const blocked = containment.length > 0
     || libraryAction === 'diagnose-only'
-    || rootRuleAction === 'confirm';
+    // 旧名替换（工单10）与冲突规则同为「确认前零写入」的确认类动作。
+    || rootRuleAction === 'confirm'
+    || rootRuleAction === 'replace';
 
   return {
     version: 2,
     projectRoot,
     order: ['init', 'readme', 'root-rule'],
     install: null,
+    // 旧候选报告（工单10）：接入提示未审数量和位置；不以清空为接入条件，
+    // 不自动召回、批准、删除或改写旧候选文件，不迁移数据目录。
+    legacyCandidates: inspectLegacyCandidates(projectRoot),
+    // 其他位置旧名引用（工单10，spec §6.2）：只报告位置，不代改。
+    oldNameReferences: inspectOldNameReferences(projectRoot),
     library: {
       state: library.state, label: library.label, action: libraryAction,
       // 所选库目录（工单 14）：统一选址结果；接入批准绑定此目录。

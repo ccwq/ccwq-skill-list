@@ -13,7 +13,7 @@ node scripts/reference-host.mjs --project-root C:\path\to\project --auto-load
 
 ## 结束结果与 cache 状态
 
-`MemorySession.endTask()` 返回 `end.cache`。当 `status` 为 `staged` 时，候选已进入 cache，但尚未写入记忆库或 evidence ledger；宿主必须展示 `total`、`added`、`rated` 和 `next_action`。用户确认后，使用 `cache apply` 逐条处理。`noop` 表示本次有暂存尝试，但没有新的 pending 候选；`empty` 表示没有候选输入；`disabled` 表示自动保存和自动评分均已关闭。
+`MemorySession.endTask()` 返回 `end.cache`，暂存退役后（工单10）恒为兼容空态：`status` 只有 `empty`（无候选输入）或 `disabled`（自动保存和自动评分均已关闭），`total` 恒 0、`next_action` 恒 null。内容与使用反馈都走 `savePreview`/`ratePreview` 收尾预览勾选直写；宿主不得把预览报告为已写入，也不得尝试 `cache apply`（已退役）。
 
 ## 库状态探测
 

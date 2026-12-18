@@ -75,7 +75,7 @@ $psm -l      # 显式读取
 node <skill-path>/runtime-dist/psm-cli.js preview
 ```
 
-它只监听 127.0.0.1 并输出带 `#token=` 的地址，并自动用系统默认浏览器打开。关闭自动打开等启动参数见[根 README](../../README.md#psm)。写入与 CLI 共用锁、备份与乐观并发。暂存区可在查看器中查看、编辑并入、丢弃、清理。HTTP 契约与安全模型见 [viewer.md](references/viewer.md)。
+它只监听 127.0.0.1 并输出带 `#token=` 的地址，并自动用系统默认浏览器打开。关闭自动打开等启动参数见[根 README](../../README.md#psm)。写入与 CLI 共用锁、备份与乐观并发。查看器不再提供暂存区（spec §6.1）；旧项目遗留候选经快照 cache 节只读可见，不提供落库、丢弃或清理操作。HTTP 契约与安全模型见 [viewer.md](references/viewer.md)。
 
 只有需要项目独立运行时才部署一个运行时副本到项目：
 
@@ -105,15 +105,15 @@ MemorySession
 
 - `memory.md` 保存人可读的记忆正文和稳定记录 ID。
 - `evidence.jsonl` 是只追加的审计账本。它保存评分和使用结果，不保存记忆正文或自由文本证据。
-- `cache.jsonl` 是自动流程的暂存区。自动保存与自动评分只把候选写在这里，不直接写记忆库；候选由 CLI `cache apply` 逐条确认后入库。该文件由 Git 忽略。
+- `cache.jsonl` 是旧版暂存流程的遗留文件（已退役，该文件由 Git 忽略）。新版不再写入或清理它；旧项目遗留候选由用户点名后经 `cache list`/`cache show` 只读复核，确认走新版收尾流程。
 - `MemorySession` 是自动记忆操作的唯一入口。该入口不向 Agent 暴露原始存储、CLI、shell 或文件系统能力。
 - 可选 `tags.json` 提供项目自己的分类标准；读取时从正文派生多标签，不修改正文、记录版本或评分证据。
 
-## 候选入库（cache）
+## 旧候选只读复核（cache）
 
-自动流程不再直接落库：本次任务收尾时把结论写进 `cache.jsonl`，跨会话保留。候选按目标记录分组逐条询问，改写类必须展示「原正文 vs 新正文」diff 后由用户确认，再逐条写入记忆库；落库入口是 CLI `cache apply`（`-a`/`-c` 及其长写法已在 skill 入口停用，见 [SKILL.md](SKILL.md#入口分流)）。目标记录在暂存后被改动时，该候选标记为失效并拒绝直接落库，需基于现状重新评估。`cache prune` 清理已处理与已失效条目；`pending` 候选没有 TTL，不会自动过期。
+暂存流程已退役：新版不提供暂存或批量落库，`cache add`/`cache apply`/`cache discard`/`cache prune` 与 `-a`/`-c` 及其长写法全部停用（见 [SKILL.md](SKILL.md#入口分流)）。收尾内容与使用反馈走收尾预览勾选直写（见 [SKILL.md](SKILL.md#保存与评分)）。
 
-收尾时机、资格条件、来源标识与暂存动作见 [SKILL.md](SKILL.md#暂存候选)。
+旧项目遗留的 `cache.jsonl` 保持原状：接入只报告未审数量和位置，不以清空为接入条件。用户点名时用 `cache list`/`cache show` 只读复核（含失效标记与「原正文 vs 现状」对照），按当前证据重新评估并走新版收尾确认；重复内容跳过，不能排除重复的评分不补记。复核或拒绝都不标记、不删除旧候选，不重建队列。详见 [SKILL.md](SKILL.md#旧候选只读复核)。
 
 ## 可选主题标签
 

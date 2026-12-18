@@ -1004,7 +1004,7 @@ Codex 用 `$` 前缀显式调用；Claude Code 用 `/` 前缀（`/psm --setup`�
 | `--no-load` / `--no-save` / `--no-rate` | 仅本次任务关掉自动读、自动存或自动评分 | 可叠加，必须接任务正文；`--no-load` 跳过启动库探测、缺库提示和自动 Wiki 召回，不跳过项目必读规则，收尾需要库时再查 |
 | `--no-load-session` / `--no-save-session` / `--no-rate-session` | 本次会话内持续关掉对应自动行为 | 可叠加，不带正文，持续至会话结束；任务级与会话级作用期不混用 |
 
-已停用的暂存开关：`-a` / `--stage-candidate`、`-c` / `--cache-write`（含旧组合 `-a -c`）在选项位置出现即整次报停；不转换成任务或直接写入。收尾自动暂存与 `cache apply` 落库流程本身保留，不受影响。
+已退役的暂存入口：`-a` / `--stage-candidate`、`-c` / `--cache-write`（含旧组合 `-a -c`）在选项位置出现即整次报停，不转换成任务或直接写入；CLI 的 `cache add`/`cache apply`/`cache discard`/`cache prune` 一并退役（退出 1 并给新版用法）。收尾内容与反馈走收尾预览勾选直写；旧项目遗留的 `cache.jsonl` 候选保持原状，用户点名才用 `cache list`/`cache show` 只读复核，确认走新版收尾流程。
 
 讨论量默认预计约 3 轮、复杂时可展开；以结论和具体操作授权为准，详见 [讨论轮次与结束条件](skills/psm/SKILL.md#讨论轮次与结束条件)。
 
@@ -1036,7 +1036,6 @@ node <skill-path>/runtime-dist/psm-cli.js catalog --by tag
 node <skill-path>/runtime-dist/psm-cli.js cache list
 node <skill-path>/runtime-dist/psm-cli.js cache show <id>
 # 以下为显式写入，先确认具体分类标准或修正内容
-node <skill-path>/runtime-dist/psm-cli.js cache apply --id <id> --decision write
 node <skill-path>/runtime-dist/psm-cli.js tags apply --plan-file taxonomy.json
 node <skill-path>/runtime-dist/psm-cli.js tags set 0001 --add component:api --remove host_scope:tenc
 ```
@@ -1058,10 +1057,7 @@ node <skill-path>/runtime-dist/psm-cli.js tags set 0001 --add component:api --re
 | `catalog --by tag` | 标签目录 `{name, count}[]`，只统计有效 active 记录 | 不传时保持旧分组数组；无旧分组时向 stderr 提示 `catalog --by tag` |
 | `add` / `update` / `status` / `delete` | 用文件或 stdin 传正文维护记录 | ID 永不复用 |
 | `score` / `merge` / `groups` / `legacy` / `config` | 评分、合并、兼容旧分组与迁移、自动行为配置 | 新分类推荐标签，不自动迁移 group |
-| `cache add --op <op> [--target <id>] [--content-file <f>] [--record-type <t>] [--group <g>] [--source <s>] [--evidence-json <json>]` | 追加待处理候选；`op` 为 `add`/`update`/`delete`/`+1`/`-1` | 自动流程只暂存不落库；同会话同操作幂等 |
-| `cache list` / `cache show <id>` | 列出待处理分组候选（含失效标记）/ 查看单条与目标正文快照 | 只列 `pending` |
-| `cache discard <id>` / `cache apply --id <id> --decision write\|discard [--content-file <f>]` | 丢弃单条 / 落库或丢弃单条；`--content-file` 是「改写后写入」的正文 | 候选入库的唯一入口 |
-| `cache prune [--older-than <N>d]` | 清理已处理与已失效条目 | `pending` 候选无 TTL，不自动过期 |
+| `cache list` / `cache show <id>` | 旧候选只读复核：列出 pending 分组候选（含失效标记）/ 查看单条与「原基准 vs 现状」快照 | 只读不取锁；`cache add`/`cache apply`/`cache discard`/`cache prune` 已退役 |
 | `migrate-schema` | v1 明确报告无可迁移前版；未知版本拒绝 | 当前格式为 v1 |
 | `preview` | 启动统一 Web 预览（前台长驻、本机回环、令牌保护） | 不部署任何脚本；缺库只读 |
 | `runtime install` / `runtime status` / `runtime update` | 部署、查询、升级项目运行时副本（所选库目录下的 `psm-cli.js`） | 仅显式要求项目独立运行时执行 |
@@ -1079,7 +1075,7 @@ node <skill-path>/runtime-dist/psm-cli.js tags set 0001 --add component:api --re
 node <skill-path>/runtime-dist/psm-cli.js preview
 ```
 
-输出带 `#token=` 的本机地址；只监听 127.0.0.1；令牌只在进程与页面内存中；默认自动用系统默认浏览器打开（`--no-open` 可禁止）。写入带备份、原子替换与乐观并发，与 CLI 共用同一套锁与存储核心。暂存区可查看、编辑并入、丢弃、清理。详见 [runtime.md](skills/psm/references/runtime.md) 与 [viewer.md](skills/psm/references/viewer.md)。
+输出带 `#token=` 的本机地址；只监听 127.0.0.1；令牌只在进程与页面内存中；默认自动用系统默认浏览器打开（`--no-open` 可禁止）。写入带备份、原子替换与乐观并发，与 CLI 共用同一套锁与存储核心。查看器不再提供暂存区（spec §6.1）；旧项目遗留候选经快照 cache 节只读可见，不提供落库、丢弃或清理操作。详见 [runtime.md](skills/psm/references/runtime.md) 与 [viewer.md](skills/psm/references/viewer.md)。
 
 | 预览参数 / 环境变量 | 说明 | 默认值 |
 |------|------|--------|

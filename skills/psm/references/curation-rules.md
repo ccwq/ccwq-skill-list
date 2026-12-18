@@ -4,8 +4,8 @@
 
 Trim 候选是 `positive - negative < 0`，或 `negative >= 3 && negative >= positive`。证据不足只标注未证实并保留，不因旧、无关或暂未核验删除。
 
-## 候选先落 cache
+## 自动流程只提议，不落库
 
-自动流程产生的新结论与投票先暂存在 `.project-self-memory/cache.jsonl`，不直接写记忆库。等价的新结论以 `update` 候选暂存；合并由人工执行 `merge`（`--keep` 必须是较早的 ID），自动流程不合并。
+自动流程产生的新结论与使用反馈只出现在收尾预览，勾选确认才直写记忆库或证据账本；暂存（cache）已整体退役。合并由人工执行 `merge`（`--keep` 必须是较早的 ID），自动流程不合并。
 
-人工策展的 `-g`、`-r`、`-t` 不读 cache，只扫记忆库。cache 由 CLI `cache apply` 处理：逐条询问后写入或丢弃，修改类候选必须展示原正文与新正文的对照。
+人工策展的 `-g`、`-r`、`-t` 不读 cache，只扫记忆库。旧项目遗留的 `cache.jsonl` 候选保持原状，用户点名时用 `cache list`/`cache show` 只读复核，按当前证据重新评估并走新版收尾确认；复核或拒绝都不标记、不删除旧候选。
