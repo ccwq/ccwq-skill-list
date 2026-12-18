@@ -79,6 +79,9 @@ export function planSavePreview({ records = [], proposals = [] } = {}) {
         key, kind, type: raw.type, content: raw.content.trim(),
         target: null, target_record_version: null, group: raw.group || null,
         evidence: raw.evidence ?? null, diff: null, requires_standalone: false,
+        // 工单 09 链接门：预览独立成立的无链接备用文本（Wiki 未完成时可保存）。
+        linkless_content: typeof raw.linkless_content === 'string' && raw.linkless_content.trim()
+          ? raw.linkless_content.trim() : null,
       });
       continue;
     }
@@ -157,8 +160,13 @@ export function createConfirmHandle(preview) {
     item(envelope) {
       const item = byKey().get(envelope.key);
       if (!item) return null;
+      // 工单 09 链接门：勾选 use_linkless_fallback 时按预览内的无链接备用
+      // 文本比对（Wiki 未完成的已授权降级写入），否则按预览正文全等比对。
+      const expectedContent = envelope.use_linkless_fallback === true
+        ? (item.linkless_content ?? item.content)
+        : item.content;
       return envelope.kind === item.kind
-        && (envelope.content ?? null) === (item.content ?? null)
+        && (envelope.content ?? null) === (expectedContent ?? null)
         && (envelope.target ?? null) === (item.target ?? null)
         && (envelope.target_record_version ?? null) === (item.target_record_version ?? null)
         ? item : null;
@@ -187,10 +195,14 @@ function judgeDone(item, record) {
   return false;
 }
 
-function cliWrite(runCli, io, item) {
+function cliWrite(runCli, io, item, envelope = {}) {
   const base = { node: io.node, cliPath: io.cliPath, projectRoot: io.projectRoot };
+  // 工单 09 链接门：Wiki 未完成时的已授权降级——写预览时独立成立的无链接
+  // 备用文本；仅 add 类条目降级，修订/失效仍按预览正文（另一路径另行确认）。
+  const body = envelope.use_linkless_fallback === true && item.kind === 'add' && item.linkless_content
+    ? item.linkless_content : item.content;
   if (item.kind === 'add') {
-    return runCli({ ...base, args: ['add', '--type', item.type, ...(item.group ? ['--group', item.group] : [])], input: item.content });
+    return runCli({ ...base, args: ['add', '--type', item.type, ...(item.group ? ['--group', item.group] : [])], input: body });
   }
   if (item.kind === 'revise') {
     return runCli({ ...base, args: ['update', item.target, '--expect-version', item.target_record_version], input: item.content });
@@ -255,7 +267,7 @@ export function applyConfirmedWrites(handle, io, { confirmed = [] } = {}) {
     }
     handle.attemptedKeys.add(item.key);
     try {
-      const result = cliWrite(io.runCli, io, item);
+      const result = cliWrite(io.runCli, io, item, envelope);
       handle.writtenKeys.add(item.key);
       executedKeys.add(item.key);
       const recordId = item.kind === 'add' ? String(result.stdout || '').trim() : item.target;

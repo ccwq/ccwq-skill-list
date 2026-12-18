@@ -141,6 +141,8 @@ node <skill-path>/runtime-dist/psm-cli.js cache apply --id <id> --decision write
 
 **短判断保存改为收尾确认直写**（不再经候选队列）：宿主接入 `MemorySession` 后，`endTask()` 把内容候选与当前库内存比对，只把有依据、可复用且有变化的新增或修订放进 `savePreview`（逐条含差异与依据；删除项标 `requires_standalone` 须独立明确选择；重复、无变化、无依据条目列在 `skipped`）。预览未确认时不写任何文件、不产生候选队列；`--no-save`（任务级或会话级）连预览都不出。宿主逐条勾选后调 `applyConfirmations(confirmed)` 直写 `memory.md`：写入走既有锁与备份栈，对既有记录的修订带 `--expect-version` 复核并发；并发变更影响已确认条目时该项 `paused-conflict` 暂停并附基于现状的重预览，独立项继续。确认句柄绑定本轮预览、单次有效；跨会话或重新发起须重新收尾出预览再确认。未选中的条目如实报 `declined`，不误报失败。
 
+**Wiki 页分开采纳**（工单 09）：`endTask({ wikiPages })` 在同一轮收尾并列产出 `wikiPreview`（逐页 `{ key, kind:'wiki', path, content, evidence, indexUpdates, confirm_token }`，勾选一并授权预览列明的必要索引更新；涉及其他主题页的反向链接须另列，不顺带改写），与短判断 handle token 独立、逐页分开勾选：可只选一类、两类都选或全跳过，全跳过零写入且如实 `declined`。宿主勾选后调 `applyWikiConfirmations(confirmed)` 逐页直写：写入经注入的 Wiki IO（缺省实现 `scripts/wiki-io.mjs`：选址门禁——未商定位置不创建目录；realpath 物理包含性——链接/越界一律拒绝；授权索引更新真执行并回读）。两类都选且短判断带新链接时，先写 Wiki 并验证正文与索引，验证通过后才写带链接的短判断；Wiki 未完成时仅可保存预览时独立列明的无链接备用文本（`linkless_content` + `use_linkless_fallback`）。页面被并发修改时该页 `paused-conflict` 暂停并附按现状重预览，独立页继续；正文成功、索引失败报 `partial-failure`，本轮重试只补授权索引、不重写正文。分项报告，不误报成功。
+
 **自动流程一律不得直接写入记忆库**，只能把候选暂存进 cache。原来的「自动流程不得修订、合并、删除、调分」由这条替代：修订、删除、评分候选现在可以暂存，写入则一律经 cache apply 确认。`config.yaml` 字段名与取值不变，仅语义改为「自动暂存到 cache」。
 
 `-l/--load` 是显式读取：小库可 `read`，大库先 `catalog` 后 `read --group`，无法可靠选择时读取全部 active 记录。任务级 `--no-load/--no-save/--no-rate` 只作用本次任务；会话级 `--no-load-session/--no-save-session/--no-rate-session` 由宿主写入会话状态，跨任务保留，持续至会话结束（宿主换新会话状态）或用户明确恢复某项时失效。任务级优先于会话级，会话级高于 `config.yaml`，高于默认值；两种作用期不混用。明确自然语言要求同样有效。

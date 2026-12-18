@@ -6,6 +6,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -23,6 +24,12 @@ import {
   createConfirmHandle,
   applyConfirmedWrites,
 } from './memory-confirm.mjs';
+import {
+  planWikiPreview,
+  createWikiConfirmHandle,
+  applyConfirmedWikiWrites,
+} from './wiki-confirm.mjs';
+import { defaultWikiIo } from './wiki-io.mjs';
 
 const DEFAULT_POLICY = Object.freeze({ auto_load: true, auto_save: true, auto_rate: true });
 const POLICY_KEYS = Object.keys(DEFAULT_POLICY);
@@ -107,6 +114,15 @@ function defaultRunner({ node, cliPath, projectRoot, args, input }) {
 }
 
 /**
+ * 项目内缺省 Wiki 落盘 IO（工单 09）：实现在 scripts/wiki-io.mjs（选址检查、
+ * 写前复核、realpath 物理包含性、索引真执行回读）；此处仅引用，保持会话层
+ * 与落盘契约单一来源。
+ */
+function defaultWikiIoForSession(projectRoot) {
+  return defaultWikiIo(projectRoot);
+}
+
+/**
  * One resolved policy and lifecycle seam per Agent task.
  */
 export class MemorySession {
@@ -140,6 +156,13 @@ export class MemorySession {
     this.ended = false;
     // 收尾确认（工单 07）：本轮预览的宿主持有 handle；用后即焚。
     this.confirmHandle = null;
+    // 收尾确认（工单 09）：本轮 Wiki 预览的宿主持有 handle；与 07 handle
+    // 语义一致、token 独立，两类内容分开勾选、分开采纳。
+    this.wikiConfirmHandle = null;
+    // Wiki 注入 IO（工单 09）：宿主可显式提供 applyWikiPage/verifyWikiPage；
+    // 缺省用项目内 .project-self-memory 同级的真实落盘实现（wikiIoFor）。
+    this.wikiIo = typeof options.wikiIo === 'object' && options.wikiIo !== null
+      ? options.wikiIo : null;
   }
 
   emit(action, allowed, reason, extra = {}) {
@@ -493,6 +516,31 @@ export class MemorySession {
         }
       }
     }
+    // --- Wiki 保存预览（分开采纳，工单 09） -----------------------------------
+    // 与短判断同一 auto_save 开关（--no-save 同时关闭两类内容建议，spec §5.8）。
+    // wikiPages 缺省视为无 Wiki 候选：只出短判断预览，不出 wikiPreview。
+    let wikiPreview = null;
+    let wikiHandle = null;
+    if (!this.policy.auto_save) {
+      // 短判断侧已发 disabled 审计；Wiki 同开关，不重复发。
+    } else {
+      const wikiProposals = Array.isArray(input.wikiPages) ? input.wikiPages : [];
+      const wikiPlan = planWikiPreview({ pages: wikiProposals });
+      if (wikiPlan.items.length === 0) {
+        // 无合格 Wiki 条目：不出 wikiPreview（无可选项不打扰）；skipped 仅审计。
+        if (wikiPlan.skipped.length) {
+          this.emit('save', true, 'wiki-none-eligible', { status: 'noop', target: 'wiki', skipped: wikiPlan.skipped.length });
+        }
+      } else {
+        wikiHandle = createWikiConfirmHandle(wikiPlan);
+        this.wikiConfirmHandle = wikiHandle;
+        wikiPreview = { items: wikiHandle.items, skipped: wikiPlan.skipped, error: null };
+        this.emit('save', true, 'wiki-confirmation-required', {
+          status: 'awaiting-confirmation', target: 'wiki', count: wikiPlan.items.length,
+          next_action: 'applyWikiConfirmations',
+        });
+      }
+    }
     // --- 自动评分：投票仍暂存 cache（工单 08 重构） --------------------------
     if (!this.policy.auto_rate) {
       this.emit('rate', false, this.policy.failClosed ? 'fail-closed' : 'policy-disabled', { status: 'disabled' });
@@ -563,6 +611,8 @@ export class MemorySession {
     return Object.freeze({
       savePreview,
       confirmHandle: confirmHandle ? Object.freeze({ item_count: savePreview.items.length, next_action: 'applyConfirmations' }) : null,
+      wikiPreview,
+      wikiConfirmHandle: wikiHandle ? Object.freeze({ item_count: wikiPreview.items.length, next_action: 'applyWikiConfirmations' }) : null,
       rated,
       cache,
       audit: this.auditEvents.slice(),
@@ -602,6 +652,34 @@ export class MemorySession {
       } catch { rePreview = null; }
     }
     return Object.freeze({ ...result, rePreview });
+  }
+
+  /**
+   * 应用确认的 Wiki 条目（工单 09）：只接受本会话本轮 wiki handle 的信封。
+   * 逐页独立写后校验（applyWikiPage → verifyWikiPage），通过才 written；
+   * 索引失败 partial-failure、同轮原地重试只补授权索引；独立项继续。
+   * 单边采纳：只勾 Wiki 时零短判断写入（写通道独立）；只选短判断时不写 Wiki。
+   */
+  async applyWikiConfirmations(confirmed = []) {
+    if (!this.started || !this.ended) throw new Error('Wiki 确认只能在本任务结束后执行');
+    if (!Array.isArray(confirmed)) throw new TypeError('confirmed 必须是数组');
+    const handle = this.wikiConfirmHandle;
+    if (!handle && confirmed.length) {
+      // 无 handle（新实例伪造、或本会话无 Wiki 预览）：全部 stale，零写入。
+      return Object.freeze(applyConfirmedWikiWrites(null, this.wikiIoFor(), { confirmed }));
+    }
+    const io = this.wikiIoFor();
+    const result = await applyConfirmedWikiWrites(handle, io, { confirmed });
+    return Object.freeze(result);
+  }
+
+  /** 解析 Wiki 注入 IO：宿主显式提供优先，缺省用项目内真实落盘实现。 */
+  wikiIoFor() {
+    if (this.wikiIo) return this.wikiIo;
+    if (!this.defaultWikiIo) {
+      this.defaultWikiIo = defaultWikiIoForSession(this.projectRoot);
+    }
+    return this.defaultWikiIo;
   }
 
   /** Direct Agent access is unavailable; host must not grant shell/fs or raw CLI tools. */
