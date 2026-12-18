@@ -127,32 +127,64 @@ export function readCurrentRecords({ runCli, projectRoot, node, cliPath }) {
  * token 随预览条目一起交给宿主（savePreview.items 内嵌 confirm_token），
  * 宿主勾选时原样回传；只有持有 handle 的同一 MemorySession 实例能应用——
  * 新实例 + 猜 task_id/条目键不可伪造（其 handle 为 null 或 token 不符）。
- * handle 单次有效，应用后即焚。
+ * 句柄生命周期 = 本轮（同一实例）：已写键不可重复应用（报 already-done），
+ * 失败项可在本轮重试（重试先查现场）；条目可被 refresh（并发暂停后按现状
+ * 刷新目标版本），旧信封因字段不符被拒。
  */
 export function createConfirmHandle(preview) {
   const token = crypto.randomBytes(16).toString('hex');
-  const items = preview.items.map((item) => ({ ...item, confirm_token: token }));
-  const byKey = new Map(items.map((item) => [item.key, item]));
-  return {
+  const state = {
     token,
-    items,
-    skipped: preview.skipped,
-    // 消费端校验：token、键、kind、正文、目标与基准版本全等才放行。
+    items: preview.items.map((item) => ({ ...item, confirm_token: token })),
+    writtenKeys: new Set(),     // 已成功写入：重复应用一律 already-done
+    attemptedKeys: new Set(),   // 至少尝试过一次：再次出现在 confirmed 里即视为重试
+    terminalKeys: new Set(),    // 已给出终态行（refused 等）：不再补报 declined
+  };
+  const byKey = () => new Map(state.items.map((item) => [item.key, item]));
+  return {
+    get token() { return token; },
+    get items() { return state.items; },
+    get writtenKeys() { return state.writtenKeys; },
+    get attemptedKeys() { return state.attemptedKeys; },
+    get terminalKeys() { return state.terminalKeys; },
+    // 消费端校验：token、键存在；字段全等在 item() 里比。
     matches(envelope) {
       return Boolean(envelope)
         && envelope.confirm_token === token
         && typeof envelope.key === 'string'
-        && byKey.has(envelope.key);
+        && byKey().has(envelope.key);
     },
     item(envelope) {
-      const item = byKey.get(envelope.key);
+      const item = byKey().get(envelope.key);
+      if (!item) return null;
       return envelope.kind === item.kind
         && (envelope.content ?? null) === (item.content ?? null)
         && (envelope.target ?? null) === (item.target ?? null)
         && (envelope.target_record_version ?? null) === (item.target_record_version ?? null)
         ? item : null;
     },
+    /** 并发暂停后按现状刷新条目（替换 byKey 映射，token 不变）。 */
+    refresh(refreshedItems) {
+      const refreshedKeys = new Set(refreshedItems.map((item) => item.key));
+      state.items = [
+        ...state.items.filter((item) => !refreshedKeys.has(item.key)),
+        ...refreshedItems.map((item) => ({ ...item, confirm_token: token })),
+      ];
+      state.attemptedKeys = new Set([...state.attemptedKeys].filter((key) => !refreshedKeys.has(key)));
+    },
   };
+}
+
+/** 重试先查现场：该条目基于当前库记录是否已达目标。 */
+function judgeDone(item, record) {
+  if (item.kind === 'add') {
+    return Boolean(record) && record.status === 'active'
+      && String(record.content || '').trim() === String(item.content || '').trim();
+  }
+  if (!record) return item.kind === 'delete'; // 目标已不存在：delete 已达目标，其余须重新评估
+  if (item.kind === 'revise') return String(record.content || '').trim() === String(item.content || '').trim();
+  if (item.kind === 'retire') return record.status === 'disabled';
+  return false;
 }
 
 function cliWrite(runCli, io, item) {
@@ -171,8 +203,9 @@ function cliWrite(runCli, io, item) {
 
 /**
  * 复核并执行确认条目。confirmed 只接受「与 handle 内快照全等」的信封；
- * expect-version 在 CLI 侧复核并发（CAS），冲突项暂停等待重新确认。
- * 未选中的本轮条目如实报 declined；不误报失败、不落任何队列。
+ * 同轮重试先查现场：已达目标报 already-done（幂等），expect-version 在 CLI
+ * 侧复核并发（CAS），冲突项暂停等待重新确认。未选中的本轮条目如实报
+ * declined；不误报失败、不落任何队列。
  */
 export function applyConfirmedWrites(handle, io, { confirmed = [] } = {}) {
   const rows = [];
@@ -183,23 +216,47 @@ export function applyConfirmedWrites(handle, io, { confirmed = [] } = {}) {
   };
   const executedKeys = new Set();
   if (!handle) {
-    // 无 handle（新实例伪造、或本轮已消费）＝无法应用任何确认。
+    // 无 handle（新实例伪造、或实例已换）＝无法应用任何确认。
     for (const envelope of confirmed || []) {
       row(envelope?.key ?? null, envelope?.kind ?? null, 'stale-confirmation',
         '本会话没有可用的本轮确认句柄；须重新收尾预览并确认');
     }
     return { items: rows, counts };
   }
+  let currentRecords = null;
+  const recordsNow = () => {
+    if (currentRecords) return currentRecords;
+    currentRecords = new Map(readCurrentRecords(io).map((r) => [String(r.id), r]));
+    return currentRecords;
+  };
   for (const envelope of confirmed || []) {
-    const invalid = (key, kind, detail) => row(key, kind, 'stale-confirmation', detail);
-    if (!handle.matches(envelope)) { invalid(envelope?.key ?? null, envelope?.kind ?? null, '确认信封与本轮预览不符（handle 已消费、token 不符或条目不存在），须重新预览确认'); continue; }
+    if (!handle.matches(envelope)) { row(envelope?.key ?? null, envelope?.kind ?? null, 'stale-confirmation', '确认信封与本轮预览不符（token 不符或条目不存在），须重新预览确认'); continue; }
     const item = handle.item(envelope);
-    if (!item) { invalid(envelope.key, envelope.kind ?? null, '信封与预览条目字段不一致，须重新预览确认'); continue; }
+    if (!item) { row(envelope.key, envelope.kind ?? null, 'stale-confirmation', '信封与预览条目字段不一致（现场可能已刷新），须重新预览确认'); continue; }
+    // 已成功写入的键不可重复应用：重试先查现场，已达目标只报 already-done。
+    if (handle.writtenKeys.has(item.key)) {
+      row(item.key, item.kind, 'already-done', '本轮已写入，不重复应用');
+      continue;
+    }
     if (item.requires_standalone && envelope.standalone_confirmed !== true) {
+      handle.terminalKeys.add(item.key);
       row(item.key, item.kind, 'refused', '物理删除须独立明确选择'); continue;
     }
+    // 重试先查现场（§5.9）：非首次尝试时，先复核该条是否已达目标。
+    if (handle.attemptedKeys.has(item.key)) {
+      try {
+        const record = recordsNow().get(item.target ?? '');
+        if (judgeDone(item, record)) { row(item.key, item.kind, 'already-done', `重试复核：已达目标（${item.target ?? item.key}）`); continue; }
+        if (item.target && !record) {
+          handle.terminalKeys.add(item.key);
+          row(item.key, item.kind, 'paused-conflict', '目标已不存在，须重新评估'); continue;
+        }
+      } catch { /* 现场读不到时按首次尝试继续，写入侧会给出具体错误 */ }
+    }
+    handle.attemptedKeys.add(item.key);
     try {
       const result = cliWrite(io.runCli, io, item);
+      handle.writtenKeys.add(item.key);
       executedKeys.add(item.key);
       const recordId = item.kind === 'add' ? String(result.stdout || '').trim() : item.target;
       row(item.key, item.kind, 'written', item.kind === 'delete' ? '已删除（备份保留于 backups）'
@@ -210,11 +267,16 @@ export function applyConfirmedWrites(handle, io, { confirmed = [] } = {}) {
         ? 'paused-conflict' : 'failed', message);
     }
   }
-  // 未选中的本轮条目：如实报 declined，不误报失败。
+  // 未选中的本轮条目：如实报 declined；已给终态或已执行的键不重复补报。
+  const confirmedKeys = new Set((confirmed || []).map((envelope) => envelope?.key).filter(Boolean));
   for (const item of handle.items) {
-    if (!executedKeys.has(item.key) && !(confirmed || []).some((envelope) => envelope?.key === item.key)) {
-      row(item.key, item.kind, 'declined', '未选中，不写入');
-    }
+    if (confirmedKeys.has(item.key)) continue;
+    if (executedKeys.has(item.key)) continue;
+    if (handle.writtenKeys.has(item.key)) continue;
+    if (handle.terminalKeys.has(item.key)) continue;
+    const prior = rows.find((r) => r.key === item.key);
+    if (prior) continue; // 本轮已有结果行（含 declined 本身），不重复
+    row(item.key, item.kind, 'declined', '未选中，不写入');
   }
   return { items: rows, counts };
 }

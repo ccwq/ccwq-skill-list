@@ -250,11 +250,11 @@ test('no-save suppresses the save preview entirely', async () => {
 
 /**
  * Given：预览后用户确认了 add 条目，写入成功
- * When：同一轮再次用同一信封调用 applyConfirmations（handle 已焚）
- * Then：第二次全部 stale-confirmation，库内容不变（无重复写入）
- * 防回归：handle 可重放导致重复写入
+ * When：同一轮再次用同一信封调用 applyConfirmations
+ * Then：第二次报 already-done（不重复写入、不报失败）；库内容不变
+ * 防回归：同轮重试导致重复写入，或误报失败
  */
-test('confirm handle is single-use; replay is stale, not a duplicate write', async () => {
+test('same-round retry of a written item reports already-done, not a duplicate write', async () => {
   const root = temp();
   init(root, { auto_load: 'false', auto_save: 'true', auto_rate: 'false' });
   const session = new MemorySession({ projectRoot: root, agent: null });
@@ -267,8 +267,9 @@ test('confirm handle is single-use; replay is stale, not a duplicate write', asy
 
   const second = await session.applyConfirmations([envelope]);
 
-  assert.equal(second.items.every((row) => row.status === 'stale-confirmation'), true);
-  assert.deepEqual(fs.readFileSync(memory(root)), afterFirst, '重放不得再次写入');
+  assert.equal(second.items[0].status, 'already-done', '已写键重试应报 already-done');
+  assert.deepEqual(fs.readFileSync(memory(root)), afterFirst, '重试不得再次写入');
+  assert.equal(second.counts.failed, 0);
 });
 
 /**
@@ -294,6 +295,68 @@ test('corrupt library yields no preview and no writes', async () => {
   assert.deepEqual(fs.readFileSync(memory(root)), before);
   assert.equal(fs.existsSync(cacheFile(root)), false);
   assert.ok(audit.events.some((event) => event.action === 'save' && event.outcome === 'blocked'));
+});
+
+/**
+ * Given：暂停条目已按现状刷新进本轮 handle（rePreview 返回新信封）
+ * When：宿主勾选 rePreview 里的刷新条目并再次 applyConfirmations
+ * Then：刷新条目按新基准版本写入成功（written）；不是 stale-confirmation
+ * 防回归：并发暂停后同轮无法完成重新确认，或刷新条目被误拒
+ */
+test('refreshed paused item can be re-confirmed and written in the same round', async () => {
+  const root = temp();
+  init(root, { auto_load: 'false', auto_save: 'true', auto_rate: 'false' });
+  addRecord(root, 'CONFIRM_RETRY_ORIGINAL_07j');
+  const session = new MemorySession({ projectRoot: root, agent: null });
+  await session.beginTask({ task_id: 'confirm-task-10', query: 'CONFIRM_RETRY_SENTINEL' });
+  const end = await session.endTask({ conclusions: [
+    { kind: 'revise', target: '0001', content: 'CONFIRM_RETRY_STALE_07j', evidence: '实测新结论' },
+  ] });
+
+  // 预览后外部并发改动目标记录。
+  const body = path.join(root, 'race.txt');
+  fs.writeFileSync(body, 'CONFIRM_RETRY_EXTERNAL_07j');
+  run(root, 'update', '0001', '--content-file', body);
+
+  const first = await session.applyConfirmations([envelopeFor(end, 'revise:0001')]);
+  assert.equal(first.items[0].status, 'paused-conflict');
+  assert.ok(first.rePreview && first.rePreview.items.length === 1, '暂停项应有刷新预览');
+
+  // 重新勾选刷新后的条目（新信封，新基准版本）。
+  const second = await session.applyConfirmations([first.rePreview.items[0]]);
+  assert.equal(second.items[0].status, 'written', `刷新条目应可写入：${JSON.stringify(second.items)}`);
+  const content = fs.readFileSync(memory(root), 'utf8');
+  assert.match(content, /CONFIRM_RETRY_EXTERNAL_07j\nCONFIRM_RETRY|CONFIRM_RETRY_STALE_07j/);
+});
+
+/**
+ * Given：首轮确认 add 失败（写入前注入失败），现场仍未写入
+ * When：同轮用原信封重试且失败已解除
+ * Then：重试先查现场（未达目标）后写入成功 written；不误报 already-done
+ * 防回归：失败项同轮无法重试，或未查现场就跳过
+ */
+test('failed item can be retried in the same round after the failure clears', async () => {
+  const root = temp();
+  init(root, { auto_load: 'false', auto_save: 'true', auto_rate: 'false' });
+  const session = new MemorySession({ projectRoot: root, agent: null });
+  await session.beginTask({ task_id: 'confirm-task-11', query: 'CONFIRM_FAILRETRY_SENTINEL' });
+  const end = await session.endTask({ conclusions: [eligible('CONFIRM_FAILRETRY_07k')] });
+  const envelope = envelopeFor(end, 'add:1');
+
+  // 第一轮：注入 add 失败（临时 runner 包装，只失败一次）。
+  const realRunCli = session.runCli;
+  let addFailures = 1;
+  session.runCli = (request) => {
+    if (request.args[0] === 'add' && addFailures > 0) { addFailures -= 1; throw new Error('模拟写入失败'); }
+    return realRunCli(request);
+  };
+  const first = await session.applyConfirmations([envelope]);
+  assert.equal(first.items[0].status, 'failed', '首轮应报失败');
+  session.runCli = realRunCli;
+
+  const second = await session.applyConfirmations([envelope]);
+  assert.equal(second.items[0].status, 'written', `失败解除后同轮重试应成功：${JSON.stringify(second.items)}`);
+  assert.match(fs.readFileSync(memory(root), 'utf8'), /CONFIRM_FAILRETRY_07k/);
 });
 
 /**

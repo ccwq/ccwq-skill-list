@@ -543,31 +543,34 @@ export class MemorySession {
 
   /**
    * 应用确认条目（工单 07）：只接受本会话本轮 confirm handle 的信封。
-   * handle 用后即焚；重试仅对失败项可用（同轮重试）。写入经 CAS 复核，
-   * 冲突项 paused-conflict 并同时返回受影响条目基于现状的新预览供重新勾选；
-   * 独立项继续。跨会话或重新发起须重新 endTask 预览 + 勾选。
+   * 已写键不可重复应用（already-done），失败项本轮可重试（先查现场）；
+   * 写入经 CAS 复核，冲突项 paused-conflict，同时按现状刷新 handle 内条目
+   * 并返回新预览供重新勾选（重新勾选构成新的明确确认）；独立项继续。
+   * 跨会话或重新发起须重新 endTask 预览 + 勾选。
    */
   async applyConfirmations(confirmed = []) {
     if (!this.started || !this.ended) throw new Error('收尾确认只能在本任务结束后执行');
     if (!Array.isArray(confirmed)) throw new TypeError('confirmed 必须是数组');
     const handle = this.confirmHandle;
     const result = applyConfirmedWrites(handle, this, { confirmed });
-    // handle 用后即焚：一轮只可完整应用一次。
-    this.confirmHandle = null;
-    // 冲突项重新展示：基于现状重新出预览，供宿主再次勾选（同一会话内重试）。
+    // 冲突项按现状刷新：新预览内嵌同轮 token，重新勾选后才可再应用。
     const pausedKeys = new Set(result.items.filter((r) => r.status === 'paused-conflict').map((r) => r.key));
     let rePreview = null;
     if (pausedKeys.size && handle) {
       try {
         const records = readCurrentRecords(this);
         const paused = handle.items.filter((item) => pausedKeys.has(item.key));
-        // 只重出仍适用的目标条目：目标被删的条目由 planSavePreview 标 target-missing。
         const plan = planSavePreview({ records, proposals: paused.map((item) => (
           item.kind === 'add'
             ? { type: item.type, content: item.content, group: item.group, evidence: item.evidence, verified: true, isNew: true, conflictFree: true }
             : { kind: item.kind, target: item.target, content: item.content, evidence: item.evidence }
         )) });
         rePreview = { items: plan.items, skipped: plan.skipped };
+        if (plan.items.length) {
+          handle.refresh(plan.items);
+          // 宿主拿到的是刷新后的带 token 条目（同轮新信封），不是无 token 的原始计划。
+          rePreview.items = handle.items.filter((item) => pausedKeys.has(item.key));
+        }
       } catch { rePreview = null; }
     }
     return Object.freeze({ ...result, rePreview });
