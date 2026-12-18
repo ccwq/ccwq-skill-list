@@ -3125,6 +3125,8 @@ min_freshness: ${config.min_freshness}
     'config.yaml', 'memory.md', 'evidence.jsonl', 'tags.json',
     'cache.jsonl', 'cache.lock', 'memory.lock', 'evidence.lock',
     'backups', 'psm-cli.js', 'view-memoery.js',
+    // 接入中断凭据（工单 05）：存在即代表同一次接入未完成；成功后由执行阶段清除。
+    'setup-resume.json',
   ]);
   const LIBRARY_LABELS = {
     missing: '缺库',
@@ -3310,7 +3312,28 @@ min_freshness: ${config.min_freshness}
     // 显式初始化只在缺库（接入）或半初始化（补齐缺失文件）时补文件；
     // 核心损坏时拒绝，不补缺、不重置。
     requireRepairableLibrary('init');
-    fs.mkdirSync(p.base, { recursive: true }); if (!fs.existsSync(p.config)) fs.writeFileSync(p.config, configText(CONFIG_DEFAULT)); if (!fs.existsSync(p.memory)) fs.writeFileSync(p.memory, '<!-- <psm-store version="1" next_id="0001" group_dimension="" /> -->\n'); initializeLedger(p.root); ensureCacheIgnored(p.root); console.log('PSM_INITIALIZED');
+    // setup 恢复通道（--dry-run）：输出本次 init 拟创建文件的确定性内容摘要，
+    // 零写入；摘要与真正落盘走同一份初始化器字面量，供接入凭据核对用。
+    if (has('--dry-run')) {
+      const planTargets = [
+        { path: 'config.yaml', content: configText(CONFIG_DEFAULT) },
+        { path: 'memory.md', content: '<!-- <psm-store version="1" next_id="0001" group_dimension="" /> -->\n' },
+        { path: 'evidence.jsonl', content: '' },
+      ];
+      return json({
+        command: 'init-plan',
+        base: p.base,
+        targets: planTargets.map((t) => {
+          const bytes = Buffer.from(t.content, 'utf8');
+          return { path: t.path, bytes: bytes.length, sha256: crypto.createHash('sha256').update(bytes).digest('hex') };
+        }),
+      });
+    }
+    fs.mkdirSync(p.base, { recursive: true }); if (!fs.existsSync(p.config)) fs.writeFileSync(p.config, configText(CONFIG_DEFAULT)); if (!fs.existsSync(p.memory)) fs.writeFileSync(p.memory, '<!-- <psm-store version="1" next_id="0001" group_dimension="" /> -->\n'); initializeLedger(p.root);
+    // setup 通道（--no-gitignore）：只建必要库文件，不增删 .gitignore（spec §3.4
+    // 禁止接入流程改写旧暂存忽略项）；legacy 裸 init 保持写 cache 屏蔽块。
+    if (!has('--no-gitignore')) ensureCacheIgnored(p.root);
+    console.log('PSM_INITIALIZED');
   }
 
   // --- 项目运行时部署与升级 -----------------------------------------------
