@@ -149,3 +149,45 @@ test('raw slash arguments never enter a shell', async () => {
   // 记录内容只能作为记忆正文经 stdin/参数数组传递，绝不能成为命令的一部分。
   assert.equal(runner.calls.some((c) => c.includes('echo done')), false);
 });
+
+/**
+ * Given：`/psm --setup` 的接入调用，runSetup 依赖尚未注入
+ * When：经入口 seam 运行
+ * Then：仍返回 setup 路由与「未注入」提示，不做任何安装/建库/写规则
+ * 防回归：宿主未注入 setup 依赖时静默走默认写入路径
+ */
+test('setup route without injected dependency reports not-wired and writes nothing', async () => {
+  const calls = [];
+  const result = await runInvocation('--setup', {
+    projectRoot: 'X:/unused',
+    runCli: ({ args }) => { calls.push(args.join(' ')); return { stdout: '', stderr: '', status: 0 }; },
+  });
+
+  assert.equal(result.route, 'setup');
+  assert.ok(/未注入/.test(result.notice), `应提示未注入：${result.notice}`);
+  assert.deepEqual(calls, [], '未注入依赖时零 CLI 调用');
+});
+
+/**
+ * Given：宿主注入 runSetup（可注入依赖，工单 05 接线）
+ * When：`/psm --setup` 经入口 seam 运行
+ * Then：setup 路由调用注入的 runSetup（携带 projectRoot 与 confirmed:false 预检语义），
+ *       返回其结果；未确认（confirmed 缺省）时零写入
+ * 防回归：入口 setup 分支绕过注入点直连执行器，宿主无法控制写入授权
+ */
+test('setup route delegates to the injected runSetup dependency', async () => {
+  const calls = [];
+  const result = await runInvocation('--setup', {
+    projectRoot: 'X:/unused',
+    runSetupDeps: {
+      runSetup: (options) => { calls.push(options); return { ok: false, applied: [], pending: [], errors: ['未确认接入：本次零写入，预检差异请通过 planSetup 查看'], stages: {} }; },
+    },
+  });
+
+  assert.equal(result.route, 'setup');
+  assert.equal(result.setup.ok, false, '未确认时执行器返回未写入');
+  assert.equal(calls.length, 1, '注入的 runSetup 恰好被调用一次');
+  assert.equal(calls[0].projectRoot, 'X:/unused');
+  assert.equal(calls[0].confirmed, false, '入口层不带确认语义，确认由宿主交互层决定');
+  assert.ok(/预检/.test(result.notice), 'notice 应指向预检差异');
+});

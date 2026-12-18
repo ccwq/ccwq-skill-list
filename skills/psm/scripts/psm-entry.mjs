@@ -72,9 +72,19 @@ export async function runInvocation(raw, options = {}) {
       // 整次拒绝：不执行附带任务、不写入、不建会话。
       return { route: 'refuse', kind: 'refuse', result };
     case 'setup':
-      // 接入分流；写入流程属后续工单，这里只交付路由与提示。
+      // 接入分流；写入授权（confirmed）由宿主交互层决定，入口层永远以
+      // confirmed:false 调用执行器——只产出预检差异，不做任何写入。
+      // 未注入 runSetupDeps 时保持「未实装」提示，零 CLI 调用。
+      if (typeof options.runSetupDeps?.runSetup !== 'function') {
+        return { route: 'setup', kind: 'setup', result,
+          notice: '接入执行器未注入：本调用只完成分流确认，未做任何写入。' };
+      }
       return { route: 'setup', kind: 'setup', result,
-        notice: '接入流程未实装：本调用只完成分流确认，未做任何写入。' };
+        setup: options.runSetupDeps.runSetup({
+          projectRoot: options.projectRoot,
+          confirmed: false,
+        }),
+        notice: '接入预检完成（未确认，零写入）；差异与冲突见 setup 结果，确认后由宿主再调用执行器。' };
     case 'maintenance':
       return { route: 'maintenance', kind: 'maintenance', result };
     case 'task':
