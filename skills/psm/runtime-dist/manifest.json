@@ -83,6 +83,18 @@
         "viewer-page.mjs",
         "psm-cli-core.mjs"
       ]
+    },
+    "388be04d99266c6b63e0f35199b9f95b145f891ec00d90127a5e937bd6a111d9": {
+      "built_from": [
+        "memory-store.mjs",
+        "memory-lock.mjs",
+        "evidence-ledger.mjs",
+        "memory-tags.mjs",
+        "memory-cache.mjs",
+        "viewer-server.mjs",
+        "viewer-page.mjs",
+        "psm-cli-core.mjs"
+      ]
     }
   },
   "name": "psm-cli.js",
