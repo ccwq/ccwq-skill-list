@@ -200,3 +200,63 @@ test('after wiki page verified, linked short judgment may be written with its ne
   const content = fs.readFileSync(memory(root), 'utf8');
   assert.match(content, /链接门哨兵结论，见 \[链接页\]\(\.\.\/wiki\/link\.md\)/, '带新链接的短判断应原样写入');
 });
+
+/**
+ * Given：`--no-save`（auto_save=false）任务收尾，同时提交 Wiki 页与短判断候选
+ * When：endTask
+ * Then：wikiPreview 与 savePreview 均为 null、两类 handle 均不出；项目内
+ *       wiki/ 与 memory.md 零改动；save 审计为 disabled（两类内容建议一起关）
+ * 防回归：--no-save 只关短判断预览而 Wiki 预览照常弹出
+ */
+test('no-save suppresses both wiki and short-judgment previews', async () => {
+  const root = temp();
+  init(root, {});
+  setConfig(root, { auto_load: 'false', auto_save: 'false', auto_rate: 'false' });
+  declareWikiLocation(root);
+  const beforeMemory = fs.readFileSync(memory(root));
+  const audit = [];
+  const session = new MemorySession({ projectRoot: root, agent: null, audit: { emit: (e) => audit.push(e) } });
+  await session.beginTask({ task_id: 'w-05', query: '双关断哨兵' });
+
+  const end = await session.endTask({
+    wikiPages: [wikiPage('wiki/suppressed.md', '# 不该写')],
+    conclusions: [eligible('双关断哨兵结论')],
+  });
+
+  assert.equal(end.wikiPreview, null, '--no-save 下不得出 Wiki 预览');
+  assert.equal(end.savePreview, null, '--no-save 下不得出短判断预览');
+  assert.equal(end.wikiConfirmHandle, null);
+  assert.equal(fs.existsSync(path.join(root, 'wiki', 'suppressed.md')), false, '不得写入页面');
+  assert.deepEqual(fs.readFileSync(memory(root)), beforeMemory, '不得写入短判断');
+  assert.ok(audit.some((e) => e.action === 'save' && e.outcome === 'blocked'), 'save 审计应为 disabled');
+});
+
+/**
+ * Given：双预览均已出，宿主两类全跳过（两次确认各传空数组）
+ * When：applyWikiConfirmations([]) 与 applyConfirmations([])
+ * Then：全部条目如实报 declined；项目内 wiki/ 与 memory.md 零写入、零候选队列
+ * 防回归：全跳过被误报失败，或留下任何半写状态
+ */
+test('skipping both categories writes nothing and reports declined honestly', async () => {
+  const root = temp();
+  init(root, {});
+  setConfig(root, { auto_load: 'false', auto_save: 'true', auto_rate: 'false' });
+  declareWikiLocation(root);
+  const beforeMemory = fs.readFileSync(memory(root));
+  const session = new MemorySession({ projectRoot: root, agent: null });
+  await session.beginTask({ task_id: 'w-06', query: '全跳过哨兵' });
+  const end = await session.endTask({
+    wikiPages: [wikiPage('wiki/skipped.md', '# 跳过页')],
+    conclusions: [eligible('全跳过哨兵结论')],
+  });
+
+  const wikiApplied = await session.applyWikiConfirmations([]);
+  const applied = await session.applyConfirmations([]);
+
+  assert.ok(wikiApplied.items.every((r) => r.status === 'declined'), `Wiki 全跳过应 declined：${JSON.stringify(wikiApplied.items)}`);
+  assert.ok(applied.items.every((r) => r.status === 'declined'), `短判断全跳过应 declined：${JSON.stringify(applied.items)}`);
+  assert.equal(wikiApplied.counts.failed, 0, '跳过不是失败');
+  assert.equal(applied.counts.failed, 0, '跳过不是失败');
+  assert.equal(fs.existsSync(path.join(root, 'wiki', 'skipped.md')), false, '跳过不得写页面');
+  assert.deepEqual(fs.readFileSync(memory(root)), beforeMemory, '跳过不得写短判断');
+});
