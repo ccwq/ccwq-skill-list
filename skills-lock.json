@@ -46,11 +46,6 @@
       "sourceType": "local",
       "computedHash": "a00f570df0e65adf60c6bfddcf167770e11ea22b825eb23fa78ed5c2abfbeada"
     },
-    "joint-debugging": {
-      "source": ".",
-      "sourceType": "local",
-      "computedHash": "10960b88f7d8809d429f373edada43320a759cbae3c50ab4ba980af6af109c61"
-    },
     "lite-team": {
       "source": ".",
       "sourceType": "local",

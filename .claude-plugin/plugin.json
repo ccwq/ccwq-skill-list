@@ -10,7 +10,6 @@
     "./skills/debug-instrumentation",
     "./skills/dockerhub-mirror",
     "./skills/git-up",
-    "./skills/joint-debugging",
     "./skills/ntl-script-descriptions",
     "./skills/pro-grilling",
     "./skills/project-self-memory",
