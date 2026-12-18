@@ -25,6 +25,7 @@ const manifestFile = path.join(distDir, 'manifest.json');
 
 /** Fixed build order; every entry is (exported name, source file). */
 const MODULES = [
+  ['dataroot', 'data-root.mjs'],
   ['store', 'memory-store.mjs'],
   ['lock', 'memory-lock.mjs'],
   ['ledger', 'evidence-ledger.mjs'],
@@ -36,6 +37,7 @@ const MODULES = [
 
 /** Known static imports each module may declare (name → imported bindings). */
 const IMPORTS = {
+  'data-root.mjs': ['fs', 'path'],
   'memory-store.mjs': [],
   'memory-lock.mjs': ['fs', 'path'],
   'evidence-ledger.mjs': ['crypto', 'fs', 'path'],
@@ -114,15 +116,14 @@ function build() {
   const nodeModules = [...new Set(factories.flatMap((f) => f.nodeImports).concat(['http']))];
   const entry = `#!/usr/bin/env node
 /*
- * view-memoery.js — project-self-memory 紧凑查看器（自包含单文件产物）。
+ * view-memoery.js — PSM 独立兼容查看器（自包含单文件产物）。
  *
- * 由 skills/project-self-memory/scripts/build-viewer.mjs 生成。
+ * 由 skills/psm/scripts/build-viewer.mjs 生成。
  * 重新生成：node scripts/build-viewer.mjs
  * 一致性校验（不写文件）：node scripts/build-viewer.mjs --check
  *
  * 运行要求：Node 22+（以 Node 24 验证）。无第三方依赖；不访问网络；
- * 只监听 127.0.0.1；记忆目录固定为脚本所在目录内最近一层的
- * .project-self-memory/（项目根与 .project-self-memory/ 内启动均可）。
+ * 只监听 127.0.0.1；从脚本位置识别项目，已有旧库则沿用，否则选择 .psm/。
  *
  * 用法：
  *   node view-memoery.js [--port N] [--no-open]
@@ -175,22 +176,23 @@ function launchBrowser(url) {
   }).catch(() => console.log('PSM_VIEWER_OPEN_FAILED: 请手动复制上方地址到浏览器'));
 }
 
-// Memory directory is pinned to the nearest '.project-self-memory/' inside the
-// script's own directory; arbitrary paths are refused.
-// 部署契约：脚本随 init 放在库目录内（'.project-self-memory' 或新槽 '.psm'，
-// 工单 14）时取父目录为项目根；复制到项目根手动启动也受支持。
-// 不用 require.resolve：ESM 宿主没有 require。
+// 脚本可位于项目根或数据槽内；项目确定后仍按同一优先规则选择库。
 const scriptDir = path.dirname(path.resolve(process.argv[1] || '.'));
 const slotName = path.basename(scriptDir);
 const inLibrary = slotName === '.project-self-memory' || slotName === '.psm';
 const projectRoot = inLibrary ? path.dirname(scriptDir) : scriptDir;
-// 统一选址（工单 14）：查看器读所选库目录（新库 .psm/、旧库 .project-self-memory/）。
-const libraryBase = inLibrary ? scriptDir : path.join(projectRoot, '.project-self-memory');
+const { selectDataRoot, dataRootIdentity } = datarootFactory({}, fs, path);
+const selected = selectDataRoot(projectRoot);
+const unsafe = selected.diagnostics.find((item) => item.severity === 'unusable');
+if (unsafe) throw Error(unsafe.issue);
+const libraryBase = selected.dir;
+const expectedRoot = dataRootIdentity(projectRoot);
 const token = crypto.randomBytes(32).toString('hex');
 const { server: httpServer } = server.createViewerServer({
   fs, path, crypto, http, store, lock, ledger, tags, cache,
   projectRoot, token, pageHtml: page.VIEWER_PAGE_HTML,
   baseDir: libraryBase,
+  rootUnchanged: () => Boolean(expectedRoot) && dataRootIdentity(projectRoot) === expectedRoot,
 });
 httpServer.listen(port, '127.0.0.1', () => {
   const address = httpServer.address();

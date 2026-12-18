@@ -85,6 +85,10 @@ export function createCli(deps) {
   function paths() {
     const root = path.resolve(opt('--project-root') || boundProjectRoot() || process.cwd());
     const picked = selectDataRoot(root);
+    const expected = opt('--expect-data-root');
+    if (expected !== null && (deps.dataRootIdentity?.(root) !== expected || picked.dir !== JSON.parse(expected)[0])) {
+      throw Error('PSM_CONFLICT: 所选库目录已变化，须重新预览并确认');
+    }
     const base = picked.dir;
     return {
       root, base,
@@ -399,6 +403,12 @@ min_freshness: ${config.min_freshness}
       reasons: [], missing_files: [], unknown_entries: [],
       tags_enabled: true, tags_diagnostics: [], writable: false,
     };
+    const unsafe = p.dataRootDiagnostics.find((item) => item.severity === 'unusable');
+    if (unsafe) {
+      state.state = 'corrupt'; state.label = LIBRARY_LABELS.corrupt; state.failure_point = '目录';
+      state.reasons.push(`${unsafe.dir}：${unsafe.issue}`);
+      return state;
+    }
     if (!fs.existsSync(p.base)) {
       state.reasons.push('记忆库目录不存在');
       state.missing_files = [...LIBRARY_CORE_FILES];
@@ -596,6 +606,8 @@ min_freshness: ${config.min_freshness}
     return { exists: true, symlink, hash, official, up_to_date: hash !== null && hash === current };
   }
   function runtimeInstall() {
+    const selected = paths();
+    if (selected.dataRootDiagnostics.some((item) => item.severity === 'unusable')) throw Error('PSM_RUNTIME_REFUSED: 库目录不可安全使用');
     const source = distributionPath();
     if (!fs.existsSync(source)) throw Error(`PSM_RUNTIME_REFUSED: 发行产物缺失 ${source}；请先构建 runtime-dist/${RUNTIME_FILE}`);
     const target = runtimeTarget();
@@ -637,6 +649,8 @@ min_freshness: ${config.min_freshness}
     });
   }
   function runtimeUpdate() {
+    const selected = paths();
+    if (selected.dataRootDiagnostics.some((item) => item.severity === 'unusable')) throw Error('PSM_RUNTIME_REFUSED: 库目录不可安全使用');
     const source = distributionPath();
     if (!fs.existsSync(source)) throw Error(`PSM_RUNTIME_REFUSED: 发行产物缺失 ${source}；请先构建 runtime-dist/${RUNTIME_FILE}`);
     const target = runtimeTarget();
@@ -690,13 +704,20 @@ min_freshness: ${config.min_freshness}
     const openMode = process.env.PSM_VIEWER_OPEN === 'echo'
       ? 'echo'
       : (args.includes('--no-open') || process.env.PSM_VIEWER_OPEN === '0' ? '' : 'open');
-    const root = paths().root;
+    const selected = paths();
+    const unsafe = selected.dataRootDiagnostics.find((item) => item.severity === 'unusable');
+    if (unsafe) throw Error(`${unsafe.dir}：${unsafe.issue}`);
+    const root = selected.root;
     const token = crypto.randomBytes(32).toString('hex');
     const { server: httpServer } = server.createViewerServer({
       fs, path, crypto, http, store, lock, ledger, tags, cache,
       projectRoot: root, token, pageHtml: page.VIEWER_PAGE_HTML,
       // 统一选址（工单 14）：查看器读同一库（记忆、账本、缓存、标签、锁同库）。
-      baseDir: paths().base,
+      baseDir: selected.base,
+      rootUnchanged: deps.dataRootIdentity ? (() => {
+        const expected = deps.dataRootIdentity(root);
+        return () => Boolean(expected) && deps.dataRootIdentity(root) === expected;
+      })() : undefined,
     });
     try {
       await new Promise((resolve, reject) => {
@@ -781,6 +802,8 @@ min_freshness: ${config.min_freshness}
       tags_diagnostics: state.tags_diagnostics,
       notice: libraryNotice(state),
       next_step: LIBRARY_NEXT_STEP[state.state],
+      data_root: paths().base,
+      coexistence: paths().dataRootCoexistence,
     });
   }
   function read() {
@@ -1304,7 +1327,8 @@ min_freshness: ${config.min_freshness}
    */
   async function run(argv) {
     raw = Array.isArray(argv) ? argv.slice() : [];
-    args = raw.filter((v, i) => v !== '--project-root' && raw[i - 1] !== '--project-root');
+    args = raw.filter((v, i) => !['--project-root', '--expect-data-root'].includes(v)
+      && !['--project-root', '--expect-data-root'].includes(raw[i - 1]));
     opt = (name) => { const i = raw.indexOf(name); return i < 0 ? null : raw[i + 1]; };
     has = (name) => args.includes(name);
     return main();

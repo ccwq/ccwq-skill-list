@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
-import { selectDataRoot } from './data-root.mjs';
+import { dataRootIdentity, selectDataRoot } from './data-root.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SOURCE_ENTRY = path.join(here, 'memory.mjs');
@@ -144,9 +144,12 @@ function checkResumable(projectRoot, credential) {
     return { resumable: false, reason: '凭据目标清单与本次计划不一致' };
   }
   const base = libraryBase(projectRoot);
+  if (credential.library_identity !== dataRootIdentity(projectRoot)) {
+    return { resumable: false, reason: '接入凭据与当前库目录身份不匹配' };
+  }
   const entries = fs.existsSync(base) ? fs.readdirSync(base) : [];
-  // 凭据 targets 内的文件属预期进度（init 可能已写完一部分）；其余条目是不明内容。
-  const declared = new Set([...targets, RESUME_CREDENTIAL_FILE]);
+  // 凭据 targets 内的文件属预期进度（init 可能已写完一部分）；README 只会在库验证后写入。
+  const declared = new Set([...targets, RESUME_CREDENTIAL_FILE, 'README.md']);
   const unexpected = entries.filter((name) => !declared.has(name));
   if (unexpected.length > 0) {
     return { resumable: false, reason: `库目录含凭据之外的不明内容：${unexpected.join('、')}` };
@@ -193,12 +196,14 @@ export function planSetup({ projectRoot, lockFiles = [], runCli = defaultRunCli 
   return {
     version: 2,
     projectRoot,
-    order: ['init', 'root-rule'],
+    order: ['init', 'readme', 'root-rule'],
     install: null,
     library: {
       state: library.state, label: library.label, action: libraryAction,
       // 所选库目录（工单 14）：统一选址结果；接入批准绑定此目录。
       base: libraryBase(projectRoot),
+      identity: dataRootIdentity(projectRoot),
+      coexistence: library.coexistence ?? null,
       reasons: [...library.reasons, ...containment],
     },
     rootRule: { ...rootRule, state: rootRuleState, action: rootRuleAction },
@@ -219,10 +224,10 @@ export function planSetup({ projectRoot, lockFiles = [], runCli = defaultRunCli 
  */
 function planReadme(projectRoot) {
   const file = path.join(libraryBase(projectRoot), 'README.md');
-  if (!fs.existsSync(file)) return { path: file, action: 'create' };
   try {
-    if (!fs.statSync(file).isFile()) return { path: file, action: 'refuse', reason: '已存在但不是普通文件，不覆盖' };
+    if (!fs.lstatSync(file).isFile()) return { path: file, action: 'refuse', reason: '已存在但不是普通文件，不覆盖' };
   } catch (error) {
+    if (error.code === 'ENOENT') return { path: file, action: 'create' };
     return { path: file, action: 'refuse', reason: `状态不可读：${error.message}` };
   }
   return { path: file, action: 'skip' };

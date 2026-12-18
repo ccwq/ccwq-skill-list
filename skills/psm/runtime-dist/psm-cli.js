@@ -1218,7 +1218,7 @@ function selectDataRoot(projectRoot) {
       }
     }
 
-    const coexistence = newKind === 'dir' ? reportCoexistence(root, newDir, newKind) : null;
+    const coexistence = newKind === 'dir' ? reportCoexistence(root, newDir) : null;
     return {
       slot: 'legacy', dir: legacyDir,
       diagnostics,
@@ -1236,18 +1236,37 @@ function selectDataRoot(projectRoot) {
         : '旧库路径存在但不是普通目录',
       handling: '按 §2.2 停用记忆、只读诊断；不静默切换到 .psm。',
     });
-    return { slot: 'legacy', dir: legacyDir, diagnostics, coexistence: null };
+    return { slot: 'legacy', dir: legacyDir, diagnostics, coexistence: newKind === 'dir' ? reportCoexistence(root, newDir) : null };
   }
 
-  // 3) 旧槽位不存在 → 缺旧库，选 .psm；新槽位若也异常则如实诊断。
-  const coexistence = null;
-  return { slot: 'new', slotReason: 'legacy-missing', dir: newDir, diagnostics, coexistence };
+  // 3) 旧槽位不存在才选新槽；新槽异常同样不能读取或写入。
+  if (newKind !== 'dir' && newKind !== 'missing') {
+    diagnostics.push({ slot: 'new', dir: newDir, severity: 'unusable', issue: '新库路径不可安全使用或不是普通目录' });
+  }
+  return { slot: 'new', slotReason: 'legacy-missing', dir: newDir, diagnostics, coexistence: null };
+}
+
+/** 确认绑定：同名目录被换掉不能复用旧授权；缺库绑定实际父目录。 */
+function dataRootIdentity(projectRoot) {
+  const { dir } = selectDataRoot(projectRoot);
+  try {
+    const stat = fs.lstatSync(dir, { bigint: true });
+    if (!stat.isDirectory()) return null;
+    return JSON.stringify([dir, fs.realpathSync(dir), String(stat.dev), String(stat.ino)]);
+  } catch (error) {
+    if (error.code !== 'ENOENT') return null;
+    try {
+      const parent = path.dirname(dir);
+      const stat = fs.statSync(parent, { bigint: true });
+      return JSON.stringify([dir, path.join(fs.realpathSync(parent), path.basename(dir)), String(stat.dev), String(stat.ino), 'missing']);
+    } catch { return null; }
+  }
 }
 
 /**
  * 并存报告对象：明示所用旧路径与未使用的新路径，不合并、不搬动、不删除。
  */
-function reportCoexistence(root, newDir, newKind) {
+function reportCoexistence(root, newDir) {
   return {
     used: path.join(root, LEGACY_SLOT),
     unused: newDir,
@@ -1255,7 +1274,7 @@ function reportCoexistence(root, newDir, newKind) {
   };
 }
 
-  return { LEGACY_SLOT, NEW_SLOT, selectDataRoot };
+  return { LEGACY_SLOT, NEW_SLOT, selectDataRoot, dataRootIdentity };
 };
 
 const serverFactory = (deps) => {
@@ -1562,6 +1581,10 @@ function createViewerServer(deps) {
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)
       || Object.keys(payload).some((key) => !allowed.has(key))) {
       json(res, 400, { error: 'BAD_FIELDS', message: `只允许 ${[...allowed].join('、')} 字段` });
+      return null;
+    }
+    if (deps.rootUnchanged && !deps.rootUnchanged()) {
+      json(res, 409, { error: 'CONFLICT', message: '所选库目录已变化；请重启查看器后重新确认' });
       return null;
     }
     return payload;
@@ -3112,6 +3135,10 @@ function createCli(deps) {
   function paths() {
     const root = path.resolve(opt('--project-root') || boundProjectRoot() || process.cwd());
     const picked = selectDataRoot(root);
+    const expected = opt('--expect-data-root');
+    if (expected !== null && (deps.dataRootIdentity?.(root) !== expected || picked.dir !== JSON.parse(expected)[0])) {
+      throw Error('PSM_CONFLICT: 所选库目录已变化，须重新预览并确认');
+    }
     const base = picked.dir;
     return {
       root, base,
@@ -3426,6 +3453,12 @@ min_freshness: ${config.min_freshness}
       reasons: [], missing_files: [], unknown_entries: [],
       tags_enabled: true, tags_diagnostics: [], writable: false,
     };
+    const unsafe = p.dataRootDiagnostics.find((item) => item.severity === 'unusable');
+    if (unsafe) {
+      state.state = 'corrupt'; state.label = LIBRARY_LABELS.corrupt; state.failure_point = '目录';
+      state.reasons.push(`${unsafe.dir}：${unsafe.issue}`);
+      return state;
+    }
     if (!fs.existsSync(p.base)) {
       state.reasons.push('记忆库目录不存在');
       state.missing_files = [...LIBRARY_CORE_FILES];
@@ -3623,6 +3656,8 @@ min_freshness: ${config.min_freshness}
     return { exists: true, symlink, hash, official, up_to_date: hash !== null && hash === current };
   }
   function runtimeInstall() {
+    const selected = paths();
+    if (selected.dataRootDiagnostics.some((item) => item.severity === 'unusable')) throw Error('PSM_RUNTIME_REFUSED: 库目录不可安全使用');
     const source = distributionPath();
     if (!fs.existsSync(source)) throw Error(`PSM_RUNTIME_REFUSED: 发行产物缺失 ${source}；请先构建 runtime-dist/${RUNTIME_FILE}`);
     const target = runtimeTarget();
@@ -3664,6 +3699,8 @@ min_freshness: ${config.min_freshness}
     });
   }
   function runtimeUpdate() {
+    const selected = paths();
+    if (selected.dataRootDiagnostics.some((item) => item.severity === 'unusable')) throw Error('PSM_RUNTIME_REFUSED: 库目录不可安全使用');
     const source = distributionPath();
     if (!fs.existsSync(source)) throw Error(`PSM_RUNTIME_REFUSED: 发行产物缺失 ${source}；请先构建 runtime-dist/${RUNTIME_FILE}`);
     const target = runtimeTarget();
@@ -3717,13 +3754,20 @@ min_freshness: ${config.min_freshness}
     const openMode = process.env.PSM_VIEWER_OPEN === 'echo'
       ? 'echo'
       : (args.includes('--no-open') || process.env.PSM_VIEWER_OPEN === '0' ? '' : 'open');
-    const root = paths().root;
+    const selected = paths();
+    const unsafe = selected.dataRootDiagnostics.find((item) => item.severity === 'unusable');
+    if (unsafe) throw Error(`${unsafe.dir}：${unsafe.issue}`);
+    const root = selected.root;
     const token = crypto.randomBytes(32).toString('hex');
     const { server: httpServer } = server.createViewerServer({
       fs, path, crypto, http, store, lock, ledger, tags, cache,
       projectRoot: root, token, pageHtml: page.VIEWER_PAGE_HTML,
       // 统一选址（工单 14）：查看器读同一库（记忆、账本、缓存、标签、锁同库）。
-      baseDir: paths().base,
+      baseDir: selected.base,
+      rootUnchanged: deps.dataRootIdentity ? (() => {
+        const expected = deps.dataRootIdentity(root);
+        return () => Boolean(expected) && deps.dataRootIdentity(root) === expected;
+      })() : undefined,
     });
     try {
       await new Promise((resolve, reject) => {
@@ -3808,6 +3852,8 @@ min_freshness: ${config.min_freshness}
       tags_diagnostics: state.tags_diagnostics,
       notice: libraryNotice(state),
       next_step: LIBRARY_NEXT_STEP[state.state],
+      data_root: paths().base,
+      coexistence: paths().dataRootCoexistence,
     });
   }
   function read() {
@@ -4331,7 +4377,8 @@ min_freshness: ${config.min_freshness}
    */
   async function run(argv) {
     raw = Array.isArray(argv) ? argv.slice() : [];
-    args = raw.filter((v, i) => v !== '--project-root' && raw[i - 1] !== '--project-root');
+    args = raw.filter((v, i) => !['--project-root', '--expect-data-root'].includes(v)
+      && !['--project-root', '--expect-data-root'].includes(raw[i - 1]));
     opt = (name) => { const i = raw.indexOf(name); return i < 0 ? null : raw[i + 1]; };
     has = (name) => args.includes(name);
     return main();
@@ -4410,7 +4457,7 @@ const core = coreFactory({});
 const release = {
   runtimeVersion: "1.0.0",
   knownRuntimeHashes: ["402db2f5f3cb5dd05188842991108c432ba80d01ba328972f91280497661ce36"],
-  knownViewerHashes: ["0ecad1b05ee551947cb909bd37c2483857c639e0c464be298992755c3047816c","92926da30ab989988db85f33ec1d3a985989303fff664fe0097e8afe17b14ac4","6bbf63e788262f8815caa0665afb8ba089edf50986dccd49c58983e4fd228353","e73c089a2fe16d938ae977ab305b41a0d9713a00fbe6ba0c79fe3c3af3fe5485","bf9cfb7b9599cee24ed506ae47f69d955e6d7e3e45425db4dac3eb20ab2938b7","40589187a693e4d2a4328bc563887ebf51df6797e6ff09c1041fbd8f57cacadc","f11f86a6c3a7af76747adb53f75fb4dd84a1acc96dce01f51e6008f4a1f5bc37","79f9a7ab5fe8b7b56258b04a01542a3a91dcaa53ac3e14b6fdf985b6cb065ab8","16d6d8f05783d156fdbca5a38033bd3756aa61c581a1d96788de5a8cbeff08c2","4303683b6d96a35b8c4b76958a3eebf30d76166be63619c97c06f0824e7a0e16","7ad7d0dcdbfc01b7a82b24f7508a7ebb5ebb07ed9052eaae41c06061db9712f7","f95284a950a7cec1b35f1e847bf94ec88fff509f27805c41eda55ff6a59704c3","37394fac5db93becbb3b2b221dcfd260e794c971f372a2b31f4281e8a512207b","6152aa7efe83efe12cff86168e19652d144964767aa2305f3f44faf1b9fcff35","f785748a59931a0edf1b3b80050e0267c28ea92aab08432f83e08aa9ab218d27","92c487d98b8618395c489a3ed26a2236d59f7cea3893251efbb22601ceaa54ba","67ee78bf9f79f7c7fcf22051822e53201bac603d20ad360ae5d2334c43f7434f","9798a7b7c324fa2dde7b03d283075eae51590f9f3627e8b42652d8602b54947c","4baca30ab4532dc9da74480b1d6316055524a5a385af51904330d4e378a87902","88137cb4b053f329d3234b47c9f4ccc12717fd089995d06bdc292f37d9c4ef8f","9c6bec1f3d67bd7a699f77e92cab76e4fbdad648c9dca62b7d3eb91c381c92f9","286679e52510622dbf5e9a363f32b233145a3b0b3016de4cc5d75a255c9e6b4e","d193207e49ef04e700ebaa368f10d0cd2d076867c5a0b052c132e436730f05cc","436cc1c497ff8ec90c8139a0355d884fa27d53952a45885e16571d3048bd49d4","e9379af28d5aabb9061b263e6ff760fd109c1334a6305605202535d05757c267","2f293ef7748e3d0eecc743622181345f8a264c5ebc3792bda4db929d33ef1e87","c4f9467beb7dae37dff55a7f8eb70e2acb94019e6f8c2a1a6782b46caf8ff10e","4fcfc56f9ef032f12c59b6c198ac5add31de69372c77cdb1d2f20cd80c5a7658","cdc43635bbaa01149747f145a0debdf6f0d6e58c3031d07ce6efa8d868a1b7df","0201445aa16e4267179695d28e41467c99eeeb7b5e4ace4740c8c2f9848dcadf","9e2cf0e401e3cfd0c5b9ca445bb3af01d2db6465c7b1ce15380b97c9479a9780","c22d59bb6d3d6e9f5567368f2e0ae295b0ac94c80d477bec0daa90ba19e16537"],
+  knownViewerHashes: ["0ecad1b05ee551947cb909bd37c2483857c639e0c464be298992755c3047816c","92926da30ab989988db85f33ec1d3a985989303fff664fe0097e8afe17b14ac4","6bbf63e788262f8815caa0665afb8ba089edf50986dccd49c58983e4fd228353","e73c089a2fe16d938ae977ab305b41a0d9713a00fbe6ba0c79fe3c3af3fe5485","bf9cfb7b9599cee24ed506ae47f69d955e6d7e3e45425db4dac3eb20ab2938b7","40589187a693e4d2a4328bc563887ebf51df6797e6ff09c1041fbd8f57cacadc","f11f86a6c3a7af76747adb53f75fb4dd84a1acc96dce01f51e6008f4a1f5bc37","79f9a7ab5fe8b7b56258b04a01542a3a91dcaa53ac3e14b6fdf985b6cb065ab8","16d6d8f05783d156fdbca5a38033bd3756aa61c581a1d96788de5a8cbeff08c2","4303683b6d96a35b8c4b76958a3eebf30d76166be63619c97c06f0824e7a0e16","7ad7d0dcdbfc01b7a82b24f7508a7ebb5ebb07ed9052eaae41c06061db9712f7","f95284a950a7cec1b35f1e847bf94ec88fff509f27805c41eda55ff6a59704c3","37394fac5db93becbb3b2b221dcfd260e794c971f372a2b31f4281e8a512207b","6152aa7efe83efe12cff86168e19652d144964767aa2305f3f44faf1b9fcff35","f785748a59931a0edf1b3b80050e0267c28ea92aab08432f83e08aa9ab218d27","92c487d98b8618395c489a3ed26a2236d59f7cea3893251efbb22601ceaa54ba","67ee78bf9f79f7c7fcf22051822e53201bac603d20ad360ae5d2334c43f7434f","9798a7b7c324fa2dde7b03d283075eae51590f9f3627e8b42652d8602b54947c","4baca30ab4532dc9da74480b1d6316055524a5a385af51904330d4e378a87902","88137cb4b053f329d3234b47c9f4ccc12717fd089995d06bdc292f37d9c4ef8f","9c6bec1f3d67bd7a699f77e92cab76e4fbdad648c9dca62b7d3eb91c381c92f9","286679e52510622dbf5e9a363f32b233145a3b0b3016de4cc5d75a255c9e6b4e","d193207e49ef04e700ebaa368f10d0cd2d076867c5a0b052c132e436730f05cc","436cc1c497ff8ec90c8139a0355d884fa27d53952a45885e16571d3048bd49d4","e9379af28d5aabb9061b263e6ff760fd109c1334a6305605202535d05757c267","2f293ef7748e3d0eecc743622181345f8a264c5ebc3792bda4db929d33ef1e87","c4f9467beb7dae37dff55a7f8eb70e2acb94019e6f8c2a1a6782b46caf8ff10e","4fcfc56f9ef032f12c59b6c198ac5add31de69372c77cdb1d2f20cd80c5a7658","cdc43635bbaa01149747f145a0debdf6f0d6e58c3031d07ce6efa8d868a1b7df","0201445aa16e4267179695d28e41467c99eeeb7b5e4ace4740c8c2f9848dcadf","9e2cf0e401e3cfd0c5b9ca445bb3af01d2db6465c7b1ce15380b97c9479a9780","c22d59bb6d3d6e9f5567368f2e0ae295b0ac94c80d477bec0daa90ba19e16537","11387c49bc22408c363ee8286957d9163d8947713fc8bdb6ca269ca06301ba5a"],
 };
 
 // 单文件产物自身即当前官方发行物。
@@ -4421,7 +4468,7 @@ core.createCli({
   bundle: true,
   selfPath: path.resolve(process.argv[1] || '.'),
   // 统一选址（工单 14）：随包运行时注入同一份选址模块，避免副本漂移。
-  selectDataRoot: dataroot.selectDataRoot,
+  selectDataRoot: dataroot.selectDataRoot, dataRootIdentity: dataroot.dataRootIdentity,
 }).run(process.argv.slice(2));
 })().catch((error) => {
   console.error('PSM_ERROR: ' + (error && error.message ? error.message : String(error)));

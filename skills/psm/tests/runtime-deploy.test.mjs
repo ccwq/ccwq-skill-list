@@ -14,7 +14,7 @@ const distribution = path.resolve(here, '../runtime-dist/psm-cli.js');
 const run = (root, ...argv) => execFileSync(process.execPath, [cli, '--project-root', root, ...argv], { encoding: 'utf8', env: { ...process.env, PSM_QUIET: '1' } });
 const runFail = (root, ...argv) => { try { run(root, ...argv); return null; } catch (error) { return error; } };
 const temp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'psm-runtime-'));
-const target = (root) => path.join(root, '.project-self-memory', 'psm-cli.js');
+const target = (root) => path.join(root, '.psm', 'psm-cli.js');
 const sha = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
 /** 官方产物按发布形态（LF）计算哈希：检出行尾不参与识别。 */
 const publishedSha = (file) => sha(Buffer.from(fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n'), 'utf8'));
@@ -28,7 +28,7 @@ const publishedSha = (file) => sha(Buffer.from(fs.readFileSync(file, 'utf8').rep
 test('init deploys no executable at all', () => {
   const root = temp();
   run(root, 'init');
-  const base = path.join(root, '.project-self-memory');
+  const base = path.join(root, '.psm');
   assert.ok(fs.existsSync(path.join(base, 'memory.md')));
   assert.ok(fs.existsSync(path.join(base, 'config.yaml')));
   assert.equal(fs.existsSync(target(root)), false);
@@ -44,7 +44,7 @@ test('init deploys no executable at all', () => {
 test('repeat init keeps data bytes and deploys nothing', () => {
   const root = temp();
   run(root, 'init');
-  const memory = path.join(root, '.project-self-memory', 'memory.md');
+  const memory = path.join(root, '.psm', 'memory.md');
   const before = fs.readFileSync(memory);
   run(root, 'init');
   assert.ok(fs.readFileSync(memory).equals(before));
@@ -63,7 +63,7 @@ test('runtime install deploys exactly one file and is idempotent', () => {
   const out = run(root, 'runtime', 'install');
   assert.match(out, /PSM_RUNTIME_INSTALLED/);
   assert.ok(fs.existsSync(target(root)));
-  const base = path.join(root, '.project-self-memory');
+  const base = path.join(root, '.psm');
   const files = fs.readdirSync(base).filter((name) => name !== 'backups');
   assert.deepEqual(files.sort(), ['config.yaml', 'evidence.jsonl', 'memory.md', 'psm-cli.js']);
   assert.match(run(root, 'runtime', 'install'), /PSM_RUNTIME_CURRENT/);
@@ -113,13 +113,13 @@ test('runtime install refuses a symlink target', () => {
 test('runtime status is read-only and reports a missing copy', () => {
   const root = temp();
   run(root, 'init');
-  const before = fs.readdirSync(path.join(root, '.project-self-memory')).sort();
+  const before = fs.readdirSync(path.join(root, '.psm')).sort();
   const status = JSON.parse(run(root, 'runtime', 'status'));
   assert.equal(status.exists, false);
   assert.equal(status.official, false);
   assert.equal(status.up_to_date, false);
   assert.ok(Array.isArray(status.diagnostics));
-  assert.deepEqual(fs.readdirSync(path.join(root, '.project-self-memory')).sort(), before);
+  assert.deepEqual(fs.readdirSync(path.join(root, '.psm')).sort(), before);
 });
 
 /**
@@ -169,7 +169,7 @@ test('runtime update replaces a known official older copy after backing it up', 
   // 并把上一版的哈希登记为已知官方哈希。
   const older = buildRelease({ version: '0.9.0' });
   fs.writeFileSync(target(root), older.bytes);
-  const memory = path.join(root, '.project-self-memory', 'memory.md');
+  const memory = path.join(root, '.psm', 'memory.md');
   const memoryBefore = fs.readFileSync(memory);
 
   const error = runFail(root, 'runtime', 'update');
@@ -180,7 +180,7 @@ test('runtime update replaces a known official older copy after backing it up', 
   const result = execFileSync(process.execPath, [newer.path, 'runtime', 'update', '--project-root', root], { encoding: 'utf8' });
   assert.match(result, /PSM_RUNTIME_UPDATED/);
   assert.equal(fs.readFileSync(target(root)).equals(newer.bytes), true);
-  const backups = fs.readdirSync(path.join(root, '.project-self-memory', 'backups'));
+  const backups = fs.readdirSync(path.join(root, '.psm', 'backups'));
   assert.ok(backups.some((name) => name.startsWith('psm-cli-')));
   assert.ok(fs.readFileSync(memory).equals(memoryBefore));
 });
@@ -199,7 +199,7 @@ test('runtime update keeps the original file when the backup cannot be written',
   const before = fs.readFileSync(target(root));
 
   // 用同名普通文件占住备份目录，使备份写入必然失败。
-  const backups = path.join(root, '.project-self-memory', 'backups');
+  const backups = path.join(root, '.psm', 'backups');
   fs.writeFileSync(backups, 'not a directory');
 
   const newer = buildRelease({ knownHashes: [older.hash] });
@@ -274,7 +274,7 @@ test('deprecated viewer write commands refuse and point to the new entry', () =>
 test('viewer status stays read-only and reports deprecation', () => {
   const root = temp();
   run(root, 'init');
-  const legacy = path.join(root, '.project-self-memory', 'view-memoery.js');
+  const legacy = path.join(root, '.psm', 'view-memoery.js');
   // 官方产物以 LF 形态发布（工作区检出可能是 CRLF），哈希识别按发布形态计算。
   fs.writeFileSync(legacy, fs.readFileSync(path.resolve(here, '../viewer-dist/view-memoery.js'), 'utf8').replace(/\r\n/g, '\n'));
   const status = JSON.parse(run(root, 'viewer', 'status'));

@@ -77,7 +77,8 @@ test('setup completes without creating wiki directory or index', () => {
   const outcome = runSetup({ projectRoot, confirmed: true, approvedPlan: plan });
 
   assert.equal(outcome.ok, true, outcome.errors.join('；'));
-  assert.equal(fs.existsSync(path.join(projectRoot, '.project-self-memory', 'wiki')), false, '接入不得创建固定根 wiki/ 目录');
-  const entries = fs.readdirSync(path.join(projectRoot, '.project-self-memory'));
-  assert.deepEqual(entries.sort(), ['config.yaml', 'evidence.jsonl', 'memory.md'], '库目录只有三个核心文件');
+  const base = path.join(projectRoot, '.psm');
+  assert.equal(fs.existsSync(path.join(projectRoot, '.project-self-memory')), false, '新项目不得创建旧槽');
+  assert.equal(fs.existsSync(path.join(base, 'wiki')), false, '接入不得创建固定根 wiki/ 目录');
+  assert.deepEqual(fs.readdirSync(base).sort(), ['README.md', 'config.yaml', 'evidence.jsonl', 'memory.md']);
 });

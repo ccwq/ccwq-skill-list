@@ -113,11 +113,11 @@ test('旧路径异常（目录链接）：add 拒绝写入且不回退 .psm、�
     fs.symlinkSync(outside, legacyBase(root), 'junction');
 
     // When 读取（只读诊断）与 add（写入）
-    const read = run(root, 'read');
+    assert.throws(() => run(root, 'read'), /记忆库已停用.*目录.*符号链接/);
     const add = (() => { try { return { ok: true, out: addRecord(root, '异常路径写入') }; } catch (e) { return { ok: false, err: `${e.stderr ?? ''}${e.stdout ?? ''}` }; } })();
 
-    // Then 读按缺库如实报告；写被拒绝；.psm 从不出现（不回退、不迁移）
-    assert.ok(/未使用项目记忆库|缺库|不存在/.test(read), `读须按缺库报告，实际：${read.slice(0, 120)}`);
+    // Then 明示目录异常；写被拒绝；.psm 从不出现（不回退、不迁移）
+    assert.match(add.err, /符号链接/);
     assert.equal(add.ok, false, 'add 须拒绝（链接形态不能安全当库目录）');
     assert.equal(fs.existsSync(newBase(root)), false, '异常时不得回退创建 .psm');
     assert.equal(fs.existsSync(path.join(outside, 'memory.md')), false, '链接目标不得被写入');

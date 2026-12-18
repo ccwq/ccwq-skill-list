@@ -53,4 +53,5 @@ export const knownViewerHashes = [
   // 工单 08 并入集成树后从合并源码重建的 viewer 产物（appendEventLockedHeld
   // 内嵌 evidence-ledger；LF 归一哈希）；既有官方哈希零删除。
   'c22d59bb6d3d6e9f5567368f2e0ae295b0ac94c80d477bec0daa90ba19e16537',
+  '11387c49bc22408c363ee8286957d9163d8947713fc8bdb6ca269ca06301ba5a',
 ];

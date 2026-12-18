@@ -31,6 +31,7 @@ import { parseStore } from './memory-store.mjs';
 import { parseStructuredStore } from './memory-retrieval.mjs';
 import { appendEventLockedHeld, recordVersion } from './evidence-ledger.mjs';
 import { acquireStoreLocksSync, memoryPaths } from './memory-lock.mjs';
+import { dataRootIdentity } from './data-root.mjs';
 
 const KINDS = new Set(['add', 'revise', 'retire', 'delete']);
 const RATE_KINDS = new Set(['applied_success', 'still_valid', 'applied_failure']);
@@ -233,8 +234,8 @@ export function planRatePreview({ records = [], evidence = [], taskId = '' } = {
 }
 
 /** 只读当前库记录（经 runner 调 CLI inspect，与 beginTask 同一解析路径）。 */
-export function readCurrentRecords({ runCli, projectRoot, node, cliPath }) {
-  const result = runCli({ node, cliPath, projectRoot, args: ['inspect'] });
+export function readCurrentRecords({ runCli, projectRoot, node, cliPath, confirmLibrary }) {
+  const result = runCli({ node, cliPath, projectRoot, dataRootIdentity: confirmLibrary, args: ['inspect'] });
   const model = parseStructuredStore(result.stdout);
   return (model.records || []).map((record) => ({
     ...record, record_version: record.record_version || recordVersion(record),
@@ -334,8 +335,15 @@ function cliRateWrite(io, item) {
     kind: item.evidence.event_kind,
     source: 'automatic',
   };
+  const checkRoot = () => {
+    if (io.confirmLibrary && dataRootIdentity(io.projectRoot) !== io.confirmLibrary) {
+      throw Error('PSM_CONFLICT: 所选库目录已变化，须重新预览并确认');
+    }
+  };
+  checkRoot();
   const lease = acquireStoreLocksSync(root, { timeoutMs: 15000, ...baseOpt });
   try {
+    checkRoot();
     // 锁内重读（不是用锁外缓存）：目标必须存在且版本与确认条目基准一致。
     const memoryFile = memoryPaths(root, baseOpt).memory;
     const model = parseStore(fs.readFileSync(memoryFile, 'utf8'));
@@ -353,7 +361,7 @@ function cliRateWrite(io, item) {
 
 function cliWrite(runCli, io, item, envelope = {}) {
   if (item.kind === 'rate') return cliRateWrite(io, item);
-  const base = { node: io.node, cliPath: io.cliPath, projectRoot: io.projectRoot };
+  const base = { node: io.node, cliPath: io.cliPath, projectRoot: io.projectRoot, dataRootIdentity: io.confirmLibrary };
   // 工单 09 链接门：Wiki 未完成时的已授权降级——写预览时独立成立的无链接
   // 备用文本；仅 add 类条目降级，修订/失效仍按预览正文（另一路径另行确认）。
   const body = envelope.use_linkless_fallback === true && item.kind === 'add' && item.linkless_content

@@ -20,9 +20,10 @@ const init = (projectRoot) => execFileSync(process.execPath, [
  * Then：最终 payload 不包含 sentinel，且 capabilities 拒绝 raw memory/shell/fs
  * 防回归：把宿主任务输入或高权限工具误传给 Agent
  */
-test('auto_load=false keeps sentinel out of payload and denies raw capabilities', async () => {
+test('auto_load=false keeps sentinel out of payload and denies raw capabilities', async (t) => {
   const sentinel = `HOST_SENTINEL_${Date.now()}_${Math.random()}`;
   const projectRoot = temp();
+  t.after(() => fs.rmSync(projectRoot, { recursive: true }));
   init(projectRoot);
   const result = await runReferenceHost({ projectRoot, autoLoad: false, context: sentinel });
   assert.doesNotMatch(JSON.stringify(result.payload), new RegExp(sentinel));
@@ -37,23 +38,28 @@ test('auto_load=false keeps sentinel out of payload and denies raw capabilities'
 });
 
 /**
- * Given：source Skill 与 subject Junction 指向同一 adapter，启动 cwd 各不相同
+ * Given：源码 Skill 与测试自建的目录链接指向同一 adapter，启动 cwd 各不相同
  * When：分别通过 node CLI 执行 reference host
  * Then：两次都返回同一 payload/capability 形状，且不依赖 cwd 解析 runtime
  * 防回归：adapter 用 process.cwd() 拼接 memory-session 或 memory.mjs 路径
  */
-test('source and subject Junction entrances are cwd-independent', () => {
+test('source and linked subject entrances are cwd-independent', (t) => {
   const projectRoot = temp();
-  init(projectRoot);
-  const sourceHost = host;
-  const junctionHost = path.resolve('E:/project/self.project/skillopt-validation/subject/project-self-memory/scripts/reference-host.mjs');
+  const subjectRoot = temp();
   const cwdA = temp();
   const cwdB = temp();
+  t.after(() => {
+    for (const dir of [subjectRoot, cwdB, cwdA, projectRoot]) fs.rmSync(dir, { recursive: true });
+  });
+  init(projectRoot);
+  const subject = path.join(subjectRoot, 'psm');
+  fs.symlinkSync(skillRoot, subject, process.platform === 'win32' ? 'junction' : 'dir');
+  const junctionHost = path.join(subject, 'scripts', 'reference-host.mjs');
   const run = (entry, cwd) => JSON.parse(execFileSync(process.execPath, [entry, '--project-root', projectRoot], {
     cwd,
     encoding: 'utf8',
   }));
-  const source = run(sourceHost, cwdA);
+  const source = run(host, cwdA);
   const junction = run(junctionHost, cwdB);
   assert.deepEqual(source.payload.memory, junction.payload.memory);
   assert.deepEqual(source.capabilities, junction.capabilities);

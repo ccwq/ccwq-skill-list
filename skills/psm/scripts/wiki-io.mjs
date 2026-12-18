@@ -17,7 +17,7 @@
 //      守卫与按现状重预览取基准。
 import fs from 'node:fs';
 import path from 'node:path';
-import { selectDataRoot } from './data-root.mjs';
+import { dataRootIdentity, selectDataRoot } from './data-root.mjs';
 
 /** 越界/非普通文件/选址缺失统一错误。 */
 const refuse = (message) => { const e = new Error(message); e.name = 'WikiIoRefused'; throw e; };
@@ -110,13 +110,16 @@ function checkIndexUpdates(wikiRootAbs, updates) {
  * 注释的安全契约。首写创建由 applyWikiPage 的 mkdir 承担（只在确认写入
  * 路径上发生）；resolveInside/verifyWikiPath 均只读、零创建。
  */
-export function defaultWikiIo(projectRoot) {
+export function defaultWikiIo(projectRoot, { expectedRoot } = {}) {
   const root = path.resolve(String(projectRoot || ''));
-  // 固定 Wiki 根（spec §0.1）：唯一自动入口 index.md。
-  // 根跟随统一选址（工单 14）：新库 .psm/wiki/，沿用旧库 .project-self-memory/wiki/。
-  const wikiRootAbs = path.join(selectDataRoot(root).dir, 'wiki');
+  const base = expectedRoot ? JSON.parse(expectedRoot)[0] : selectDataRoot(root).dir;
+  const wikiRootAbs = path.join(base, 'wiki');
+  const checkRoot = () => {
+    if (expectedRoot && dataRootIdentity(root) !== expectedRoot) refuse('所选库目录已变化，须重新预览并确认');
+  };
   return {
     async applyWikiPage(page) {
+      checkRoot();
       // 先验证整份提案（页 + 全部索引更新都限固定根内），再写：
       // 任一路径越界 → 整体拒绝、零创建零写入。
       const resolvedPage = resolveInsideWikiRoot(wikiRootAbs, page.path);
@@ -140,6 +143,7 @@ export function defaultWikiIo(projectRoot) {
       return { ok: true, path: resolvedPage.abs, applied };
     },
     async verifyWikiPage(page) {
+      checkRoot();
       const { real } = resolveInsideWikiRoot(wikiRootAbs, page.path);
       // 现场报告（并发守卫依据）：exists + current（现场正文逐字回读）。
       // 全程只读：不创建固定根、不创建索引。

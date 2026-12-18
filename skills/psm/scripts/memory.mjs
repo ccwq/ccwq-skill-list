@@ -23,7 +23,7 @@ import * as cache from './memory-cache.mjs';
 import * as server from './viewer-server.mjs';
 import * as page from './viewer-page.mjs';
 import { createCli } from './psm-cli-core.mjs';
-import { selectDataRoot } from './data-root.mjs';
+import { dataRootIdentity, selectDataRoot } from './data-root.mjs';
 import { knownRuntimeHashes, knownViewerHashes, runtimeVersion } from './release-info.mjs';
 
 const selfPath = fileURLToPath(import.meta.url);
@@ -35,5 +35,5 @@ createCli({
   bundle: false,
   selfPath,
   // 统一选址（工单 14）：注入 data-root 模块，避免核心内再存一份语义副本。
-  selectDataRoot,
+  selectDataRoot, dataRootIdentity,
 }).run(process.argv.slice(2));

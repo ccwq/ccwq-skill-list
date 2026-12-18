@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
+import { MemorySession } from '../scripts/memory-session.mjs';
 import { planSetupWithSnapshot, runSetup } from '../scripts/setup-runner.mjs';
 import { defaultWikiIo } from '../scripts/wiki-io.mjs';
 import { planWikiPreview, createWikiConfirmHandle, applyConfirmedWikiWrites } from '../scripts/wiki-confirm.mjs';
@@ -131,9 +133,73 @@ test('选址漂移拒写：预检后库槽位变化，确认执行被拒且不�
     // Then 拒绝执行：批准绑定的是旧预览（不同库），不得把授权转到另一库
     assert.equal(result.ok, false, '选址漂移时不得执行写入');
     assert.ok(result.errors.length > 0);
-    const after = snapshotTree(root);
-    assert.deepEqual(Object.keys(after).filter((k) => k.startsWith('.psm')), [], '不得在新库写入');
+    assert.deepEqual(snapshotTree(root), before, '两个槽与根规则均不得写入');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+// Given 新库的接入批准；When 启动实际 init 前出现旧槽；Then 不在未批准的旧槽建库或补根规则。
+test('接入批准后、实际 init 前切换槽位时拒写', (t) => {
+  const root = temp();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const preview = planSetupWithSnapshot({ projectRoot: root });
+  let drifted = false;
+  const runCli = ({ args }) => {
+    if (args[0] === 'init' && !args.includes('--dry-run')) {
+      drifted = true;
+      fs.mkdirSync(legacySlot(root));
+    }
+    try {
+      const stdout = execFileSync(process.execPath, [path.join(here, '../scripts/memory.mjs'), ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+      return { stdout, status: 0 };
+    } catch (error) {
+      return { status: error.status, stdout: error.stdout, stderr: error.stderr };
+    }
+  };
+  const result = runSetup({ projectRoot: root, confirmed: true, approvedPlan: preview, runCli });
+  assert.ok(drifted);
+  assert.equal(result.ok, false);
+  assert.deepEqual(fs.readdirSync(legacySlot(root)), []);
+  assert.equal(fs.existsSync(path.join(newSlot(root), 'memory.md')), false);
+  assert.equal(fs.existsSync(path.join(root, 'AGENTS.md')), false);
+});
+
+// Given 新库的收尾预览；When 确认前出现有效旧库；Then 两类旧确认都失效，两个库字节不变。
+test('收尾选址漂移时短判断与 Wiki 确认均失效', async (t) => {
+  const root = temp();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const preview = planSetupWithSnapshot({ projectRoot: root });
+  assert.ok(runSetup({ projectRoot: root, confirmed: true, approvedPlan: preview }).ok);
+  const session = new MemorySession({ projectRoot: root });
+  await session.beginTask({ task_id: 'slot-drift', query: '库目录漂移' });
+  const end = await session.endTask({
+    wikiPages: [{ path: 'drift.md', content: '# 新库主题', evidence: '隔离项目实测' }],
+    conclusions: [{ type: 'fact', content: '计划只写入新库', verified: true, isNew: true, conflictFree: true, evidence: '隔离项目实测' }],
+  });
+  assert.equal(end.savePreview.items.length, 1);
+  assert.equal(end.wikiPreview.items.length, 1);
+  fs.cpSync(newSlot(root), legacySlot(root), { recursive: true });
+  const before = snapshotTree(root);
+  const wiki = await session.applyWikiConfirmations(end.wikiPreview.items);
+  const save = await session.applyConfirmations(end.savePreview.items);
+  assert.deepEqual(snapshotTree(root), before);
+  assert.equal(wiki.items[0].status, 'stale-confirmation');
+  assert.equal(save.items[0].status, 'stale-confirmation');
+});
+
+// Given 新库已生成一次接入计划；When 同名目录被替换为内容完全相同的副本；Then 仍必须重新批准。
+test('同名库的物理目录换掉时不复用接入批准', (t) => {
+  const root = temp();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const initial = planSetupWithSnapshot({ projectRoot: root });
+  assert.ok(runSetup({ projectRoot: root, confirmed: true, approvedPlan: initial }).ok);
+  const preview = planSetupWithSnapshot({ projectRoot: root });
+  const moved = path.join(root, 'backup');
+  fs.renameSync(newSlot(root), moved);
+  fs.cpSync(moved, newSlot(root), { recursive: true });
+  const before = snapshotTree(root);
+  const result = runSetup({ projectRoot: root, confirmed: true, approvedPlan: preview });
+  assert.equal(result.ok, false);
+  assert.deepEqual(snapshotTree(root), before);
 });

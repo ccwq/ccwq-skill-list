@@ -172,7 +172,7 @@ core.createCli({
   bundle: true,
   selfPath: path.resolve(process.argv[1] || '.'),
   // 统一选址（工单 14）：随包运行时注入同一份选址模块，避免副本漂移。
-  selectDataRoot: dataroot.selectDataRoot,
+  selectDataRoot: dataroot.selectDataRoot, dataRootIdentity: dataroot.dataRootIdentity,
 }).run(process.argv.slice(2));
 })().catch((error) => {
   console.error('PSM_ERROR: ' + (error && error.message ? error.message : String(error)));

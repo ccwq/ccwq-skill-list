@@ -304,6 +304,10 @@ export function createViewerServer(deps) {
       json(res, 400, { error: 'BAD_FIELDS', message: `只允许 ${[...allowed].join('、')} 字段` });
       return null;
     }
+    if (deps.rootUnchanged && !deps.rootUnchanged()) {
+      json(res, 409, { error: 'CONFLICT', message: '所选库目录已变化；请重启查看器后重新确认' });
+      return null;
+    }
     return payload;
   }
 

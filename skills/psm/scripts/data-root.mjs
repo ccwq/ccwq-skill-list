@@ -125,7 +125,7 @@ export function selectDataRoot(projectRoot) {
       }
     }
 
-    const coexistence = newKind === 'dir' ? reportCoexistence(root, newDir, newKind) : null;
+    const coexistence = newKind === 'dir' ? reportCoexistence(root, newDir) : null;
     return {
       slot: 'legacy', dir: legacyDir,
       diagnostics,
@@ -143,18 +143,37 @@ export function selectDataRoot(projectRoot) {
         : '旧库路径存在但不是普通目录',
       handling: '按 §2.2 停用记忆、只读诊断；不静默切换到 .psm。',
     });
-    return { slot: 'legacy', dir: legacyDir, diagnostics, coexistence: null };
+    return { slot: 'legacy', dir: legacyDir, diagnostics, coexistence: newKind === 'dir' ? reportCoexistence(root, newDir) : null };
   }
 
-  // 3) 旧槽位不存在 → 缺旧库，选 .psm；新槽位若也异常则如实诊断。
-  const coexistence = null;
-  return { slot: 'new', slotReason: 'legacy-missing', dir: newDir, diagnostics, coexistence };
+  // 3) 旧槽位不存在才选新槽；新槽异常同样不能读取或写入。
+  if (newKind !== 'dir' && newKind !== 'missing') {
+    diagnostics.push({ slot: 'new', dir: newDir, severity: 'unusable', issue: '新库路径不可安全使用或不是普通目录' });
+  }
+  return { slot: 'new', slotReason: 'legacy-missing', dir: newDir, diagnostics, coexistence: null };
+}
+
+/** 确认绑定：同名目录被换掉不能复用旧授权；缺库绑定实际父目录。 */
+export function dataRootIdentity(projectRoot) {
+  const { dir } = selectDataRoot(projectRoot);
+  try {
+    const stat = fs.lstatSync(dir, { bigint: true });
+    if (!stat.isDirectory()) return null;
+    return JSON.stringify([dir, fs.realpathSync(dir), String(stat.dev), String(stat.ino)]);
+  } catch (error) {
+    if (error.code !== 'ENOENT') return null;
+    try {
+      const parent = path.dirname(dir);
+      const stat = fs.statSync(parent, { bigint: true });
+      return JSON.stringify([dir, path.join(fs.realpathSync(parent), path.basename(dir)), String(stat.dev), String(stat.ino), 'missing']);
+    } catch { return null; }
+  }
 }
 
 /**
  * 并存报告对象：明示所用旧路径与未使用的新路径，不合并、不搬动、不删除。
  */
-function reportCoexistence(root, newDir, newKind) {
+function reportCoexistence(root, newDir) {
   return {
     used: path.join(root, LEGACY_SLOT),
     unused: newDir,

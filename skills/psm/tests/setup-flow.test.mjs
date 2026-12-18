@@ -78,7 +78,7 @@ test('缺库项目的只读预检返回计划且零写入', () => {
   assert.ok(!plan.order.includes('install'), '接入顺序不含安装步骤');
   assert.equal(plan.rootRule.action, 'create', '根 AGENTS.md 不存在时计划创建');
   assert.equal(plan.resume.credential, null, '预检阶段不落任何凭据');
-  assert.deepEqual(plan.order, ['init', 'root-rule'], '原生接入顺序：建库验证 → 写根规则');
+  assert.deepEqual(plan.order, ['init', 'readme', 'root-rule'], '原生接入顺序：建库验证 → 库内说明 → 写根规则');
 });
 
 /**
@@ -253,7 +253,7 @@ test('init 阶段中断后重跑只补缺且不动用户自装技能', () => {
   const first = runSetup({ projectRoot, confirmed: true, approvedPlan: shown, failAt: 'init' });
   assert.equal(first.ok, false, '注入中断应失败');
   assert.equal(fs.readFileSync(userChief, 'utf8'), chiefBefore, '中断路径不得触碰用户自装技能');
-  assert.ok(fs.existsSync(path.join(projectRoot, '.project-self-memory', 'setup-resume.json')), '中断保留凭据');
+  assert.ok(fs.existsSync(path.join(projectRoot, '.psm', 'setup-resume.json')), '中断保留凭据');
   const resumeShown = planSetupWithSnapshot({ projectRoot });
   assert.equal(resumeShown.resume.credential.stage, 'awaiting-library');
   assert.equal(resumeShown.install, null, '原生接入预检无安装计划');
@@ -282,7 +282,7 @@ test('根规则阶段中断后重跑只补规则', () => {
   const first = runSetup({ projectRoot, confirmed: true, approvedPlan: shown, failAt: 'root-rule' });
   assert.equal(first.ok, false);
   assert.ok(libraryValid(projectRoot), '规则失败必须保留完整库');
-  assert.ok(fs.existsSync(path.join(projectRoot, '.project-self-memory', 'setup-resume.json')), '保留凭据供恢复');
+  assert.ok(fs.existsSync(path.join(projectRoot, '.psm', 'setup-resume.json')), '保留凭据供恢复');
 
   const resumeShown = planSetupWithSnapshot({ projectRoot });
   const second = runSetup({ projectRoot, confirmed: true, approvedPlan: resumeShown });
@@ -360,7 +360,7 @@ test('既有文件字节与凭据摘要不符时恢复只诊断', () => {
   assert.equal(first.ok, false);
   // init 前中断：库目录里只有凭据。手动放入一份「字节与确定性初始化器不符」的
   // config.yaml 半成品，模拟中断后内容被换过。
-  const configPath = path.join(projectRoot, '.project-self-memory', 'config.yaml');
+  const configPath = path.join(projectRoot, '.psm', 'config.yaml');
   fs.mkdirSync(path.dirname(configPath), { recursive: true });
   fs.writeFileSync(configPath, 'version: 1\nauto_load: false\n# 被改动的半成品\n');
   const before = snapshotTree(projectRoot);
@@ -385,7 +385,7 @@ test('凭据 targets 外新增路径时恢复只诊断', () => {
   const shown = planSetupWithSnapshot({ projectRoot });
   const first = runSetup({ projectRoot, confirmed: true, approvedPlan: shown, failAt: 'init' });
   assert.equal(first.ok, false);
-  fs.writeFileSync(path.join(projectRoot, '.project-self-memory', 'stray.txt'), '旁置文件');
+  fs.writeFileSync(path.join(projectRoot, '.psm', 'stray.txt'), '旁置文件');
   const before = snapshotTree(projectRoot);
 
   const resumeShown = planSetupWithSnapshot({ projectRoot });
@@ -458,7 +458,7 @@ test('现场含凭据外未知内容时恢复只诊断不补写', () => {
   const first = runSetup({ projectRoot, confirmed: true, approvedPlan: shown, failAt: 'init' });
   assert.equal(first.ok, false);
   // 中断后有人在库目录里放了一个凭据未记录的文件
-  fs.writeFileSync(path.join(projectRoot, '.project-self-memory', 'mystery.md'), '来路不明的半成品');
+  fs.writeFileSync(path.join(projectRoot, '.psm', 'mystery.md'), '来路不明的半成品');
   const before = snapshotTree(projectRoot);
 
   const resumeShown = planSetupWithSnapshot({ projectRoot });
@@ -467,5 +467,5 @@ test('现场含凭据外未知内容时恢复只诊断不补写', () => {
   assert.equal(second.ok, false, '不明内容必须停下');
   assert.ok(second.errors.some((e) => /不明|不匹配|mystery/.test(e)), `应报告不匹配：${second.errors.join('；')}`);
   assert.deepEqual(snapshotTree(projectRoot), before, '只诊断，不写任何文件');
-  assert.equal(fs.existsSync(path.join(projectRoot, '.project-self-memory', 'memory.md')), false, '不得补写正文');
+  assert.equal(fs.existsSync(path.join(projectRoot, '.psm', 'memory.md')), false, '不得补写正文');
 });

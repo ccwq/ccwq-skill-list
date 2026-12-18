@@ -23,23 +23,20 @@ import {
   RESUME_CREDENTIAL_FILE,
   RULE_SENTENCE,
 } from './setup-preflight.mjs';
-import { selectDataRoot } from './data-root.mjs';
+import { dataRootIdentity } from './data-root.mjs';
 import { renderLibraryReadme } from './readme-template.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SOURCE_ENTRY = path.join(here, 'memory.mjs');
 
-/**
- * 库目录路径与凭据路径（工单 14）：统一选址——已有旧目录就沿用旧槽，没有
- * 旧目录才选 .psm/；两者并存用旧。凭据与库文件同槽，接入批准绑定实际目录。
- */
-function libraryBase(projectRoot) {
-  const picked = selectDataRoot(projectRoot);
-  return picked.dir;
+function credentialPath(base) {
+  return path.join(base, RESUME_CREDENTIAL_FILE);
 }
 
-function credentialPath(projectRoot) {
-  return path.join(libraryBase(projectRoot), RESUME_CREDENTIAL_FILE);
+function assertLibraryIdentity(projectRoot, expected) {
+  if (!expected || dataRootIdentity(projectRoot) !== expected) {
+    throw new Error('所选库目录已变化或不可用，须重新预览并确认');
+  }
 }
 
 /** 默认 runner：参数数组直调源码入口，无 shell 拼接。 */
@@ -88,7 +85,7 @@ function checkApprovalBinding(projectRoot, approvedPlan, runCli, lockFiles) {
     reasons.push(`库状态已变化：展示时 ${approvedPlan.library.state}/${approvedPlan.library.action}，现场 ${current.library.state}/${current.library.action}`);
   }
   // 选址漂移（工单 14）：展示时绑定的库目录与现场不一致即拒绝——授权不转到另一库。
-  if (approvedPlan.library?.base && current.library?.base && current.library.base !== approvedPlan.library.base) {
+  if (!approvedPlan.library?.identity || current.library.identity !== approvedPlan.library.identity) {
     reasons.push(`所选库目录已变化：展示时 ${approvedPlan.library.base}，现场 ${current.library.base}；不把原授权转到另一库`);
   }
   // README 计划变化：展示时缺文件、现场已存在（或反之）时按现场重新预览，不静默覆盖。
@@ -115,24 +112,29 @@ function expectedLibraryDigests(projectRoot, runCli) {
 }
 
 /** 写临时接入凭据：targets + 逐文件预期 SHA-256（不含任务内容或授权）。 */
-function writeCredential(projectRoot, runCli) {
+function writeCredential(projectRoot, base, identity, runCli) {
   const digests = expectedLibraryDigests(projectRoot, runCli);
-  const base = libraryBase(projectRoot);
-  fs.mkdirSync(base, { recursive: true });
-  const file = credentialPath(projectRoot);
-  // 独占写：凭据已存在时不覆盖（保持原中断记录，由恢复核对裁决）。
-  if (fs.existsSync(file)) return;
+  assertLibraryIdentity(projectRoot, identity);
+  if (JSON.parse(identity)[4] === 'missing') fs.mkdirSync(base);
+  const created = dataRootIdentity(projectRoot);
+  const [chosen, physical] = created ? JSON.parse(created) : [];
+  if (chosen !== base || physical !== JSON.parse(identity)[1]) {
+    throw new Error('库目录创建后选址变化，须重新预览并确认');
+  }
+  const file = credentialPath(base);
   fs.writeFileSync(file, JSON.stringify({
     version: 2,
     stage: 'awaiting-library',
     targets: [...EXPECTED_LIBRARY_FILES, 'root-rule'],
     expected: Object.fromEntries(digests),
     rule_sentence: RULE_SENTENCE,
-  }, null, 2));
+    library_identity: created,
+  }, null, 2), { flag: 'wx' });
+  return created;
 }
 
-function clearCredential(projectRoot) {
-  const file = credentialPath(projectRoot);
+function clearCredential(base) {
+  const file = credentialPath(base);
   if (fs.existsSync(file)) fs.unlinkSync(file);
 }
 
@@ -160,9 +162,7 @@ function writeRootRule(projectRoot, expectAction) {
  * 只在确认接入时补缺；已有文件原样保留、非常规文件不覆盖；
  * 写入前复核所选库目录与文件状态（选址漂移或文件已出现则拒绝）。
  */
-function writeLibraryReadme(projectRoot, file) {
-  const base = libraryBase(projectRoot);
-  // 写入前复核：文件须落在所选库目录内（选址漂移即拒绝）。
+function writeLibraryReadme(base, file) {
   const expected = path.join(base, 'README.md');
   if (path.resolve(file) !== path.resolve(expected)) {
     return { ok: false, reason: `所选库目录已变化，拒绝写入：${file}` };
@@ -186,15 +186,14 @@ function writeLibraryReadme(projectRoot, file) {
  * 恢复核对（执行侧第二道，预检已做名字/路径面）：凭据须为 v2 同一次接入记录，
  * 已有文件的字节摘要必须与凭据预期一致，targets 外不得有路径。
  */
-function verifyResumeCredential(projectRoot, credential) {
-  if (!credential || credential.version !== 2 || credential.stage !== 'awaiting-library') {
+function verifyResumeCredential(base, identity, credential) {
+  if (!credential || credential.version !== 2 || credential.stage !== 'awaiting-library' || credential.library_identity !== identity) {
     return { resumable: false, reason: '凭据缺失、版本或阶段不匹配' };
   }
   const expected = credential.expected || {};
   const targets = Array.isArray(credential.targets) ? credential.targets : [];
-  const declared = new Set([...targets, RESUME_CREDENTIAL_FILE]);
-  const base = libraryBase(projectRoot);
-  const entries = fs.existsSync(base) ? fs.readdirSync(base) : [];
+  const declared = new Set([...targets, RESUME_CREDENTIAL_FILE, 'README.md']);
+  const entries = fs.readdirSync(base);
   const unexpected = entries.filter((name) => !declared.has(name));
   if (unexpected.length > 0) {
     return { resumable: false, reason: `库目录含凭据之外的不明内容：${unexpected.join('、')}` };
@@ -253,10 +252,14 @@ export function runSetup({ projectRoot, lockFiles = [], confirmed = false, appro
       return { ok: false, applied, pending: [], errors, stages };
     }
     const plan = binding.current;
+    const { base } = plan.library;
+    let identity = plan.library.identity;
+    const checkLibrary = () => assertLibraryIdentity(projectRoot, identity);
+    checkLibrary();
 
     // 现场是中断恢复时先核对凭据；不匹配或含不明内容只报告，不补写或重置。
     if (plan.resume.credential) {
-      const resume = verifyResumeCredential(projectRoot, plan.resume.credential);
+      const resume = verifyResumeCredential(base, identity, plan.resume.credential);
       if (!resume.resumable) {
         errors.push(`接入中断恢复核对未通过：${resume.reason}；只诊断，不补写或重置`);
         return { ok: false, applied, pending: [], errors, stages };
@@ -270,36 +273,30 @@ export function runSetup({ projectRoot, lockFiles = [], confirmed = false, appro
     // 1) 建库（setup 通道：init --no-gitignore；缺库 init，半初始化仅在凭据
     //    核对通过时补缺——预检已把可续建项置为 'resume'）。
     if (plan.library.action === 'init' || plan.library.action === 'resume') {
-      if (!fs.existsSync(credentialPath(projectRoot))) {
-        writeCredential(projectRoot, runCli);
+      if (!fs.existsSync(credentialPath(base))) {
+        identity = writeCredential(projectRoot, base, identity, runCli);
         applied.push({ stage: 'credential', kind: 'write-credential', status: 'done' });
       }
       guard(failAt, 'init');
-      const initResult = runCli({ args: ['init', '--no-gitignore', '--project-root', projectRoot] });
+      checkLibrary();
+      const initResult = runCli({ args: ['init', '--no-gitignore', '--project-root', projectRoot, '--expect-data-root', identity] });
       if (initResult.status !== 0) {
         errors.push(`init 失败（status=${initResult.status}）：${initResult.stderr || initResult.stdout}`);
         return { ok: false, applied, pending: [], errors, stages };
       }
       stages.init = true;
-      const check = runCli({ args: ['library-status', '--project-root', projectRoot] });
-      if (JSON.parse(check.stdout).state !== 'valid') {
+      const check = runCli({ args: ['library-status', '--project-root', projectRoot, '--expect-data-root', identity] });
+      if (check.status !== 0 || JSON.parse(check.stdout).state !== 'valid') {
         errors.push('init 后库验证失败：库未达到有效状态');
         return { ok: false, applied, pending: [], errors, stages };
       }
     }
 
-    // 2) 写根规则（写前复核差异仍成立；失败保留完整库）。
-    guard(failAt, 'root-rule');
-    const ruleAction = writeRootRule(projectRoot, plan.rootRule.action);
-    applied.push({ stage: 'root-rule', kind: `rule-${ruleAction}`, status: 'done' });
-    stages['root-rule'] = true;
-
-    // 2b) 库内 README（spec §3.5/§3.6，工单 14）：只在确认接入时补缺；
-    //     已有文件原样保留、非常规文件不覆盖；写入前复核所选目录与文件状态。
-    //     README 是可选说明文档，不创建 Wiki、不改 .gitignore。
+    // 2) 库内 README：只在确认接入时补缺；已有文件不覆盖。
     if (plan.readme?.action === 'create') {
       guard(failAt, 'readme');
-      const readmeResult = writeLibraryReadme(projectRoot, plan.readme.path);
+      checkLibrary();
+      const readmeResult = writeLibraryReadme(base, plan.readme.path);
       if (!readmeResult.ok) {
         errors.push(`库内说明文件写入失败：${readmeResult.reason}`);
         return { ok: false, applied, pending: [], errors, stages };
@@ -310,8 +307,15 @@ export function runSetup({ projectRoot, lockFiles = [], confirmed = false, appro
       applied.push({ stage: 'readme', kind: 'readme-kept', status: 'done' });
     }
 
-    // 3) 成功清除临时凭据；重跑不重复。
-    clearCredential(projectRoot);
+    checkLibrary();
+    guard(failAt, 'root-rule');
+    const ruleAction = writeRootRule(projectRoot, plan.rootRule.action);
+    applied.push({ stage: 'root-rule', kind: `rule-${ruleAction}`, status: 'done' });
+    stages['root-rule'] = true;
+
+    // 成功后仅清除本库的临时凭据。
+    checkLibrary();
+    clearCredential(base);
     return { ok: true, applied, pending: [], errors, stages };
   } catch (error) {
     errors.push(`${error.code || 'ERROR'}: ${error.message}`);

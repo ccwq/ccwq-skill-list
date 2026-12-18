@@ -31,7 +31,7 @@ import {
   applyConfirmedWikiWrites,
 } from './wiki-confirm.mjs';
 import { defaultWikiIo } from './wiki-io.mjs';
-import { selectDataRoot } from './data-root.mjs';
+import { dataRootIdentity, selectDataRoot } from './data-root.mjs';
 
 const DEFAULT_POLICY = Object.freeze({ auto_load: true, auto_save: true, auto_rate: true });
 const POLICY_KEYS = Object.keys(DEFAULT_POLICY);
@@ -93,8 +93,9 @@ function parseReadOutput(output) {
   return records.map((record) => ({ ...record, content: record.content.trim() }));
 }
 
-function defaultRunner({ node, cliPath, projectRoot, args, input }) {
-  const result = spawnSync(node, [cliPath, ...args, '--project-root', projectRoot], {
+function defaultRunner({ node, cliPath, projectRoot, args, input, dataRootIdentity: expected }) {
+  const binding = expected ? ['--expect-data-root', expected] : [];
+  const result = spawnSync(node, [cliPath, ...args, '--project-root', projectRoot, ...binding], {
     encoding: 'utf8', input, windowsHide: true,
   });
   if (result.error) throw result.error;
@@ -112,8 +113,8 @@ function defaultRunner({ node, cliPath, projectRoot, args, input }) {
  * 写前复核、realpath 物理包含性、索引真执行回读）；此处仅引用，保持会话层
  * 与落盘契约单一来源。
  */
-function defaultWikiIoForSession(projectRoot) {
-  return defaultWikiIo(projectRoot);
+function defaultWikiIoForSession(projectRoot, expectedRoot) {
+  return defaultWikiIo(projectRoot, { expectedRoot });
 }
 
 /**
@@ -192,6 +193,7 @@ export class MemorySession {
         reasons: Array.isArray(parsed.reasons) ? parsed.reasons.map((x) => String(x)) : [],
         notice: String(parsed.notice || ''),
         next_step: String(parsed.next_step || ''),
+        coexistence: parsed.coexistence ?? null,
       };
     } catch (error) {
       // 连状态都读不到时按「不可用」处理：不猜、不建库、不修复。
@@ -269,6 +271,7 @@ export class MemorySession {
     // 库状态先于策略解析：缺库时没有可解析的配置，也不该被当成「策略解析失败」。
     library = this.probeLibrary();
     this.library = library;
+    if (library.coexistence) this.emit('library', true, 'data-root-coexistence', library.coexistence);
     libraryMissing = library.state === 'missing';
     if (libraryMissing) {
       // 缺库：每个任务只提示一次「未使用项目记忆 + 接入方法」；维护操作停止，
@@ -414,7 +417,7 @@ export class MemorySession {
 
   /** 所选库目录（工单 14）：锁、账本、缓存、标签与写入都在同一库。 */
   get baseDir() {
-    return selectDataRoot(this.projectRoot).dir;
+    return this.confirmLibrary ? JSON.parse(this.confirmLibrary)[0] : selectDataRoot(this.projectRoot).dir;
   }
 
   /** Record structured evidence; durable idempotency is delegated to the ledger. */
@@ -485,6 +488,9 @@ export class MemorySession {
       }
     }
     this.ended = true;
+    if (this.policy.auto_save || this.policy.auto_rate) {
+      this.confirmLibrary = dataRootIdentity(this.projectRoot);
+    }
     // --- 内容保存预览（确认后直写，工单 07） --------------------------------
     const proposals = Array.isArray(input.candidates) ? input.candidates
       : (Array.isArray(input.conclusions) ? input.conclusions : []);
@@ -637,10 +643,18 @@ export class MemorySession {
    * 供重新勾选（重新勾选构成新的明确确认）；独立项继续。
    * 跨会话或重新发起须重新 endTask 预览 + 勾选。
    */
+  confirmationLibraryMatches() {
+    if (this.confirmLibrary && this.confirmLibrary === dataRootIdentity(this.projectRoot)) return true;
+    // 漂移一旦被观察到，旧信封失效；即使目录恢复也不得重放。
+    this.confirmHandle = null;
+    this.wikiConfirmHandle = null;
+    return false;
+  }
+
   async applyConfirmations(confirmed = []) {
     if (!this.started || !this.ended) throw new Error('收尾确认只能在本任务结束后执行');
     if (!Array.isArray(confirmed)) throw new TypeError('confirmed 必须是数组');
-    const handle = this.confirmHandle;
+    const handle = this.confirmHandle && this.confirmationLibraryMatches() ? this.confirmHandle : null;
     const result = applyConfirmedWrites(handle, this, { confirmed });
     // 冲突项按现状刷新：内容项走 planSavePreview 重出可执行条目（重新勾选构成
     // 新的明确确认）；反馈项（rate）不复用旧证据——旧证据绑定的是旧版本，并发
@@ -697,10 +711,9 @@ export class MemorySession {
   async applyWikiConfirmations(confirmed = []) {
     if (!this.started || !this.ended) throw new Error('Wiki 确认只能在本任务结束后执行');
     if (!Array.isArray(confirmed)) throw new TypeError('confirmed 必须是数组');
-    const handle = this.wikiConfirmHandle;
-    if (!handle && confirmed.length) {
-      // 无 handle（新实例伪造、或本会话无 Wiki 预览）：全部 stale，零写入。
-      return Object.freeze(applyConfirmedWikiWrites(null, this.wikiIoFor(), { confirmed }));
+    const handle = this.wikiConfirmHandle && this.confirmationLibraryMatches() ? this.wikiConfirmHandle : null;
+    if (!handle) {
+      return Object.freeze(await applyConfirmedWikiWrites(null, null, { confirmed }));
     }
     const io = this.wikiIoFor();
     const result = await applyConfirmedWikiWrites(handle, io, { confirmed });
@@ -711,7 +724,7 @@ export class MemorySession {
   wikiIoFor() {
     if (this.wikiIo) return this.wikiIo;
     if (!this.defaultWikiIo) {
-      this.defaultWikiIo = defaultWikiIoForSession(this.projectRoot);
+      this.defaultWikiIo = defaultWikiIoForSession(this.projectRoot, this.confirmLibrary);
     }
     return this.defaultWikiIo;
   }
