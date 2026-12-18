@@ -418,12 +418,14 @@ test('beginTask payload wiki index is the fixed root index', async () => {
 });
 
 /**
- * Given：allowOutside:true 显式授权项目外目标（项目规则或用户允许）
- * When：resolveWikiLink 解析项目外真实目标
- * Then：followable:true 且 realTarget 可用，但 insideProject 如实为 false
- * 防回归：授权越界时 insideProject 误报 true，宿主无法区分内外
+ * Given：allowOutside:true（旧共享接口授权位），目标经符号链接从固定 Wiki 根
+ *     指向项目外的共享 Wiki（工单 13：授权位不再放行越根目标）
+ * When：resolveWikiLink 解析
+ * Then：followable:false——原生 Wiki 边界不可被调用方授权绕开（spec §0.1/§4）；
+ *     说明原因并回退固定索引
+ * 防回归：allowOutside 绕开原生 Wiki 边界放行项目外共享页
  */
-test('explicitly allowed outside target reports insideProject false', () => {
+test('allowOutside can no longer bypass the native wiki boundary', () => {
   const root = temp();
   sshFixture(root);
   const outside = temp();
@@ -431,9 +433,10 @@ test('explicitly allowed outside target reports insideProject false', () => {
   fs.symlinkSync(path.join(outside, 'shared-wiki.md'), path.join(root, '.project-self-memory', 'wiki', 'shared.md'));
   fs.writeFileSync(path.join(outside, 'shared-wiki.md'), '# 共享 Wiki\n');
   const resolution = resolveWikiLink(memoryFile(root), 'wiki/shared.md', { projectRoot: root, allowOutside: true });
-  assert.equal(resolution.followable, true, '授权后可跟随');
-  assert.ok(resolution.realTarget, '产出真实路径');
-  assert.equal(resolution.insideProject, false, '如实标示目标在项目外');
+  assert.equal(resolution.followable, false, '授权位不放行越根目标');
+  assert.match(resolution.reason, /Wiki 根|wiki 根/, '原因点名 Wiki 根物理边界');
+  assert.equal(resolution.realTarget, null);
+  assert.equal(resolution.escapedViaSymlink, true, '标示经符号链接逃逸');
 });
 
 /**
@@ -445,8 +448,9 @@ test('explicitly allowed outside target reports insideProject false', () => {
 test('directory target is refused as non-regular file', () => {
   const root = temp();
   sshFixture(root);
-  fs.mkdirSync(path.join(root, 'wiki', 'runbook-dir'), { recursive: true });
-  const resolution = resolveWikiLink(memoryFile(root), '../wiki/runbook-dir', { projectRoot: root });
+  const wikiDir = path.join(root, '.project-self-memory', 'wiki');
+  fs.mkdirSync(path.join(wikiDir, 'runbook-dir'), { recursive: true });
+  const resolution = resolveWikiLink(memoryFile(root), 'wiki/runbook-dir', { projectRoot: root });
   assert.equal(resolution.followable, false);
   assert.match(resolution.reason, /非常规|目录|文件/);
   assert.equal(resolution.realTarget, null);

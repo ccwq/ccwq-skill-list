@@ -107,3 +107,95 @@ test('fixed-root wiki index is the sole automatic entry', async () => {
 
   assert.deepEqual(found, [path.resolve(indexFile)], '固定根索引是唯一自动入口');
 });
+
+// —— 主复核三组边界阻断（工单 13 follow-up）——
+
+const { resolveWikiLink } = await import('../scripts/wiki-recall.mjs');
+
+/**
+ * Given：目标在项目内但在固定 Wiki 根外（.project-self-memory/notes/page.md），
+ *     且调用方误传 allowOutside:true（旧共享接口遗留授权位）
+ * When：resolveWikiLink 解析
+ * Then：拒绝——原生 Wiki 的词法与物理边界都是固定 Wiki 根，allowOutside
+ *     不能绕开它（spec §0.1/§4）
+ * 防回归：项目内-Wiki 根外的普通页被当合法 Wiki 页跟随
+ */
+test('page inside project but outside wiki root is refused even with allowOutside', () => {
+  const root = temp();
+  initProject(root);
+  fs.mkdirSync(path.join(root, '.project-self-memory', 'notes'), { recursive: true });
+  fs.writeFileSync(path.join(root, '.project-self-memory', 'notes', 'page.md'), '# 不在 Wiki 根的页\n');
+
+  const r = resolveWikiLink(path.join(root, '.project-self-memory', 'memory.md'), 'notes/page.md', {
+    projectRoot: root, allowOutside: true,
+  });
+
+  assert.equal(r.followable, false, 'Wiki 根外不跟随');
+  assert.match(r.reason, /Wiki 根|wiki 根/, '原因点名固定 Wiki 根边界');
+  assert.equal(r.realTarget, null);
+});
+
+/**
+ * Given：目标经符号链接从库内 wiki/ 逃逸到项目根下另一个目录（物理上仍在项目内
+ *     但已离开 Wiki 根物理位置）
+ * When：resolveWikiLink 解析
+ * Then：拒绝——物理（realpath）Wiki 根包含性同样强制
+ * 防回归：只做词法检查，符号链接把读取引出固定根
+ */
+test('symlink escaping wiki root physically is refused', () => {
+  const root = temp();
+  initProject(root);
+  const wikiDir = path.join(root, '.project-self-memory', 'wiki');
+  fs.mkdirSync(wikiDir, { recursive: true });
+  const escapeDir = path.join(root, 'docs', 'elsewhere');
+  fs.mkdirSync(escapeDir, { recursive: true });
+  fs.writeFileSync(path.join(escapeDir, 'outside-root.md'), '# 根外页\n');
+  fs.symlinkSync(path.join(escapeDir, 'outside-root.md'), path.join(wikiDir, 'escape.md'));
+
+  const r = resolveWikiLink(path.join(root, '.project-self-memory', 'memory.md'), 'wiki/escape.md', {
+    projectRoot: root,
+  });
+
+  assert.equal(r.followable, false, '物理越出 Wiki 根不跟随');
+  assert.match(r.reason, /Wiki 根|wiki 根/);
+  assert.equal(r.realTarget, null);
+});
+
+/**
+ * Given：目标在物理项目根外（另一临时根），起点是库内 memory.md
+ * When：resolveWikiLink 解析
+ * Then：拒绝且原因同时覆盖项目包含——即使 allowOutside 传 true 也被 Wiki 根
+ *     边界拦下（授权位不再放行任何越根目标）
+ * 防回归：物理根外目标在 allowOutside 下被放行
+ */
+test('target physically outside project root is refused even with allowOutside', () => {
+  const root = temp();
+  initProject(root);
+  const other = temp(); // 项目根外的另一个临时根
+  fs.writeFileSync(path.join(other, 'remote-page.md'), '# 根外页\n');
+
+  const r = resolveWikiLink(path.join(root, '.project-self-memory', 'memory.md'), path.join(other, 'remote-page.md'), {
+    projectRoot: root, allowOutside: true,
+  });
+
+  assert.equal(r.followable, false, '物理根外不跟随');
+  assert.equal(r.realTarget, null);
+});
+
+/**
+ * Given：固定根 wiki/index.md 实际是目录（或符号链接到目录），词法路径正确
+ * When：locateWikiIndex 查询
+ * Then：返回空数组——索引候选只交付常规文件；不产出目录给宿主当文件读
+ * 防回归：locateWikiIndex 只做 realpath+包含性，未核对普通文件
+ */
+test('locateWikiIndex refuses non-regular-file index', async () => {
+  const root = temp();
+  initProject(root);
+  const indexFile = path.join(root, '.project-self-memory', 'wiki', 'index.md');
+  fs.mkdirSync(indexFile, { recursive: true }); // 目录占位，非常规文件
+  const { locateWikiIndex } = await import('../scripts/wiki-recall.mjs');
+
+  const found = locateWikiIndex(root);
+
+  assert.deepEqual(found, [], '目录型索引不交付');
+});

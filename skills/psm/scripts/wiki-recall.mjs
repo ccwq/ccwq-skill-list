@@ -28,7 +28,10 @@ export function extractWikiLink(content) {
 /**
  * 解析记忆正文里相对路径链接的实际目标（含符号链接 realpath）。
  *
- * allowOutside: 显式授权项目外目标（项目规则或用户明确允许）。
+ * 工单 13 原生 Wiki 边界（spec §0.1/§4）：可跟随目标的词法路径与物理
+ * （realpath）位置都必须落在固定 Wiki 根 `<projectRoot>/.project-self-memory/wiki/`
+ * 内，且同时落在项目根内。allowOutside 仅保留兼容签名，不再放行任何
+ * 越出 Wiki 根或项目根的目标——原生 Wiki 边界不可被调用方授权绕开。
  * 返回 { followable, reason, realTarget, insideProject }；不可跟随
  * 时 followable=false，realTarget 恒为 null。
  */
@@ -42,18 +45,25 @@ export function resolveWikiLink(memoryPath, link, options = {}) {
     return { followable: false, reason: '远程 Wiki 链接未经授权，不跟随；请改用项目内索引。', realTarget: null, insideProject: false };
   }
 
-  const resolved = path.resolve(base, raw);
   const projectRootResolved = path.resolve(options.projectRoot || base);
-  const rel = path.relative(projectRootResolved, resolved);
-  const isOutside = rel.startsWith('..') || path.isAbsolute(rel);
+  // 固定 Wiki 根（工单 13）：词法包含性基准。
+  const wikiRootLexical = path.resolve(projectRootResolved, '.project-self-memory', 'wiki');
 
-  if (isOutside && options.allowOutside !== true) {
+  const resolved = path.resolve(base, raw);
+  const rel = path.relative(projectRootResolved, resolved);
+  const lexicallyOutsideProject = rel.startsWith('..') || path.isAbsolute(rel);
+  const relWiki = path.relative(wikiRootLexical, resolved);
+  const lexicallyOutsideWiki = relWiki.startsWith('..') || path.isAbsolute(relWiki);
+
+  if (lexicallyOutsideWiki || (lexicallyOutsideProject && options.allowOutside !== true)) {
     return {
       followable: false,
-      reason: '链接目标在项目外（' + rel + '），未经项目规则或用户明确允许，不跟随；回退到项目内索引。',
+      reason: lexicallyOutsideWiki
+        ? '链接目标不在固定 Wiki 根内（' + relWiki + '）：原生 Wiki 只读 .project-self-memory/wiki/ 下的页；不跟随，回退到固定索引。'
+        : '链接目标在项目外（' + rel + '），未经项目规则或用户明确允许，不跟随；回退到项目内索引。',
       realTarget: null,
-      insideProject: false,
-      outsideTarget: rel,
+      insideProject: !lexicallyOutsideProject,
+      outsideTarget: lexicallyOutsideWiki ? relWiki : rel,
     };
   }
 
@@ -62,12 +72,15 @@ export function resolveWikiLink(memoryPath, link, options = {}) {
   try {
     real = fs.realpathSync(resolved);
   } catch {
-    return { followable: false, reason: '链接目标不存在（断链）：' + raw, realTarget: null, insideProject: !isOutside, outsideTarget: isOutside ? rel : null };
+    return { followable: false, reason: '链接目标不存在（断链）：' + raw, realTarget: null, insideProject: !lexicallyOutsideProject, outsideTarget: lexicallyOutsideProject ? rel : null };
   }
-  // realpath 后再次核对项目边界（符号链接可能引向项目外）。
+  // 物理（realpath）包含性：符号链接可能把读取引出项目根或固定 Wiki 根，
+  // 两个物理边界都强制，授权位不放行（工单 13）。
   const relReal = path.relative(projectRootResolved, real);
-  const realOutside = relReal.startsWith('..') || path.isAbsolute(relReal);
-  if (realOutside && options.allowOutside !== true) {
+  const realOutsideProject = relReal.startsWith('..') || path.isAbsolute(relReal);
+  const relRealWiki = path.relative(wikiRootLexical, real);
+  const realOutsideWiki = relRealWiki.startsWith('..') || path.isAbsolute(relRealWiki);
+  if (realOutsideProject && options.allowOutside !== true) {
     return {
       followable: false,
       reason: '符号链接解析后指向项目外（' + relReal + '），未经授权不跟随。',
@@ -77,24 +90,34 @@ export function resolveWikiLink(memoryPath, link, options = {}) {
       escapedViaSymlink: true,
     };
   }
+  if (realOutsideWiki) {
+    return {
+      followable: false,
+      reason: '符号链接解析后越出固定 Wiki 根（' + relRealWiki + '）：原生 Wiki 物理边界同样强制，不跟随。',
+      realTarget: null,
+      insideProject: !realOutsideProject,
+      outsideTarget: relRealWiki,
+      escapedViaSymlink: true,
+    };
+  }
   // 只对常规文件交付页线索：目录、设备等特殊文件不是可读页。
   let stat = null;
   try {
     stat = fs.statSync(real);
   } catch {
-    return { followable: false, reason: '链接目标状态不可读：' + raw, realTarget: null, insideProject: !realOutside, outsideTarget: realOutside ? relReal : null };
+    return { followable: false, reason: '链接目标状态不可读：' + raw, realTarget: null, insideProject: !realOutsideProject, outsideTarget: realOutsideProject ? relReal : null };
   }
   if (!stat.isFile()) {
     return {
       followable: false,
       reason: '链接目标不是常规文件（目录或其他特殊文件）：' + raw,
       realTarget: null,
-      insideProject: !realOutside,
-      outsideTarget: realOutside ? relReal : null,
+      insideProject: !realOutsideProject,
+      outsideTarget: realOutsideProject ? relReal : null,
     };
   }
-  // insideProject 如实反映真实目标位置；显式授权的项目外目标 followable 但仍标示在外。
-  return { followable: true, reason: null, realTarget: real, insideProject: !realOutside, outsideTarget: realOutside ? relReal : null };
+  // insideProject 如实反映真实目标位置；原生 Wiki 下可跟随目标必然在项目内。
+  return { followable: true, reason: null, realTarget: real, insideProject: true, outsideTarget: null };
 }
 
 /**
@@ -187,25 +210,31 @@ export function buildWikiRecall({ memoryPath, records, projectRoot, need = 'shor
 
 /**
  * 定位 Wiki 索引（工单 13，spec §0.1/§4）：唯一自动入口是固定根
- * `<projectRoot>/.project-self-memory/wiki/index.md`。不再探测项目声明入口、
- * 共享 WIKI.md 或项目根 wiki/index.md 等旧位置；不扫整库。
- * 返回按优先级排序的候选真实路径数组（固定索引存在时至多一个）。
+ * `<projectRoot>/.project-self-memory/wiki/index.md`。候选按真实路径交付前
+ * 核对物理包含（项目根与固定 Wiki 根）并确认是常规文件；目录、符号链接到
+ * 目录等非常规条目不交付。不再探测项目声明入口、共享 WIKI.md 等旧位置；
+ * 不扫整库。返回按优先级排序的候选真实路径数组（至多一个）。
  */
 export function locateWikiIndex(projectRoot, { memoryDir, declaredEntry } = {}) {
   const root = path.resolve(projectRoot || process.cwd());
+  const wikiRoot = path.resolve(root, '.project-self-memory', 'wiki');
   const candidates = [];
   const push = (absPath) => {
     try {
       const real = fs.realpathSync(absPath);
-      // 索引同样不得越出项目边界。
+      // 双重物理包含：索引必须落在项目根内且落在固定 Wiki 根内。
       const rel = path.relative(root, real);
       if (rel.startsWith('..') || path.isAbsolute(rel)) return;
+      const relWiki = path.relative(wikiRoot, real);
+      if (relWiki.startsWith('..') || path.isAbsolute(relWiki)) return;
+      // 索引候选只交付常规文件：目录占位、特殊文件不给宿主当文件读。
+      if (!fs.statSync(real).isFile()) return;
       if (!candidates.includes(real)) candidates.push(real);
-    } catch { /* 不存在则跳过 */ }
+    } catch { /* 不存在或不可读则跳过 */ }
   };
-  // 唯一自动入口：固定根 wiki/index.md；不存在时候选为空，不探测旧共享位置。
+  // 唯一自动入口：固定根 wiki/index.md；不存在或非常规文件时候选为空。
   // memoryDir / declaredEntry 参数保留兼容宿主调用签名，工单 13 起不再使用。
   void memoryDir; void declaredEntry;
-  push(path.join(root, '.project-self-memory', 'wiki', 'index.md'));
+  push(path.join(wikiRoot, 'index.md'));
   return candidates;
 }

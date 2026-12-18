@@ -10,7 +10,7 @@
  *
  * 哈希用于识别已知产物字节，不是可独立认证来源的签名机制。
  */
-export const runtimeVersion = '1.1.0';
+export const runtimeVersion = '1.0.0';
 
 export const knownRuntimeHashes = [
   // 工单 13 之前的官方产物（v1.0.0，基线 1686aba）：保留为「官方旧版」，
