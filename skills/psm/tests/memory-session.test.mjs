@@ -526,10 +526,10 @@ test('agent self-supplied conclusion cannot trigger automatic save', async () =>
 });
 
 /**
- * Given：内容候选合格、可信宿主结果也在场，且注入的 runner 对 evidence append 失败
+ * Given：内容候选合格、可信宿主结果也在场，且账本已有同 event_id 但内容不同的事件
+ *        （公共 CLI 写入，构成确认通道的真实失败源）
  * When：宿主同时勾选保存条目与反馈条目并应用
- * Then：save 条目 written；rate 条目 failed（账本未写）；
- *       rate 审计报 blocked（store-read-failure 之外的真实写入失败不误报 allowed）
+ * Then：save 条目 written；rate 条目 failed（event_id 冲突，账本不新增自动事件）
  * 防回归：反馈写入失败被吞掉或误报为已完成
  */
 test('rate write failures are reported, save confirmation unaffected', async () => {
@@ -549,19 +549,23 @@ test('rate write failures are reported, save confirmation unaffected', async () 
   assert.ok(end.savePreview.items.length === 1 && end.ratePreview.items.length === 1,
     '夹具应同时产生两类待确认条目');
 
-  // 注入：仅 evidence append 失败（真实验证写入栈的失败路径）。
-  const realRunCli = session.runCli;
-  session.runCli = (request) => {
-    if (request.args[0] === 'evidence') throw new Error('模拟账本写入失败');
-    return realRunCli(request);
-  };
+  // 注入：公共 CLI 预写同 event_id、不同内容的事件（manual human_positive），
+  // 确认通道的锁内落账将撞上 event_id 冲突而失败。
+  run(root, 'evidence', 'append', '--event-json', JSON.stringify({
+    schema_version: 1, event_id: 'partial-event-c904', record_id: '0001',
+    record_version: loaded.record_version, task_id: 'manual-inject-c904',
+    kind: 'human_positive', source: 'manual',
+  }));
+  const before = JSON.parse(run(root, 'evidence', 'inspect')).events.length;
+
   const applied = await session.applyConfirmations([
     end.savePreview.items[0], end.ratePreview.items[0],
   ]);
 
   const statuses = Object.fromEntries(applied.items.map((row) => [row.key, row.status]));
   assert.equal(statuses['add:1'], 'written', '内容确认不受反馈失败影响');
-  assert.equal(statuses['rate:0001'], 'failed', '反馈写入失败应如实上报');
-  assert.equal(JSON.parse(run(root, 'evidence', 'inspect')).events.length, 0, '失败的反馈不得写账本');
+  assert.equal(statuses['rate:0001'], 'failed', `反馈写入失败应如实上报：${JSON.stringify(applied.items)}`);
+  assert.equal(JSON.parse(run(root, 'evidence', 'inspect')).events.length, before,
+    '冲突的反馈不得追加自动事件（不重复计分）');
   assert.match(fs.readFileSync(memory(root), 'utf8'), /会成功/, '内容确认照常写入');
 });

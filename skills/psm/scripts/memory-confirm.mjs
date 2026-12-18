@@ -25,9 +25,12 @@
  *   08（可信反馈）可加 kind 'rate'，09（Wiki）可加 kind 'wiki'，共用勾选信封。
  */
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import { TYPES } from './memory-store.mjs';
+import { parseStore } from './memory-store.mjs';
 import { parseStructuredStore } from './memory-retrieval.mjs';
-import { recordVersion } from './evidence-ledger.mjs';
+import { appendEventLockedHeld, recordVersion } from './evidence-ledger.mjs';
+import { acquireStoreLocksSync, memoryPaths } from './memory-lock.mjs';
 
 const KINDS = new Set(['add', 'revise', 'retire', 'delete']);
 const RATE_KINDS = new Set(['applied_success', 'still_valid', 'applied_failure']);
@@ -287,8 +290,15 @@ function judgeDone(item, record) {
   return false;
 }
 
-/** 反馈直写（工单 08）：经既有 CLI `evidence append` 进 append-only 账本，幂等键为 event_id。 */
-function cliRateWrite(runCli, io, item) {
+/**
+ * 反馈直写（工单 08，复核门禁 08-2）：内部确认通道按 memory.lock→evidence.lock
+ * 锁序取双锁，锁内重读 memory.md 复核目标记录当前版本与条目基准一致后才落账
+ * （appendEvent 在已持锁序内再取 evidence.lock，合法嵌套）；版本漂移抛
+ * PSM_VERSION_CONFLICT，零事件。公共旧 CLI `evidence append`（不带
+ * --expect-version）语义不变，仍按宿主授权独立使用。
+ */
+function cliRateWrite(io, item) {
+  const { root } = memoryPaths(io.projectRoot);
   const payload = {
     schema_version: 1,
     event_id: item.evidence.event_id,
@@ -298,12 +308,25 @@ function cliRateWrite(runCli, io, item) {
     kind: item.evidence.event_kind,
     source: 'automatic',
   };
-  return runCli({ node: io.node, cliPath: io.cliPath, projectRoot: io.projectRoot,
-    args: ['evidence', 'append', '--event-json', JSON.stringify(payload)] });
+  const lease = acquireStoreLocksSync(root, { timeoutMs: 15000 });
+  try {
+    // 锁内重读（不是用锁外缓存）：目标必须存在且版本与确认条目基准一致。
+    const memoryFile = memoryPaths(root).memory;
+    const model = parseStore(fs.readFileSync(memoryFile, 'utf8'));
+    const record = (model.records || []).find((r) => String(r.id) === item.target);
+    const currentVersion = record ? recordVersion(record) : null;
+    if (!record || currentVersion !== item.target_record_version) {
+      throw Error(`PSM_VERSION_CONFLICT: 记录 ${item.target} 已并发变更（期望 ${item.target_record_version}，现状 ${currentVersion ?? '不存在'}）；请重新预览确认`);
+    }
+    const result = appendEventLockedHeld(root, payload);
+    return { stdout: JSON.stringify(result), stderr: '', status: 0 };
+  } finally {
+    lease.release();
+  }
 }
 
 function cliWrite(runCli, io, item) {
-  if (item.kind === 'rate') return cliRateWrite(runCli, io, item);
+  if (item.kind === 'rate') return cliRateWrite(io, item);
   const base = { node: io.node, cliPath: io.cliPath, projectRoot: io.projectRoot };
   if (item.kind === 'add') {
     return runCli({ ...base, args: ['add', '--type', item.type, ...(item.group ? ['--group', item.group] : [])], input: item.content });

@@ -230,6 +230,57 @@ test('concurrent record change pauses the rate item and siblings continue', asyn
 });
 
 /**
+ * Given：反馈确认在「预览复核通过之后、实际落账之前」的窗口内遭遇并发修订
+ *       （夹具注入：runner 放行前先用真实 CLI 改写目标记录）
+ * When：确认通道按 memory.lock→evidence.lock 锁序在落账前复核当前记录版本
+ * Then：写入报 paused-conflict、零事件落账（不产生「已报告写入但不计入当前
+ *       记录」的事件）；不带 --expect-version 的公共 evidence append 语义不变
+ * 防回归：锁外窗口的漂移让事件写到旧版本上，报告成功却不投影
+ */
+test('in-lock version gate rejects a drifted rate write with zero ledger events', async () => {
+  const root = temp();
+  init(root, { auto_load: 'true', auto_save: 'false', auto_rate: 'true' });
+  addRecord(root, 'RATE_CAS_SENTINEL_08h8');
+  const session = new MemorySession({ projectRoot: root, agent: null });
+  await session.beginTask({ task_id: 'rate-task-08', query: 'RATE_CAS_SENTINEL' });
+  const loaded = session.loadedRecords.get('0001');
+  const end = await session.endTask({ evidence: [{
+    recordId: '0001', record_version: loaded.record_version, task_id: 'rate-task-08',
+    kind: 'applied_success', source: 'automatic', host_confirmed: true,
+    direct_result: { adopted: true },
+  }] });
+
+  // 注入：在锁外预览复核的 inspect 返回之后、确认通道取锁之前，同步执行外部
+  // 改写——漂移恰好落在「复核通过 → 锁内复核」窗口，只暴露锁内门槛；
+  // 外部子进程此时不与确认通道争锁，确定性无死锁。
+  const realRunCli = session.runCli;
+  let injected = false;
+  session.runCli = (request) => {
+    const result = realRunCli(request);
+    if (!injected && request.args[0] === 'inspect') {
+      injected = true;
+      const body = path.join(root, 'cas-race.txt');
+      fs.writeFileSync(body, 'RATE_CAS_DRIFTED_08h8');
+      run(root, 'update', '0001', '--content-file', body);
+    }
+    return result;
+  };
+
+  const applied = await session.applyConfirmations([envelopeFor(end, 'rate:0001')]);
+  const row = applied.items.find((r) => r.key === 'rate:0001');
+  assert.equal(row.status, 'paused-conflict', `锁内版本复核应拦截漂移写入：${JSON.stringify(applied.items)}`);
+  assert.equal(JSON.parse(run(root, 'evidence', 'inspect')).events.length, 0, '漂移写入零事件落账');
+
+  // 公共旧 CLI 通路（不带 --expect-version）语义不变：仍可按宿主授权落账。
+  const publicAppend = run(root, 'evidence', 'append', '--event-json', JSON.stringify({
+    schema_version: 1, event_id: 'public-channel-event-08h8', record_id: '0001',
+    record_version: JSON.parse(run(root, 'inspect', '0001')).record_version,
+    task_id: 'manual-public-08h8', kind: 'human_positive', source: 'manual',
+  }));
+  assert.match(publicAppend, /"applied":\s*true/, '公共 evidence append 不受内部确认通道影响');
+});
+
+/**
  * Given：auto_rate 开启，收尾提交四类不合格证据——模型自述（无宿主确认）、
  *       整体任务成败声明（原因不明）、伪造 task_id、仅召回声明（no kind）
  * When：endTask 聚合反馈
