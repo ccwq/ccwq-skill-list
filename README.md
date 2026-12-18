@@ -69,7 +69,7 @@ npx -y skills add https://github.com/ccwq/ccwq-skill-list --agent claude-code --
 | `ffmpeg-video-processing` | 用 ffmpeg / ffprobe 压缩、转码、裁剪、抽取音频与检查媒体 | [速查](#ffmpeg-video-processing) · [SKILL](skills/ffmpeg-video-processing/SKILL.md) |
 | `gemin-mirror` | Gemini 兼容镜像站的账号探针、账号切换与安全会话删除 | [速查](#gemin-mirror) · [README](skills/gemin-mirror/README.md) |
 | `git-history-cleaner` | 清理 Git 历史中的特定文件或目录 | [速查](#git-history-cleaner) · [SKILL](skills/git-history-cleaner/SKILL.md) |
-| `git-up` | Git 提交与 `.gitignore` 维护；默认按文件规划，`-d/--deep` 增强语义拆分，`-g/--grilling` 逐问审查，`-b/--back` 回到主分支并合入当前分支，支持中文删除路径、委派与受控 push | [速查](#git-up) · [README](skills/git-up/README.md) |
+| `git-up` | Git 提交与 `.gitignore` 维护；默认按文件规划，`-r` 可限定范围并在同会话校验后提交原计划，`-d/--deep` 增强语义拆分，支持计划审查、合回主分支、委派与受控 push | [速查](#git-up) · [README](skills/git-up/README.md) |
 | `handoff-portable` | 把当前任务交接给普通聊天 AI，生成可粘贴的单个 Markdown 文件并做结构校验与语义体检 | [速查](#handoff-portable) · [SKILL](skills/handoff-portable/SKILL.md) |
 | `joint-debugging` | 手动协调技术联调、故障诊断、验证与修复 | [速查](#joint-debugging) · [SKILL](skills/joint-debugging/SKILL.md) |
 | `lite-team` | 轻量多 Agent 协作，用协作板在不同 Agent / session 间手动交接 | [速查](#lite-team) · [README](skills/lite-team/README.md) |
@@ -618,6 +618,10 @@ $git-history-cleaner --repo /path/to/repo --path "*.log" --auto
 /git-up --modify <内容>  # 按反馈调整计划，保留规划深度
 /git-up -c               # 执行同会话最近计划，继承其规划深度
 /git-up -pc              # 默认按文件规划并提交
+/git-up -r               # 只规划本会话相关改动
+/git-up -rp              # 只规划本会话相关改动；审阅后用裸 -c 校验并提交
+/git-up -pc -r           # 只规划并提交本会话相关、可独立交付的整文件
+/git-up -pc 只登录模块相关  # 限定登录模块，不限于本会话
 /git-up -dpc             # 深度规划并提交
 /git-up -s 仅提交 skills/git-up  # 委派一个子智能体，默认按文件
 /git-up -ds              # 委派一个子智能体深度规划并提交
@@ -629,7 +633,7 @@ $git-history-cleaner --repo /path/to/repo --path "*.log" --auto
 /git-up                  # 只生成一条 commit message
 ```
 
-计划保存在对话上下文中。`-p` 与 `-c` 必须在同一会话。计划范围支持基线中已跟踪、工作区已删除的中文路径。
+计划保存在对话上下文中。先用 `-rp` 审阅限定计划，再在同一会话用裸 `-c` 提交原计划。同分支的无关提交不影响复用；凭据缺失或计划失效时停止，请重新 `-rp` 审阅。计划范围支持基线中已跟踪、工作区已删除的中文路径。
 
 `--push/-P` 必须与 `-c`、`-pc` 或 `-s` 组合。它不支持单独 push，也不自动创建 upstream。
 
@@ -643,6 +647,7 @@ $git-history-cleaner --repo /path/to/repo --path "*.log" --auto
 | 简写 | 等价 | 作用 |
 |------|------|------|
 | `-p` | `--plan`、`-zp` | 默认按文件输出完整 YAML，不生成语义补丁 |
+| `-r` | `--session-relative` | 限本会话的已确认改动；单用只规划，也可搭配轻量 `-p` 或 `-pc` |
 | `-d` | `--deep`、`-dp` | 启用深度规划；单独使用只规划，不提交 |
 | `-g` | `--grilling`；旧 `--discuss` 兼容 | 逐问审查分组、范围、依赖与风险；每轮 1–3 问并等待回答，不提交 |
 | 无 | `--modify <内容>` | 按反馈调整当前计划，不提交 |
@@ -655,6 +660,7 @@ $git-history-cleaner --repo /path/to/repo --path "*.log" --auto
 | `-b` | `--back` | 独立主模式：回到本地主分支，并合入当前功能分支已提交的改动 |
 | `-l <zh\|en>` | `--lang` | 控制输出语言，默认 `zh` |
 
+- 明确的自然语言范围可代替并覆盖 `-r`；没有明确范围且本会话有多项独立任务时先选任务。仅规划或提交归属明确、可独立交付的整文件；混合文件和归属不明项原样保留并报告。`-c` 带新范围（包括 `-c -r`）不支持；限定计划不用于 deep、审查、修改、委派、push、合回或 ignore。
 - `-pcP` 默认按文件规划、提交并 push；`-dpcP` 启用深度规划后执行同一动作。
 - `-sP` 委派 `-pcP`；`-dsP` 委派 `-dpcP`。`-s` 可带深度修饰，但不与 `-p`、`-c`、`-g/--grilling`、`--modify` 或 `-i` 混用。
 - `-g` 与 `-p/-c/-s/-i/--modify` 等其他主动作互斥，可带深度与语言修饰。`-d -g` 审查深度计划，不隐含提交；`-z -g` 只讨论文件级分组、范围与顺序，不展开语义拆分，遇已有深度计划拒绝降级。
@@ -1195,6 +1201,8 @@ host/server 架构、`abc` 用法与故障排查见 [README.md](skills/rd-mode/R
 
 长程任务或 spec 的简报额外显示总耗时与预计剩余时间，Agent 表列出每个 Agent 的所用模型。执行 implement、implement-spec 或 wayfinder 时，简报附带已完成与待执行摘要。
 
+要判断该等、追问还是介入，用 [whoami](#whoami)——只读核查，不催办。
+
 详情见 [SKILL.md](skills/reptlite/SKILL.md)。
 
 ---
@@ -1424,6 +1432,8 @@ $whoami 现在到哪了
 </details>
 
 只读核查已有产物与记录，不联系执行者、不催办、不改文件；推进任务需另有明确指示。
+
+要跟踪本任务所有 Agent（含子 Agent）的产出与耗时，用 [reptlite](#reptlite)：`/reptlite -i` 立即简报一次，逐列主 Agent 与每个已启动的子 Agent，并给出长任务的耗时与预计剩余时间；连续两个实际检查周期既无实质进展又无有效回应、且宿主提供通信接口时，它会催办本任务的子 Agent。`whoami` 只读判断，不催办、不代发。
 
 详情见 [SKILL.md](skills/whoami/SKILL.md)。
 
