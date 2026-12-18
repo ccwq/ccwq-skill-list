@@ -13,9 +13,11 @@ import path from 'node:path';
 export const MEMORY_LOCK_FILE = 'memory.lock';
 export const EVIDENCE_LOCK_FILE = 'evidence.lock';
 
-export function memoryPaths(projectRoot) {
+export function memoryPaths(projectRoot, { baseDir } = {}) {
   const root = path.resolve(projectRoot || process.cwd());
-  const base = path.join(root, '.project-self-memory');
+  // 统一选址（spec §2.1 / 工单 14）：调用方传入选定库目录时锁与备份落在同一库；
+  // 缺省维持旧目录形态，独立调用方行为不变。
+  const base = baseDir ? path.resolve(baseDir) : path.join(root, '.project-self-memory');
   return {
     root,
     base,
@@ -87,8 +89,8 @@ export function tryAcquireLock(lockFile) {
  * Acquire memory.lock then evidence.lock (the only legal order). Returns null
  * when either is busy; any lock already taken is released before returning.
  */
-export function tryAcquireStoreLocks(projectRoot) {
-  const { lock, evidenceLock } = memoryPaths(projectRoot);
+export function tryAcquireStoreLocks(projectRoot, { baseDir } = {}) {
+  const { lock, evidenceLock } = memoryPaths(projectRoot, { baseDir });
   const memory = tryAcquireLock(lock);
   if (!memory) return null;
   const evidence = tryAcquireLock(evidenceLock);
@@ -98,7 +100,7 @@ export function tryAcquireStoreLocks(projectRoot) {
 
 /** Blocking variant of tryAcquireStoreLocks for CLI paths. */
 export function acquireStoreLocksSync(projectRoot, options = {}) {
-  const { lock, evidenceLock } = memoryPaths(projectRoot);
+  const { lock, evidenceLock } = memoryPaths(projectRoot, options);
   const memory = acquireLockSync(lock, options);
   try {
     const evidence = acquireLockSync(evidenceLock, options);
@@ -107,18 +109,18 @@ export function acquireStoreLocksSync(projectRoot, options = {}) {
 }
 
 export function acquireMemoryLockSync(projectRoot, options = {}) {
-  const { lock } = memoryPaths(projectRoot);
+  const { lock } = memoryPaths(projectRoot, options);
   return acquireLockSync(lock, options);
 }
 
-export function tryAcquireMemoryLock(projectRoot) {
-  const { lock } = memoryPaths(projectRoot);
+export function tryAcquireMemoryLock(projectRoot, options = {}) {
+  const { lock } = memoryPaths(projectRoot, options);
   return tryAcquireLock(lock);
 }
 
 /** Raw-bytes backup before a durable replacement. Failure must abort the write. */
-export function backupMemoryFile(projectRoot, bytes) {
-  const { memory, backups } = memoryPaths(projectRoot);
+export function backupMemoryFile(projectRoot, bytes, { baseDir } = {}) {
+  const { memory, backups } = memoryPaths(projectRoot, { baseDir });
   fs.mkdirSync(backups, { recursive: true });
   const stamp = new Date().toISOString().replace(/[-:T]/g, '').replace(/\..*$/, '');
   const name = `memory-${stamp}-${process.pid}-${Math.random().toString(36).slice(2, 8)}.md`;

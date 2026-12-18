@@ -36,9 +36,11 @@ export const PENDING_WARNING_THRESHOLD = 20;
 /** Ledger kinds an automatic flow can originate; they keep source=automatic. */
 export const AUTOMATIC_EVIDENCE_KINDS = new Set(['applied_success', 'applied_failure', 'still_valid']);
 
-export function cachePaths(projectRoot) {
+export function cachePaths(projectRoot, { baseDir } = {}) {
   const root = path.resolve(projectRoot || process.cwd());
-  const base = path.join(root, '.project-self-memory');
+  // 统一选址（spec §2.1 / 工单 14）：调用方传入选定库目录时 cache 与其锁落在
+  // 同一库；缺省维持旧目录形态，独立调用方行为不变。
+  const base = baseDir ? path.resolve(baseDir) : path.join(root, '.project-self-memory');
   return { root, base, file: path.join(base, CACHE_FILE), lock: path.join(base, CACHE_LOCK_FILE) };
 }
 
@@ -169,8 +171,8 @@ export function parseCache(text) {
   return entries;
 }
 
-export function readCache(projectRoot) {
-  const { file } = cachePaths(projectRoot);
+export function readCache(projectRoot, { baseDir } = {}) {
+  const { file } = cachePaths(projectRoot, { baseDir });
   if (!fs.existsSync(file)) return [];
   return parseCache(fs.readFileSync(file, 'utf8'));
 }
@@ -180,8 +182,8 @@ function serialiseCache(entries) {
 }
 
 /** Rewrite the cache file atomically. The caller holds cache.lock. */
-export function writeCache(projectRoot, entries) {
-  const { file, base } = cachePaths(projectRoot);
+export function writeCache(projectRoot, entries, { baseDir } = {}) {
+  const { file, base } = cachePaths(projectRoot, { baseDir });
   fs.mkdirSync(base, { recursive: true });
   const bytes = Buffer.from(serialiseCache(entries), 'utf8');
   const temp = `${file}.psm-${process.pid}-${Date.now()}.tmp`;

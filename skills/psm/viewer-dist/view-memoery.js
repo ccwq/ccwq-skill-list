@@ -236,9 +236,11 @@ const lockFactory = (deps, fs, path) => {
 const MEMORY_LOCK_FILE = 'memory.lock';
 const EVIDENCE_LOCK_FILE = 'evidence.lock';
 
-function memoryPaths(projectRoot) {
+function memoryPaths(projectRoot, { baseDir } = {}) {
   const root = path.resolve(projectRoot || process.cwd());
-  const base = path.join(root, '.project-self-memory');
+  // 统一选址（spec §2.1 / 工单 14）：调用方传入选定库目录时锁与备份落在同一库；
+  // 缺省维持旧目录形态，独立调用方行为不变。
+  const base = baseDir ? path.resolve(baseDir) : path.join(root, '.project-self-memory');
   return {
     root,
     base,
@@ -310,8 +312,8 @@ function tryAcquireLock(lockFile) {
  * Acquire memory.lock then evidence.lock (the only legal order). Returns null
  * when either is busy; any lock already taken is released before returning.
  */
-function tryAcquireStoreLocks(projectRoot) {
-  const { lock, evidenceLock } = memoryPaths(projectRoot);
+function tryAcquireStoreLocks(projectRoot, { baseDir } = {}) {
+  const { lock, evidenceLock } = memoryPaths(projectRoot, { baseDir });
   const memory = tryAcquireLock(lock);
   if (!memory) return null;
   const evidence = tryAcquireLock(evidenceLock);
@@ -321,7 +323,7 @@ function tryAcquireStoreLocks(projectRoot) {
 
 /** Blocking variant of tryAcquireStoreLocks for CLI paths. */
 function acquireStoreLocksSync(projectRoot, options = {}) {
-  const { lock, evidenceLock } = memoryPaths(projectRoot);
+  const { lock, evidenceLock } = memoryPaths(projectRoot, options);
   const memory = acquireLockSync(lock, options);
   try {
     const evidence = acquireLockSync(evidenceLock, options);
@@ -330,18 +332,18 @@ function acquireStoreLocksSync(projectRoot, options = {}) {
 }
 
 function acquireMemoryLockSync(projectRoot, options = {}) {
-  const { lock } = memoryPaths(projectRoot);
+  const { lock } = memoryPaths(projectRoot, options);
   return acquireLockSync(lock, options);
 }
 
-function tryAcquireMemoryLock(projectRoot) {
-  const { lock } = memoryPaths(projectRoot);
+function tryAcquireMemoryLock(projectRoot, options = {}) {
+  const { lock } = memoryPaths(projectRoot, options);
   return tryAcquireLock(lock);
 }
 
 /** Raw-bytes backup before a durable replacement. Failure must abort the write. */
-function backupMemoryFile(projectRoot, bytes) {
-  const { memory, backups } = memoryPaths(projectRoot);
+function backupMemoryFile(projectRoot, bytes, { baseDir } = {}) {
+  const { memory, backups } = memoryPaths(projectRoot, { baseDir });
   fs.mkdirSync(backups, { recursive: true });
   const stamp = new Date().toISOString().replace(/[-:T]/g, '').replace(/\..*$/, '');
   const name = `memory-${stamp}-${process.pid}-${Math.random().toString(36).slice(2, 8)}.md`;
@@ -415,9 +417,11 @@ const RECORD_ID_RE = /^(?:\d{4}|[1-9]\d{4,})$/;
 const VERSION_RE = /^[a-f0-9]{64}$/;
 const TIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 
-function ledgerPaths(projectRoot) {
+function ledgerPaths(projectRoot, { baseDir } = {}) {
   const root = path.resolve(projectRoot || process.cwd());
-  const base = path.join(root, '.project-self-memory');
+  // 统一选址（spec §2.1 / 工单 14）：调用方传入选定库目录时账本与账本锁落在
+  // 同一库；缺省维持旧目录形态，独立调用方行为不变。
+  const base = baseDir ? path.resolve(baseDir) : path.join(root, '.project-self-memory');
   return { root, base, ledger: path.join(base, LEDGER_FILE), lock: path.join(base, LOCK_FILE) };
 }
 
@@ -529,8 +533,8 @@ function parseLedger(text) {
   return { events, byId, errors };
 }
 
-function readLedger(projectRoot, { required = true } = {}) {
-  const file = ledgerPaths(projectRoot).ledger;
+function readLedger(projectRoot, { required = true, baseDir } = {}) {
+  const file = ledgerPaths(projectRoot, { baseDir }).ledger;
   if (!fs.existsSync(file)) {
     if (required) throw Error('缺少 evidence ledger；先运行 init 或 evidence migrate');
     return { events: [], byId: new Map(), errors: [], missing: true };
@@ -538,8 +542,8 @@ function readLedger(projectRoot, { required = true } = {}) {
   return { ...parseLedger(fs.readFileSync(file, 'utf8')), missing: false };
 }
 
-function initializeLedger(projectRoot) {
-  const { base, ledger } = ledgerPaths(projectRoot);
+function initializeLedger(projectRoot, { baseDir } = {}) {
+  const { base, ledger } = ledgerPaths(projectRoot, { baseDir });
   fs.mkdirSync(base, { recursive: true });
   if (!fs.existsSync(ledger)) fs.writeFileSync(ledger, '');
 }
@@ -551,8 +555,8 @@ function sleep(ms) {
   return until;
 }
 
-function withLock(projectRoot, action, { timeoutMs = 15000 } = {}) {
-  const { base, lock } = ledgerPaths(projectRoot);
+function withLock(projectRoot, action, { timeoutMs = 15000, baseDir } = {}) {
+  const { base, lock } = ledgerPaths(projectRoot, { baseDir });
   fs.mkdirSync(base, { recursive: true });
   const started = Date.now();
   let acquired = false;
@@ -586,9 +590,9 @@ function defaultEventId(input) {
   return `manual-${crypto.randomUUID()}`;
 }
 
-function appendEvent(projectRoot, input) {
+function appendEvent(projectRoot, input, { baseDir } = {}) {
   return withLock(projectRoot, () => {
-    const current = readLedger(projectRoot);
+    const current = readLedger(projectRoot, { baseDir });
     const event = {
       schema_version: LEDGER_VERSION,
       event_id: input.event_id || defaultEventId(input),
@@ -611,10 +615,10 @@ function appendEvent(projectRoot, input) {
       if (canonicalEvent(comparable(existing)) !== canonicalEvent(comparable(event))) throw Error(`event_id 冲突: ${event.event_id}`);
       return { applied: false, duplicate: true, event: existing, projection: projectEvents(current.events, event.record_id, event.record_version) };
     }
-    fs.appendFileSync(ledgerPaths(projectRoot).ledger, `${canonicalEvent(event)}\n`, 'utf8');
+    fs.appendFileSync(ledgerPaths(projectRoot, { baseDir }).ledger, `${canonicalEvent(event)}\n`, 'utf8');
     const events = [...current.events, event];
     return { applied: true, duplicate: false, event, projection: projectEvents(events, event.record_id, event.record_version) };
-  });
+  }, { baseDir });
 }
 
 /**
@@ -623,9 +627,9 @@ function appendEvent(projectRoot, input) {
  * 完全一致（event_id 幂等、observed_at 兼容比对、锁内重读）。公共路径必须继续
  * 用 appendEvent；只有已持双锁的通道才可调用本函数，否则失去并发保护。
  */
-function appendEventLockedHeld(projectRoot, input) {
-  const { ledger } = ledgerPaths(projectRoot);
-  const current = readLedger(projectRoot);
+function appendEventLockedHeld(projectRoot, input, { baseDir } = {}) {
+  const { ledger } = ledgerPaths(projectRoot, { baseDir });
+  const current = readLedger(projectRoot, { baseDir });
   const event = {
     schema_version: LEDGER_VERSION,
     event_id: input.event_id || defaultEventId(input),
@@ -681,22 +685,22 @@ function projectRecord(projectRoot, record) {
   return { ...record, ...projectEvents(ledger.events, record.id, recordVersion(record)), record_version: recordVersion(record) };
 }
 
-function inspectLedger(projectRoot, filters = {}) {
-  const ledger = readLedger(projectRoot);
+function inspectLedger(projectRoot, filters = {}, { baseDir } = {}) {
+  const ledger = readLedger(projectRoot, { baseDir });
   const events = ledger.events.filter((event) => (!filters.event_id || event.event_id === filters.event_id)
     && (!filters.record_id || event.record_id === String(filters.record_id))
     && (!filters.record_version || event.record_version === filters.record_version));
-  return { schema_version: LEDGER_VERSION, path: ledgerPaths(projectRoot).ledger, count: events.length, events };
+  return { schema_version: LEDGER_VERSION, path: ledgerPaths(projectRoot, { baseDir }).ledger, count: events.length, events };
 }
 
-function validateLedger(projectRoot) {
-  const ledger = readLedger(projectRoot);
-  return { schema_version: LEDGER_VERSION, path: ledgerPaths(projectRoot).ledger, count: ledger.events.length, valid: true };
+function validateLedger(projectRoot, { baseDir } = {}) {
+  const ledger = readLedger(projectRoot, { baseDir });
+  return { schema_version: LEDGER_VERSION, path: ledgerPaths(projectRoot, { baseDir }).ledger, count: ledger.events.length, valid: true };
 }
 
-function migrateLegacyScores(projectRoot, records) {
-  initializeLedger(projectRoot);
-  const ledger = readLedger(projectRoot, { required: false });
+function migrateLegacyScores(projectRoot, records, { baseDir } = {}) {
+  initializeLedger(projectRoot, { baseDir });
+  const ledger = readLedger(projectRoot, { required: false, baseDir });
   const migrated = [];
   for (const record of records) {
     const version = recordVersion(record);
@@ -711,7 +715,7 @@ function migrateLegacyScores(projectRoot, records) {
           kind,
           source: 'migration',
           observed_at: record.last_scored_at || record.created_at,
-        }));
+        }, { baseDir }));
       }
     }
   }
@@ -791,8 +795,10 @@ function deriveTags(record, taxonomy = normaliseTaxonomy()) {
   return [...selected].sort((a, b) => (order.get(a) ?? 1000000) - (order.get(b) ?? 1000000) || a.localeCompare(b, 'en'));
 }
 
-function loadTagTaxonomy(projectRoot) {
-  const file = path.join(projectRoot, '.project-self-memory', 'tags.json');
+function loadTagTaxonomy(projectRoot, { baseDir } = {}) {
+  // 统一选址（spec §2.1 / 工单 14）：标签文件跟随选定库目录；缺省维持旧目录。
+  const base = baseDir ? baseDir : path.join(projectRoot, '.project-self-memory');
+  const file = path.join(base, 'tags.json');
   try {
     const stat = fs.statSync(file);
     if (stat.size > 1024 * 1024) throw Error('tags.json 超过 1 MiB');
@@ -870,9 +876,11 @@ const PENDING_WARNING_THRESHOLD = 20;
 /** Ledger kinds an automatic flow can originate; they keep source=automatic. */
 const AUTOMATIC_EVIDENCE_KINDS = new Set(['applied_success', 'applied_failure', 'still_valid']);
 
-function cachePaths(projectRoot) {
+function cachePaths(projectRoot, { baseDir } = {}) {
   const root = path.resolve(projectRoot || process.cwd());
-  const base = path.join(root, '.project-self-memory');
+  // 统一选址（spec §2.1 / 工单 14）：调用方传入选定库目录时 cache 与其锁落在
+  // 同一库；缺省维持旧目录形态，独立调用方行为不变。
+  const base = baseDir ? path.resolve(baseDir) : path.join(root, '.project-self-memory');
   return { root, base, file: path.join(base, CACHE_FILE), lock: path.join(base, CACHE_LOCK_FILE) };
 }
 
@@ -1003,8 +1011,8 @@ function parseCache(text) {
   return entries;
 }
 
-function readCache(projectRoot) {
-  const { file } = cachePaths(projectRoot);
+function readCache(projectRoot, { baseDir } = {}) {
+  const { file } = cachePaths(projectRoot, { baseDir });
   if (!fs.existsSync(file)) return [];
   return parseCache(fs.readFileSync(file, 'utf8'));
 }
@@ -1014,8 +1022,8 @@ function serialiseCache(entries) {
 }
 
 /** Rewrite the cache file atomically. The caller holds cache.lock. */
-function writeCache(projectRoot, entries) {
-  const { file, base } = cachePaths(projectRoot);
+function writeCache(projectRoot, entries, { baseDir } = {}) {
+  const { file, base } = cachePaths(projectRoot, { baseDir });
   fs.mkdirSync(base, { recursive: true });
   const bytes = Buffer.from(serialiseCache(entries), 'utf8');
   const temp = `${file}.psm-${process.pid}-${Date.now()}.tmp`;

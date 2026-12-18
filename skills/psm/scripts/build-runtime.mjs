@@ -36,6 +36,7 @@ const MODULES = [
   ['ledger', 'evidence-ledger.mjs'],
   ['tags', 'memory-tags.mjs'],
   ['cache', 'memory-cache.mjs'],
+  ['dataroot', 'data-root.mjs'],
   ['server', 'viewer-server.mjs'],
   ['page', 'viewer-page.mjs'],
   ['core', 'psm-cli-core.mjs'],
@@ -48,6 +49,8 @@ const IMPORTS = {
   'evidence-ledger.mjs': ['crypto', 'fs', 'path'],
   'memory-tags.mjs': ['fs', 'path'],
   'memory-cache.mjs': ['crypto', 'fs', 'path'],
+  // 统一选址模块（工单 14）：随包运行时必须用同一份选址语义。
+  'data-root.mjs': ['fs', 'path'],
   'viewer-server.mjs': [],
   'viewer-page.mjs': [],
   // 核心实现不 import 任何模块：依赖全部由调用方注入，才能被内联打包。
@@ -149,6 +152,7 @@ const lock = lockFactory({}, ${['fs', 'path'].join(', ')});
 const ledger = ledgerFactory({}, ${['crypto', 'fs', 'path'].join(', ')});
 const tags = tagsFactory({}, fs, path);
 const cache = cacheFactory({ TYPES: store.TYPES }, crypto, fs, path);
+const dataroot = datarootFactory({}, fs, path);
 const server = serverFactory({});
 const page = pageFactory({});
 const core = coreFactory({});
@@ -167,6 +171,8 @@ core.createCli({
   release,
   bundle: true,
   selfPath: path.resolve(process.argv[1] || '.'),
+  // 统一选址（工单 14）：随包运行时注入同一份选址模块，避免副本漂移。
+  selectDataRoot: dataroot.selectDataRoot,
 }).run(process.argv.slice(2));
 })().catch((error) => {
   console.error('PSM_ERROR: ' + (error && error.message ? error.message : String(error)));

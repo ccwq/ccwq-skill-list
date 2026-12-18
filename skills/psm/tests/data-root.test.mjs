@@ -125,7 +125,7 @@ test('旧路径是普通文件：拒绝当库使用、不回退 .psm', () => {
   }
 });
 
-test('旧目录存在但完全为空：按 §2 视为缺库，选 .psm', () => {
+test('旧目录存在但完全为空：仍沿用旧槽（空是缺库状态，不改选 .psm）', () => {
   // Given 只有一个空 .project-self-memory/ 目录的项目根
   const root = newProject();
   try {
@@ -134,9 +134,9 @@ test('旧目录存在但完全为空：按 §2 视为缺库，选 .psm', () => {
     // When 选址
     const picked = selectDataRoot(root);
 
-    // Then 空目录即缺库，选 .psm；空旧目录原样保留、零写入
-    assert.equal(picked.slot, 'new');
-    assert.equal(picked.dir, path.join(root, '.psm'));
+    // Then 目录已存在即沿用旧槽；零写入（空目录原样、.psm 不出现）
+    assert.equal(picked.slot, 'legacy');
+    assert.equal(picked.dir, path.join(root, '.project-self-memory'));
     assert.equal(fs.existsSync(path.join(root, '.psm')), false);
     assert.deepEqual(fs.readdirSync(path.join(root, '.project-self-memory')), []);
   } finally {

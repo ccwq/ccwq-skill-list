@@ -94,7 +94,9 @@ export function selectDataRoot(projectRoot) {
   const legacyKind = classifySlot(legacyDir);
   const newKind = classifySlot(newDir);
 
-  // 1) 旧槽位是普通目录 → 沿用旧库；新槽位若同时存在则报告并存。
+  // 1) 旧槽位是普通目录 → 沿用旧目录（用户确认口径 §2.1：已有旧目录就沿用）。
+  //    空是所选库的缺库状态，归 §2 状态表处理，不是改选 .psm 的理由；
+  //    半初始化只诊断；两者都在 diagnostics 里如实报告。
   if (legacyKind === 'dir') {
     const inv = inventorySlot(legacyDir);
     const empty = inv.files.length === 0 && inv.dirs.length === 0 && inv.others.length === 0 && !inv.error;
@@ -105,7 +107,14 @@ export function selectDataRoot(projectRoot) {
         issue: `旧库目录不可读取（${inv.error}）`,
         handling: '按 §2.2 停用记忆、只读诊断；不静默切换到 .psm。',
       });
-    } else if (!empty) {
+    } else if (empty) {
+      // 空旧目录：槽位仍选旧路径；缺库判定交给调用层的 libraryState（§2 状态表）。
+      diagnostics.push({
+        slot: 'legacy', dir: legacyDir, severity: 'info',
+        issue: '旧库目录存在但完全为空',
+        handling: '按 §2 缺库处理（提示接入）；目录已存在即沿用，不改选 .psm。',
+      });
+    } else {
       const core = legacyCoreCompleteness(legacyDir);
       if (!core.complete) {
         diagnostics.push({
@@ -114,17 +123,6 @@ export function selectDataRoot(projectRoot) {
           handling: '按 §2.2 半初始化处理：停用记忆、只读诊断；仅 --setup 符合续建条件时补缺，不静默切换到 .psm。',
         });
       }
-    }
-    // 空旧目录：§2「缺库：目录不存在或完全为空」→ 没有旧库，选 .psm。
-    if (empty && !inv.error) {
-      const coexistence = newKind === 'dir' ? reportCoexistence(root, newDir, newKind) : null;
-      return {
-        slot: 'new', dir: newDir,
-        diagnostics: newKind === 'dir'
-          ? [{ slot: 'new', dir: newDir, severity: 'info', issue: '存在空旧目录与新库并存', handling: '空旧目录视为缺库，选 .psm。' }]
-          : [],
-        coexistence,
-      };
     }
 
     const coexistence = newKind === 'dir' ? reportCoexistence(root, newDir, newKind) : null;

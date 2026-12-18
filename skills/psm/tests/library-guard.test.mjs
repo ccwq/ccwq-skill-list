@@ -20,9 +20,19 @@ afterEach(() => {
   tempRoots.clear();
 });
 const library = (root) => path.join(root, '.project-self-memory');
-const memoryFile = (root) => path.join(library(root), 'memory.md');
-const configFile = (root) => path.join(library(root), 'config.yaml');
-const ledgerFile = (root) => path.join(library(root), 'evidence.jsonl');
+// 选址感知夹具（工单 14）：init 后 CLI 经统一选址选库——新项目落 .psm/、已有
+// 旧目录沿用旧槽。夹具写入必须跟随实际选中目录，不得假设固定路径。
+// 实现：探测两个槽位中实际含 memory.md 的那一个；都不存在时回退旧槽
+// （供「init 之前」布置夹具的用例，此时选址本来就选旧槽）。
+const dataBase = (root) => {
+  const legacy = path.join(root, '.project-self-memory');
+  const fresh = path.join(root, '.psm');
+  if (fs.existsSync(path.join(fresh, 'memory.md'))) return fresh;
+  return legacy;
+};
+const memoryFile = (root) => path.join(dataBase(root), 'memory.md');
+const configFile = (root) => path.join(dataBase(root), 'config.yaml');
+const ledgerFile = (root) => path.join(dataBase(root), 'evidence.jsonl');
 
 /** 运行一次 CLI，保留退出码与 stdout/stderr，不因非零退出码抛错。 */
 function attempt(root, ...argv) {
@@ -174,7 +184,7 @@ test('a tags-only anomaly keeps the library valid and disables only tag search',
   const body = path.join(root, 'body.txt');
   fs.writeFileSync(body, '带标签的结论 [scope=api]');
   attempt(root, 'add', '--type', 'fact', '--content-file', body);
-  fs.writeFileSync(path.join(library(root), 'tags.json'), '{ 坏掉的标签文件');
+  fs.writeFileSync(path.join(dataBase(root), 'tags.json'), '{ 坏掉的标签文件');
 
   const status = JSON.parse(attempt(root, 'library-status').stdout);
   const read = attempt(root, 'read');
@@ -302,9 +312,9 @@ test('the write-time recheck refuses the write when the library breaks after the
 test('a library with unknown entries is read-only and names them', () => {
   const root = temp();
   attempt(root, 'init');
-  const stray = path.join(library(root), 'notes.txt');
+  const stray = path.join(dataBase(root), 'notes.txt');
   fs.writeFileSync(stray, '来源不明的残留文件');
-  const before = snapshotTree(library(root));
+  const before = snapshotTree(dataBase(root));
   const body = path.join(root, 'body.txt');
   fs.writeFileSync(body, '来源不明时的写入');
 
@@ -317,7 +327,7 @@ test('a library with unknown entries is read-only and names them', () => {
   assert.notEqual(read.status, 0, '来源不明时的读取应停用并给只读诊断');
   assert.match(read.stderr, /只读诊断/);
   assert.notEqual(added.status, 0, '来源不明时的写入必须被拒绝');
-  assert.deepEqual(snapshotTree(library(root)), before, '来源不明时不得改动库目录');
+  assert.deepEqual(snapshotTree(dataBase(root)), before, '来源不明时不得改动库目录');
 });
 
 /**

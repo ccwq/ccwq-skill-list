@@ -312,6 +312,17 @@
         "viewer-server.mjs",
         "viewer-page.mjs"
       ]
+    },
+    "e73777ab1ab8bcce9586c967cd7bcd486018b8e2096e97edd7267bc3504683d0": {
+      "built_from": [
+        "memory-store.mjs",
+        "memory-lock.mjs",
+        "evidence-ledger.mjs",
+        "memory-tags.mjs",
+        "memory-cache.mjs",
+        "viewer-server.mjs",
+        "viewer-page.mjs"
+      ]
     }
   },
   "name": "view-memoery.js"
