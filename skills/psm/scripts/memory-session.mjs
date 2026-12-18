@@ -16,6 +16,12 @@ import {
   selectMemoryContext,
 } from './memory-retrieval.mjs';
 import { recordVersion } from './evidence-ledger.mjs';
+import {
+  planSavePreview,
+  readCurrentRecords,
+  createConfirmHandle,
+  applyConfirmedWrites,
+} from './memory-confirm.mjs';
 
 const DEFAULT_POLICY = Object.freeze({ auto_load: true, auto_save: true, auto_rate: true });
 const POLICY_KEYS = Object.keys(DEFAULT_POLICY);
@@ -131,6 +137,8 @@ export class MemorySession {
     this.probeSkipped = false;
     this.started = false;
     this.ended = false;
+    // 收尾确认（工单 07）：本轮预览的宿主持有 handle；用后即焚。
+    this.confirmHandle = null;
   }
 
   emit(action, allowed, reason, extra = {}) {
@@ -390,37 +398,24 @@ export class MemorySession {
     return true;
   }
 
-  qualify(candidate) {
-    // The single-line body contract is enforced by the shared store core; the
-    // add CLI rejects contract violations, so a failed rewrite can never enter
-    // storage through this path.
-    return isObject(candidate) && typeof candidate.type === 'string' && typeof candidate.content === 'string'
-      && candidate.content.trim() && candidate.verified === true && candidate.isNew === true
-      && candidate.conflictFree === true;
-  }
-
-  /** End task and run only policy-allowed automatic hooks. */
+  /**
+   * End task and run only policy-allowed automatic hooks.
+   *
+   * 内容候选（工单 07）：不再自动暂存 cache。auto_save 开启时把候选比对成
+   * 保存预览（savePreview + confirmHandle），由宿主逐条勾选后经
+   * applyConfirmations 直写 memory.md；未确认不写，不落任何队列。
+   * auto_rate 的投票暂存 cache 保持原样（工单 08 重构）。
+   */
   async endTask(input = {}) {
     if (!this.started || this.ended) throw new Error('MemorySession 当前不在可结束状态');
     if (!isObject(input)) throw new TypeError('endTask 输入必须是对象');
-    const added = [];
     const rated = [];
-    const pendingAdded = new Set();
     const pendingRated = new Set();
-    let saveFailures = 0;
     let rateFailures = 0;
     let attempted = 0;
     let duplicates = 0;
-    // Automatic saves are host-owned: never promote an Agent return value into
-    // a durable candidate unless the host explicitly passes it to endTask.
-    const candidates = Array.isArray(input.candidates) ? input.candidates
-      : (Array.isArray(input.conclusions) ? input.conclusions : []);
-    // Only evidence explicitly supplied by the host may affect the ledger.
-    // Agent self-reported evidence is intentionally ignored for auto-rating.
-    const evidence = Array.isArray(input.evidence) ? input.evidence : [];
-    for (const item of evidence) this.recordEvidence(item, { hostProvided: true });
     // --no-load 任务收尾需要库时再查：保存或评分仍启用时补一次库探测；
-    // 库仍缺失或损坏则停用写路径，不尝试 cache 写入。
+    // 库仍缺失或损坏则停用写路径，不尝试任何写入。
     if (this.probeSkipped && (this.policy.auto_save || this.policy.auto_rate)) {
       const library = this.probeLibrary();
       this.library = library;
@@ -434,40 +429,50 @@ export class MemorySession {
       }
     }
     this.ended = true;
+    // --- 内容保存预览（确认后直写，工单 07） --------------------------------
+    const proposals = Array.isArray(input.candidates) ? input.candidates
+      : (Array.isArray(input.conclusions) ? input.conclusions : []);
+    let savePreview = null;
+    let confirmHandle = null;
     if (!this.policy.auto_save) {
       this.emit('save', false, this.policy.failClosed ? 'fail-closed' : 'policy-disabled', { status: 'disabled' });
     } else {
-      for (const candidate of candidates) {
-        if (!this.qualify(candidate)) continue;
-        try {
-          // 自动保存只写 cache：记忆库的写入口唯一是 `-c`（CLI cache apply）。
-          const result = this.runCli({ node: this.node, cliPath: this.cliPath, projectRoot: this.projectRoot,
-            args: ['cache', 'add', '--op', 'add', '--record-type', candidate.type,
-              ...(candidate.group ? ['--group', candidate.group] : []),
-              '--source', this.taskId,
-              '--evidence-json', JSON.stringify({
-                reason: candidate.reason || '宿主确认的全新结论',
-                observation: candidate.content.trim(),
-              })], input: candidate.content.trim() });
-          const staged = JSON.parse(result.stdout || '{}');
-          attempted++;
-          if (staged.duplicate === true) duplicates++;
-          if (staged.event_id) added.push(staged.event_id);
-          if (staged.event_id && staged.status === 'pending' && !pendingAdded.has(staged.event_id)) {
-            pendingAdded.add(staged.event_id);
-          }
-        } catch {
-          saveFailures++;
-          this.emit('save', false, 'cache-write-failure');
+      let records = [];
+      let planFailure = null;
+      try {
+        records = readCurrentRecords(this);
+      } catch (error) {
+        planFailure = String((error && error.message) || error);
+      }
+      if (planFailure) {
+        this.emit('save', false, 'store-read-failure', { status: 'failed' });
+        savePreview = { items: [], skipped: [], error: planFailure };
+      } else {
+        const plan = planSavePreview({ records, proposals });
+        if (plan.items.length === 0) {
+          this.emit('save', true, 'nothing-eligible', { status: 'noop', target: 'memory' });
+          savePreview = { items: [], skipped: plan.skipped, error: null };
+        } else {
+          savePreview = { items: plan.items, skipped: plan.skipped, error: null };
+          confirmHandle = createConfirmHandle(plan);
+          this.confirmHandle = confirmHandle;
+          // 条目内嵌 confirm_token：宿主勾选时原样回传即可，无需知道 handle 内部。
+          savePreview.items = confirmHandle.items;
+          this.emit('save', true, 'confirmation-required', {
+            status: 'awaiting-confirmation', target: 'memory', count: plan.items.length,
+            next_action: 'applyConfirmations',
+          });
         }
       }
-      this.emit('save', saveFailures === 0, saveFailures ? 'partial-failure' : 'policy-enabled',
-        { count: added.length, outcome: saveFailures ? 'partial' : 'allowed', target: 'cache', status: added.length ? 'staged' : 'noop', pending: added.length, next_action: added.length ? 'cache apply' : null });
     }
+    // --- 自动评分：投票仍暂存 cache（工单 08 重构） --------------------------
     if (!this.policy.auto_rate) {
       this.emit('rate', false, this.policy.failClosed ? 'fail-closed' : 'policy-disabled', { status: 'disabled' });
     } else {
-      // 自动评分只写 cache：投票方向由证据类型决定，无法归因的结果不投票。
+      // Only evidence explicitly supplied by the host may affect the ledger.
+      // Agent self-reported evidence is intentionally ignored for auto-rating.
+      const evidence = Array.isArray(input.evidence) ? input.evidence : [];
+      for (const item of evidence) this.recordEvidence(item, { hostProvided: true });
       for (const event of this.structuredEvidence.values()) {
         const op = VOTE_OPS.get(event.kind);
         if (!op) continue;
@@ -513,22 +518,62 @@ export class MemorySession {
       this.emit('rate', rateFailures === 0, rateFailures ? 'partial-failure' : 'policy-enabled',
         { count: rated.length, outcome: rateFailures ? 'partial' : 'allowed', target: 'cache', status: rated.length ? 'staged' : 'noop', pending: rated.length, next_action: rated.length ? 'cache apply' : null });
     }
-    const cacheAdded = [...pendingAdded];
     const cacheRated = [...pendingRated];
-    const cacheTotal = cacheAdded.length + cacheRated.length;
+    const cacheTotal = cacheRated.length;
     const cache = Object.freeze({
-      status: cacheTotal ? 'staged' : (attempted ? 'noop' : (!this.policy.auto_save && !this.policy.auto_rate ? 'disabled' : 'empty')),
+      status: cacheTotal ? 'staged' : (attempted ? 'noop' : (!this.policy.auto_rate ? 'disabled' : 'empty')),
       total: cacheTotal,
-      added: Object.freeze(cacheAdded),
+      added: Object.freeze([]),
       rated: Object.freeze(cacheRated),
       attempted,
       duplicates,
       next_action: cacheTotal ? 'cache apply' : null,
-      message: cacheTotal ? '候选已暂存到 cache；执行 cache apply 后才会写入记忆库或 evidence ledger。'
+      message: cacheTotal ? '投票候选已暂存到 cache；执行 cache apply 后才会写入评分投影。'
         : attempted ? '没有新的 pending cache 候选。'
-          : (!this.policy.auto_save && !this.policy.auto_rate ? '自动保存和自动评分已关闭。' : '没有新的 cache 候选。'),
+          : '内容保存已改为收尾确认直写（见 savePreview），不再产生内容候选。',
     });
-    return Object.freeze({ added, rated, cache, audit: this.auditEvents.slice() });
+    return Object.freeze({
+      savePreview,
+      confirmHandle: confirmHandle ? Object.freeze({ item_count: savePreview.items.length, next_action: 'applyConfirmations' }) : null,
+      rated,
+      cache,
+      audit: this.auditEvents.slice(),
+    });
+  }
+
+  /**
+   * 应用确认条目（工单 07）：只接受本会话本轮 confirm handle 的信封。
+   * 已写键不可重复应用（already-done），失败项本轮可重试（先查现场）；
+   * 写入经 CAS 复核，冲突项 paused-conflict，同时按现状刷新 handle 内条目
+   * 并返回新预览供重新勾选（重新勾选构成新的明确确认）；独立项继续。
+   * 跨会话或重新发起须重新 endTask 预览 + 勾选。
+   */
+  async applyConfirmations(confirmed = []) {
+    if (!this.started || !this.ended) throw new Error('收尾确认只能在本任务结束后执行');
+    if (!Array.isArray(confirmed)) throw new TypeError('confirmed 必须是数组');
+    const handle = this.confirmHandle;
+    const result = applyConfirmedWrites(handle, this, { confirmed });
+    // 冲突项按现状刷新：新预览内嵌同轮 token，重新勾选后才可再应用。
+    const pausedKeys = new Set(result.items.filter((r) => r.status === 'paused-conflict').map((r) => r.key));
+    let rePreview = null;
+    if (pausedKeys.size && handle) {
+      try {
+        const records = readCurrentRecords(this);
+        const paused = handle.items.filter((item) => pausedKeys.has(item.key));
+        const plan = planSavePreview({ records, proposals: paused.map((item) => (
+          item.kind === 'add'
+            ? { type: item.type, content: item.content, group: item.group, evidence: item.evidence, verified: true, isNew: true, conflictFree: true }
+            : { kind: item.kind, target: item.target, content: item.content, evidence: item.evidence }
+        )) });
+        rePreview = { items: plan.items, skipped: plan.skipped };
+        if (plan.items.length) {
+          handle.refresh(plan.items);
+          // 宿主拿到的是刷新后的带 token 条目（同轮新信封），不是无 token 的原始计划。
+          rePreview.items = handle.items.filter((item) => pausedKeys.has(item.key));
+        }
+      } catch { rePreview = null; }
+    }
+    return Object.freeze({ ...result, rePreview });
   }
 
   /** Direct Agent access is unavailable; host must not grant shell/fs or raw CLI tools. */

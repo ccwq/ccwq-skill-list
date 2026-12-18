@@ -90,13 +90,16 @@ test('an implicit task follows the same task path as slash invocations', async (
 /**
  * Given：宿主在同一会话先发 `--no-save-session`，再发普通任务
  * When：两次调用共享同一 sessionState
- * Then：第一个任务收尾候选不暂存；第二个任务（跨任务）仍不暂存；
- *       换新 sessionState 后照常暂存
+ * Then：第一个任务收尾不出预览；第二个任务（跨任务）仍不出预览；
+ *       换新 sessionState 后照常出预览
  * 防回归：会话级开关只作用一次任务，或泄漏到新会话
  */
 test('session-level flags persist across tasks until a new session state', async () => {
   const state = createSessionState();
-  const candidate = { type: 'fact', content: '收尾结论', verified: true, isNew: true, conflictFree: true };
+  const candidate = {
+    type: 'fact', content: '收尾结论', verified: true, isNew: true, conflictFree: true,
+    evidence: '任务实测',
+  };
 
   const first = fakeRunner('valid');
   const firstResult = await runInvocation('--no-save-session', { projectRoot: 'X:/unused', runCli: first.run, sessionState: state });
@@ -105,12 +108,12 @@ test('session-level flags persist across tasks until a new session state', async
   const second = fakeRunner('valid');
   const secondSession = await runInvocation('正常任务', { projectRoot: 'X:/unused', runCli: second.run, sessionState: state });
   const secondEnd = await secondSession.session.endTask({ candidates: [candidate] });
-  assert.equal(secondEnd.cache.total, 0, '同一会话内的后续任务仍受会话级关闭约束');
+  assert.equal(secondEnd.savePreview, null, '同一会话内的后续任务仍受会话级关闭约束');
 
   const third = fakeRunner('valid');
   const thirdSession = await runInvocation('新会话任务', { projectRoot: 'X:/unused', runCli: third.run, sessionState: createSessionState() });
   const thirdEnd = await thirdSession.session.endTask({ candidates: [candidate] });
-  assert.equal(thirdEnd.cache.status, 'staged', '新会话不再携带旧会话级开关');
+  assert.ok(thirdEnd.savePreview, '新会话不再携带旧会话级开关');
 });
 
 /**

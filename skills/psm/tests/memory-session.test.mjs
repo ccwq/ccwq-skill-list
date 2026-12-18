@@ -255,10 +255,11 @@ test('auto_load=false is fail-closed and keeps sentinel out of context', async (
 /**
  * Given：auto_load/save/rate 全部开启，且 active 库含有唯一 sentinel
  * When：完成一次合格结论并重复提交同一 positive evidence
- * Then：Agent 能看到 sentinel；新结论只进 cache 一条、既有记录只产生一条投票候选，记忆库与账本都不变
- * 防回归：重复 endTask 或重复证据导致分数膨胀、重复 durable add，或自动流程直接写库
+ * Then：Agent 能看到 sentinel；新结论只出现在保存预览（未确认零写入）、
+ *       既有记录只产生一条投票候选，记忆库与账本都不变
+ * 防回归：重复 endTask 或重复证据导致分数膨胀、重复 durable add，或未确认即直写
  */
-test('enabled lifecycle loads, stages once, and deduplicates positive rating', async () => {
+test('enabled lifecycle loads, proposes once, and deduplicates positive rating', async () => {
   const root = temp();
   init(root, { auto_load: 'true', auto_save: 'true', auto_rate: 'true' });
   addRecord(root, 'ENABLED_LOAD_SENTINEL_7b31');
@@ -275,48 +276,59 @@ test('enabled lifecycle loads, stages once, and deduplicates positive rating', a
   await session.recordEvidence({ recordId: '0001', record_version: loaded.record_version,
     kind: 'applied_success', source: 'automatic', host_confirmed: true,
     direct_result: { adopted: true }, event_id: 'enabled-event-7b31' });
-  const end = await session.endTask({ conclusions: [{ type: 'fact', content: 'runtime 新结论', verified: true, isNew: true, conflictFree: true }] });
+  const end = await session.endTask({ conclusions: [{ type: 'fact', content: 'runtime 新结论', verified: true, isNew: true, conflictFree: true, evidence: '宿主实测' }] });
   const after = snapshot(root).toString();
   const cached = JSON.parse(run(root, 'cache', 'list'));
 
-  assert.equal(end.cache.status, 'staged');
-  assert.equal(end.cache.total, 2);
-  assert.deepEqual(end.cache.added, end.added);
+  assert.equal(end.savePreview.items.length, 1, '新结论应出现在保存预览');
+  // confirmHandle 描述符只含计数与 next_action，不含 confirm_token；
+  // token 只随预览条目走（宿主勾选凭据），audit 不得承载授权凭证。
+  assert.deepEqual(end.confirmHandle, { item_count: 1, next_action: 'applyConfirmations' });
+  assert.doesNotMatch(JSON.stringify(end.audit), /confirm_token/);
+  assert.deepEqual(end.cache.added, []);
   assert.deepEqual(end.cache.rated, end.rated);
   assert.equal(end.cache.next_action, 'cache apply');
-  assert.equal(end.cache.attempted, 2);
+  assert.equal(end.cache.attempted, 1);
   assert.equal(end.cache.duplicates, 0);
-  assert.match(JSON.stringify(end.cache.message), /cache apply/);
+  assert.match(JSON.stringify(end.cache.message), /cache apply|收尾确认/);
   assert.match(JSON.stringify(agent.calls[0].context), /ENABLED_LOAD_SENTINEL_7b31/);
-  assert.equal(after, before);
+  assert.equal(after, before, '未确认不得改写记忆库');
   assert.deepEqual(JSON.parse(run(root, 'evidence', 'inspect')).events, []);
-  assert.equal(cached.count, 2);
-  assert.equal(cached.groups.filter((group) => group.kind === 'new').length, 1);
-  assert.equal(cached.groups.find((group) => group.kind === 'new').entries.length, 1);
-  assert.equal(cached.groups.filter((group) => group.refid === '0001').length, 1);
+  assert.equal(cached.count, 1, '只有投票候选进 cache');
+  assert.equal(cached.groups.filter((group) => group.kind === 'new').length, 0, '不得产生内容候选');
   assert.equal(cached.groups.find((group) => group.refid === '0001').entries.length, 1);
   assert.equal(audit.events.filter((event) => event.action === 'rate' && event.outcome === 'allowed').length, 1);
 });
 
 /**
- * Given：同一 task_id 的候选已在此前落库
- * When：再次结束任务并重复暂存同一候选
+ * Given：同一 task_id 的投票候选已在此前落库
+ * When：再次结束任务并重复提交同一自动评分
  * Then：返回 noop，pending 数量为零，不提示 cache apply
- * 防回归：重复候选被错误报告为新的 pending 候选
+ * 防回归：重复投票被错误报告为新的 pending 候选
  */
 test('cache feedback distinguishes applied duplicates from pending candidates', async () => {
   const root = temp();
-  init(root, { auto_load: 'true', auto_save: 'true', auto_rate: false });
+  init(root, { auto_load: 'true', auto_save: 'false', auto_rate: 'true' });
+  addRecord(root, 'DUPLICATE_FEEDBACK_SENTINEL');
   const session = new MemorySession({ projectRoot: root, agent: null });
   await session.beginTask({ task_id: 'duplicate-feedback-task' });
-  const candidate = { type: 'fact', content: 'DUPLICATE_FEEDBACK_SENTINEL', verified: true, isNew: true, conflictFree: true };
-  const first = await session.endTask({ candidates: [candidate] });
-  const eventId = first.added[0];
+  const loaded = session.loadedRecords.get('0001');
+  session.recordEvidence({
+    recordId: '0001', record_version: loaded.record_version, task_id: 'duplicate-feedback-task',
+    kind: 'applied_success', source: 'automatic', direct_causal: true, event_id: 'stable-event-dup',
+  });
+  const first = await session.endTask();
+  const eventId = first.rated[0];
   run(root, 'cache', 'apply', '--id', eventId, '--decision', 'write');
 
   const retry = new MemorySession({ projectRoot: root, agent: null });
   await retry.beginTask({ task_id: 'duplicate-feedback-task' });
-  const end = await retry.endTask({ candidates: [candidate] });
+  const loaded2 = retry.loadedRecords.get('0001');
+  retry.recordEvidence({
+    recordId: '0001', record_version: loaded2.record_version, task_id: 'duplicate-feedback-task',
+    kind: 'applied_success', source: 'automatic', direct_causal: true, event_id: 'stable-event-dup',
+  });
+  const end = await retry.endTask();
 
   assert.equal(end.cache.status, 'noop');
   assert.equal(end.cache.total, 0);
@@ -516,7 +528,7 @@ test('agent self-supplied conclusion cannot trigger automatic save', async () =>
 
 /**
  * Given：save 或 rate 的 CLI 在实际动作中失败
- * When：结束任务并触发自动暂存/评分投票
+ * When：结束任务并触发确认预览/评分投票
  * Then：对应审计不会误报为完整 allowed；失败原因和部分结果可区分
  * 防回归：失败动作先记录 blocked，随后无条件追加 allowed 掩盖真实失败
  */
@@ -537,12 +549,12 @@ test('partial save and rate failures are not reported as fully allowed', async (
   await session.recordEvidence({ recordId: '0001', record_version: loaded.record_version,
     kind: 'applied_success', source: 'automatic', host_confirmed: true,
     direct_result: { adopted: true }, event_id: 'partial-event-c904' });
-  await session.endTask({ candidates: [{ type: 'fact', content: '会失败', verified: true, isNew: true, conflictFree: true }] });
+  await session.endTask({ candidates: [{ type: 'fact', content: '会失败', verified: true, isNew: true, conflictFree: true, evidence: '宿主实测' }] });
 
   const saveEvents = audit.events.filter((event) => event.action === 'save');
   const rateEvents = audit.events.filter((event) => event.action === 'rate');
-  assert.ok(saveEvents.some((event) => event.outcome === 'blocked' && event.reason === 'cache-write-failure'));
   assert.ok(rateEvents.some((event) => event.outcome === 'blocked' && event.reason === 'cache-write-failure'));
-  assert.equal(saveEvents.some((event) => event.outcome === 'allowed'), false);
+  // 保存钩子推进到「待确认」即视为 allowed：预览已给出，写入本身需用户确认。
+  assert.ok(saveEvents.some((event) => event.outcome === 'allowed' && event.reason === 'confirmation-required'));
   assert.equal(rateEvents.some((event) => event.outcome === 'allowed'), false);
 });
