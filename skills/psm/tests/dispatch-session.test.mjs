@@ -39,7 +39,11 @@ function fakeRunner(initialState = 'valid') {
   return { calls, state, run };
 }
 
-const candidate = { type: 'fact', content: '收尾保存的结论', verified: true, isNew: true, conflictFree: true };
+// 共享候选：合格提案（带依据，符合收尾确认门槛）。
+const candidate = {
+  type: 'fact', content: '收尾保存的结论', verified: true, isNew: true, conflictFree: true,
+  evidence: { reason: '任务实测结论', observation: '收尾保存的结论' },
+};
 
 /**
  * Given：`--no-load` 的任务（任务级 auto_load=false），库有效
@@ -86,7 +90,7 @@ test('--no-load skips the missing-library notice on a missing library', async ()
 /**
  * Given：`--no-load` 任务开始时库缺失，收尾时库已就绪且有待保存结论
  * When：收尾执行 endTask
- * Then：收尾时才查库并按当前配置完成暂存
+ * Then：收尾时才查库并给出保存预览（确认后直写；本用例未确认，零写入）
  * 防回归：开始时跳过探测导致收尾永久放弃保存
  */
 test('--no-load rechecks the library at wrap-up when saving needs it', async () => {
@@ -103,14 +107,15 @@ test('--no-load rechecks the library at wrap-up when saving needs it', async () 
   assert.equal(payload.library, null);
   const probes = runner.calls.filter((c) => c.startsWith('library-status'));
   assert.equal(probes.length, 1, '库探测应恰好发生在收尾');
-  assert.equal(result.cache.status, 'staged', `收尾应完成暂存：${JSON.stringify(result.cache)}`);
+  assert.ok(result.savePreview, '收尾应出保存预览');
+  assert.equal(result.savePreview.items.length, 1, '合格候选应进预览');
   fs.rmSync(root, { recursive: true, force: true });
 });
 
 /**
  * Given：`--no-load` 任务，收尾时库仍缺失且有结论要保存
  * When：收尾执行 endTask
- * Then：收尾查库发现缺失，不尝试写入、不暂存任何候选
+ * Then：收尾查库发现缺失，不出预览、不写 cache、不写记忆库
  * 防回归：收尾对缺库盲目写 cache 或误报已保存
  */
 test('--no-load wrap-up on a still-missing library stages nothing', async () => {
@@ -123,15 +128,15 @@ test('--no-load wrap-up on a still-missing library stages nothing', async () => 
   const result = await session.endTask({ candidates: [candidate] });
 
   assert.equal(runner.calls.some((c) => c.startsWith('cache')), false, '缺库时收尾不得写 cache');
-  assert.notEqual(result.cache.status, 'staged');
-  assert.equal(result.cache.total, 0);
+  assert.equal(runner.calls.some((c) => c.startsWith('add')), false, '缺库时收尾不得写记忆库');
+  assert.equal(result.savePreview, null, '缺库时收尾不得出预览');
   fs.rmSync(root, { recursive: true, force: true });
 });
 
 /**
  * Given：会话级 `--no-save-session`（sessionOverrides.auto_save=false）持续生效
  * When：该会话内的任务带候选收尾
- * Then：自动保存关闭，候选不暂存；另一无会话覆盖的任务照常暂存
+ * Then：自动保存关闭，不出预览；另一无会话覆盖的任务照常出预览
  * 防回归：会话级关闭在后续任务中失效，或任务级覆盖泄漏到其他任务
  */
 test('session-level no-save persists across the task, task-level applies once', async () => {
@@ -146,8 +151,8 @@ test('session-level no-save persists across the task, task-level applies once', 
   await plainTask.beginTask({ task_id: 's2', query: '会话外任务' });
   const plainResult = await plainTask.endTask({ candidates: [candidate] });
 
-  assert.notEqual(inSessionResult.cache.status, 'staged', '会话级关闭应贯穿本任务收尾');
-  assert.equal(inSessionResult.cache.total, 0, '会话级 --no-save-session 下候选不得暂存');
-  assert.equal(plainResult.cache.status, 'staged', '无会话覆盖的任务不受影响');
+  assert.equal(inSessionResult.savePreview, null, '会话级关闭应贯穿本任务收尾');
+  assert.equal(inSessionResult.cache.total, 0, '会话级 --no-save-session 下无内容候选');
+  assert.ok(plainResult.savePreview, '无会话覆盖的任务不受影响');
   fs.rmSync(root, { recursive: true, force: true });
 });
