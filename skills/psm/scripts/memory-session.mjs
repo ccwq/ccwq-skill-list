@@ -18,6 +18,7 @@ import {
 import { recordVersion } from './evidence-ledger.mjs';
 import {
   planSavePreview,
+  planRatePreview,
   readCurrentRecords,
   createConfirmHandle,
   applyConfirmedWrites,
@@ -34,14 +35,6 @@ const RECALL_WARNING_MESSAGE = `首次召回估算 token 超过 37,000（实际�
 const now = () => new Date().toISOString();
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const stableId = (value) => crypto.createHash('sha256').update(JSON.stringify(value), 'utf8').digest('hex').slice(0, 48);
-
-// 自动评分改为写 cache：只有带明确方向的证据才产生投票候选。
-// review_candidate 表示「无法直接归因」，既不加分也不扣分，因此不投票。
-const VOTE_OPS = new Map([
-  ['applied_success', '+1'],
-  ['still_valid', '+1'],
-  ['applied_failure', '-1'],
-]);
 
 function hasDirectHostOutcome(evidence) {
   // These fields are structured observations emitted by the host adapter. A
@@ -137,7 +130,10 @@ export class MemorySession {
     this.probeSkipped = false;
     this.started = false;
     this.ended = false;
-    // 收尾确认（工单 07）：本轮预览的宿主持有 handle；用后即焚。
+    // 反馈聚合门（工单 08）：endTask 规划反馈条目时置位，防重入与跨轮补录。
+    this.rateAggregated = false;
+    // 收尾确认（工单 07/08）：本轮预览的宿主持有 handle；用后即焚。
+    // 07：内容保存（kind add/revise/retire/delete）；08：使用反馈（kind rate）。
     this.confirmHandle = null;
   }
 
@@ -365,7 +361,9 @@ export class MemorySession {
 
   /** Record structured evidence; durable idempotency is delegated to the ledger. */
   recordEvidence(evidence = {}, options = {}) {
-    if (!this.started || this.ended) throw new Error('MemorySession 当前不在可记录状态');
+    // endTask 在本轮条目规划阶段调用本方法聚合宿主证据（rateAggregated 置位后
+    // 停收）；已 end 且聚合过的会话拒绝再次记录，防跨轮授权。
+    if (!this.started || (this.ended && this.rateAggregated)) throw new Error('MemorySession 当前不在可记录状态');
     if (!isObject(evidence)) throw new TypeError('evidence 必须是对象');
     const hostProvided = options?.hostProvided !== false;
     const id = String(evidence.refid || evidence.id || evidence.recordId || '');
@@ -401,19 +399,15 @@ export class MemorySession {
   /**
    * End task and run only policy-allowed automatic hooks.
    *
-   * 内容候选（工单 07）：不再自动暂存 cache。auto_save 开启时把候选比对成
-   * 保存预览（savePreview + confirmHandle），由宿主逐条勾选后经
-   * applyConfirmations 直写 memory.md；未确认不写，不落任何队列。
-   * auto_rate 的投票暂存 cache 保持原样（工单 08 重构）。
+   * 内容候选（工单 07）与使用反馈（工单 08）统一为「收尾预览 + 宿主勾选直写」，
+   * 不落任何队列：auto_save 把候选比对成保存预览（savePreview），auto_rate 把
+   * 可信宿主证据比对成独立反馈预览（ratePreview，kind 'rate'）。两者集中展示、
+   * 独立勾选，确认后经 applyConfirmations 分别直写 memory.md / evidence.jsonl。
+   * 没有合格条目的那一侧不出预览（不打扰）；两条皆空时不出确认句柄。
    */
   async endTask(input = {}) {
     if (!this.started || this.ended) throw new Error('MemorySession 当前不在可结束状态');
     if (!isObject(input)) throw new TypeError('endTask 输入必须是对象');
-    const rated = [];
-    const pendingRated = new Set();
-    let rateFailures = 0;
-    let attempted = 0;
-    let duplicates = 0;
     // --no-load 任务收尾需要库时再查：保存或评分仍启用时补一次库探测；
     // 库仍缺失或损坏则停用写路径，不尝试任何写入。
     if (this.probeSkipped && (this.policy.auto_save || this.policy.auto_rate)) {
@@ -433,7 +427,7 @@ export class MemorySession {
     const proposals = Array.isArray(input.candidates) ? input.candidates
       : (Array.isArray(input.conclusions) ? input.conclusions : []);
     let savePreview = null;
-    let confirmHandle = null;
+    let ratePreview = null;
     if (!this.policy.auto_save) {
       this.emit('save', false, this.policy.failClosed ? 'fail-closed' : 'policy-disabled', { status: 'disabled' });
     } else {
@@ -454,10 +448,6 @@ export class MemorySession {
           savePreview = { items: [], skipped: plan.skipped, error: null };
         } else {
           savePreview = { items: plan.items, skipped: plan.skipped, error: null };
-          confirmHandle = createConfirmHandle(plan);
-          this.confirmHandle = confirmHandle;
-          // 条目内嵌 confirm_token：宿主勾选时原样回传即可，无需知道 handle 内部。
-          savePreview.items = confirmHandle.items;
           this.emit('save', true, 'confirmation-required', {
             status: 'awaiting-confirmation', target: 'memory', count: plan.items.length,
             next_action: 'applyConfirmations',
@@ -465,87 +455,97 @@ export class MemorySession {
         }
       }
     }
-    // --- 自动评分：投票仍暂存 cache（工单 08 重构） --------------------------
+    // --- 使用反馈预览（勾选才计分，工单 08） --------------------------------
+    // 提示词宿主不凭模型自述投票：只有宿主提交、实际采用且可直接归因的结构化
+    // 证据才规划为反馈条目；仅召回、整体成败或原因不明一律 skip，不落 cache。
+    // 内聚内存门槛先聚合一遍（宿主未带 version 等字段的证据可在此补齐校验），
+    // 随后用同一份规划函数比对现场，两处规则一致。
     if (!this.policy.auto_rate) {
       this.emit('rate', false, this.policy.failClosed ? 'fail-closed' : 'policy-disabled', { status: 'disabled' });
     } else {
-      // Only evidence explicitly supplied by the host may affect the ledger.
-      // Agent self-reported evidence is intentionally ignored for auto-rating.
       const evidence = Array.isArray(input.evidence) ? input.evidence : [];
-      for (const item of evidence) this.recordEvidence(item, { hostProvided: true });
-      for (const event of this.structuredEvidence.values()) {
-        const op = VOTE_OPS.get(event.kind);
-        if (!op) continue;
-        try {
-          // 证据原文内联进 cache 条目：`-c` 展示自包含，不回查 evidence.jsonl。
-          const result = this.runCli({ node: this.node, cliPath: this.cliPath, projectRoot: this.projectRoot,
-            args: ['cache', 'add', '--op', op, '--target', event.record_id, '--source', this.taskId,
-              '--evidence-json', JSON.stringify({
-                reason: `自动结果：${event.kind}`,
-                observation: event.observed_at || '',
-                event_id: event.event_id,
-                kind: event.kind,
-                observed_at: event.observed_at || null,
-              })] });
-          const staged = JSON.parse(result.stdout || '{}');
-          attempted++;
-          if (staged.duplicate === true) duplicates++;
-          if (staged.event_id && staged.status === 'pending' && !pendingRated.has(staged.event_id)) {
-            pendingRated.add(staged.event_id);
-            rated.push(staged.event_id);
-          }
-        } catch {
-          rateFailures++;
-          this.emit('rate', false, 'cache-write-failure', { refid: event.record_id });
+      // recordEvidence 校验 task 绑定 / kind / 版本并把无法归因者降级为
+      // review_candidate（仍返回 true）。被拒条目（伪造 task_id、未加载目标等）
+      // 如实列入 skipped 展示，不进规划、不计分。
+      const qualified = [];
+      const rejected = [];
+      for (const item of evidence) {
+        if (this.recordEvidence(item, { hostProvided: true })) qualified.push(item);
+        else rejected.push(item);
+      }
+      // 聚合完成后闭闸：同一会话实例不得在收尾之外（或重入）继续补录证据。
+      this.rateAggregated = true;
+      const taskBindingSkips = rejected.map((item) => ({
+        key: null, reason: 'unqualified',
+        detail: `证据未通过本轮任务绑定校验，不计反馈: ${String((item && (item.recordId ?? item.record_id)) ?? '(未知目标)')}`,
+      }));
+      let records = [];
+      let planFailure = null;
+      try {
+        records = readCurrentRecords(this);
+      } catch (error) {
+        planFailure = String((error && error.message) || error);
+      }
+      if (planFailure) {
+        this.emit('rate', false, 'store-read-failure', { status: 'failed' });
+        ratePreview = { items: [], skipped: taskBindingSkips, error: planFailure };
+      } else {
+        const plan = planRatePreview({ records, evidence: qualified, taskId: String(this.taskId || '') });
+        const skipped = [...taskBindingSkips, ...plan.skipped];
+        if (plan.items.length === 0) {
+          this.emit('rate', true, 'nothing-eligible', { status: 'noop', target: 'evidence' });
+          ratePreview = { items: [], skipped, error: null };
+        } else {
+          ratePreview = { items: plan.items, skipped, error: null };
+          this.emit('rate', true, 'confirmation-required', {
+            status: 'awaiting-confirmation', target: 'evidence', count: plan.items.length,
+            next_action: 'applyConfirmations',
+          });
         }
       }
-      // Compatibility for callers that still submit { positive: true }.
-      for (const id of this.legacyPositiveEvidence) {
-        if (this.ratedRecords.has(id)) continue;
-        try {
-          const result = this.runCli({ node: this.node, cliPath: this.cliPath, projectRoot: this.projectRoot,
-            args: ['cache', 'add', '--op', '+1', '--target', id, '--source', this.taskId] });
-          const staged = JSON.parse(result.stdout || '{}');
-          attempted++;
-          if (staged.duplicate === true) duplicates++;
-          if (staged.event_id && staged.status === 'pending' && !pendingRated.has(staged.event_id)) {
-            pendingRated.add(staged.event_id);
-            rated.push(staged.event_id);
-          }
-          this.ratedRecords.add(id);
-        } catch { rateFailures++; this.emit('rate', false, 'cache-write-failure', { refid: id }); }
-      }
-      this.emit('rate', rateFailures === 0, rateFailures ? 'partial-failure' : 'policy-enabled',
-        { count: rated.length, outcome: rateFailures ? 'partial' : 'allowed', target: 'cache', status: rated.length ? 'staged' : 'noop', pending: rated.length, next_action: rated.length ? 'cache apply' : null });
     }
-    const cacheRated = [...pendingRated];
-    const cacheTotal = cacheRated.length;
+    // --- 合并本轮确认句柄（两类条目共用一次勾选流） --------------------------
+    const saveItems = (savePreview && Array.isArray(savePreview.items) && !savePreview.error) ? savePreview.items : [];
+    const rateItems = (ratePreview && Array.isArray(ratePreview.items) && !ratePreview.error) ? ratePreview.items : [];
+    let confirmHandle = null;
+    if (saveItems.length || rateItems.length) {
+      confirmHandle = createConfirmHandle({ items: [...saveItems, ...rateItems] });
+      this.confirmHandle = confirmHandle;
+      // 条目内嵌 confirm_token：宿主勾选时原样回传即可，无需知道 handle 内部。
+      if (savePreview) savePreview.items = confirmHandle.items.filter((item) => item.kind !== 'rate');
+      if (ratePreview) ratePreview.items = confirmHandle.items.filter((item) => item.kind === 'rate');
+    }
+    const cacheTotal = 0;
     const cache = Object.freeze({
-      status: cacheTotal ? 'staged' : (attempted ? 'noop' : (!this.policy.auto_rate ? 'disabled' : 'empty')),
-      total: cacheTotal,
+      status: !this.policy.auto_rate ? 'disabled' : 'empty',
+      total: 0,
       added: Object.freeze([]),
-      rated: Object.freeze(cacheRated),
-      attempted,
-      duplicates,
-      next_action: cacheTotal ? 'cache apply' : null,
-      message: cacheTotal ? '投票候选已暂存到 cache；执行 cache apply 后才会写入评分投影。'
-        : attempted ? '没有新的 pending cache 候选。'
-          : '内容保存已改为收尾确认直写（见 savePreview），不再产生内容候选。',
+      rated: Object.freeze([]),
+      attempted: 0,
+      duplicates: 0,
+      next_action: null,
+      message: '使用反馈已改为收尾确认直写（见 ratePreview），不再产生投票候选。',
     });
     return Object.freeze({
       savePreview,
-      confirmHandle: confirmHandle ? Object.freeze({ item_count: savePreview.items.length, next_action: 'applyConfirmations' }) : null,
-      rated,
+      ratePreview,
+      confirmHandle: confirmHandle ? Object.freeze({
+        item_count: confirmHandle.items.length,
+        next_action: 'applyConfirmations',
+      }) : null,
+      rated: Object.freeze([]),
       cache,
       audit: this.auditEvents.slice(),
     });
   }
 
   /**
-   * 应用确认条目（工单 07）：只接受本会话本轮 confirm handle 的信封。
-   * 已写键不可重复应用（already-done），失败项本轮可重试（先查现场）；
-   * 写入经 CAS 复核，冲突项 paused-conflict，同时按现状刷新 handle 内条目
-   * 并返回新预览供重新勾选（重新勾选构成新的明确确认）；独立项继续。
+   * 应用确认条目（工单 07/08）：只接受本会话本轮 confirm handle 的信封。
+   * 内容条目（add/revise/retire/delete）直写 memory.md；反馈条目（rate）经
+   * 既有 CLI evidence append 直写证据账本。已写键不可重复应用（already-done），
+   * 失败项本轮可重试（先查现场）；内容写入带 CAS 复核，反馈幂等键为 durable
+   * event_id；冲突项 paused-conflict，同时按现状刷新 handle 内条目并返回新预览
+   * 供重新勾选（重新勾选构成新的明确确认）；独立项继续。
    * 跨会话或重新发起须重新 endTask 预览 + 勾选。
    */
   async applyConfirmations(confirmed = []) {
@@ -553,23 +553,48 @@ export class MemorySession {
     if (!Array.isArray(confirmed)) throw new TypeError('confirmed 必须是数组');
     const handle = this.confirmHandle;
     const result = applyConfirmedWrites(handle, this, { confirmed });
-    // 冲突项按现状刷新：新预览内嵌同轮 token，重新勾选后才可再应用。
+    // 冲突项按现状刷新：内容项走 planSavePreview、反馈项走 planRatePreview
+    // （同轮新信封，token 不变），重新勾选后才可再应用。
     const pausedKeys = new Set(result.items.filter((r) => r.status === 'paused-conflict').map((r) => r.key));
     let rePreview = null;
     if (pausedKeys.size && handle) {
       try {
         const records = readCurrentRecords(this);
         const paused = handle.items.filter((item) => pausedKeys.has(item.key));
-        const plan = planSavePreview({ records, proposals: paused.map((item) => (
-          item.kind === 'add'
-            ? { type: item.type, content: item.content, group: item.group, evidence: item.evidence, verified: true, isNew: true, conflictFree: true }
-            : { kind: item.kind, target: item.target, content: item.content, evidence: item.evidence }
-        )) });
-        rePreview = { items: plan.items, skipped: plan.skipped };
-        if (plan.items.length) {
-          handle.refresh(plan.items);
-          // 宿主拿到的是刷新后的带 token 条目（同轮新信封），不是无 token 的原始计划。
-          rePreview.items = handle.items.filter((item) => pausedKeys.has(item.key));
+        const refreshed = [];
+        const skipped = [];
+        const saveProposals = [];
+        const rateProposals = [];
+        for (const item of paused) {
+          if (item.kind === 'rate') {
+            const record = records.find((r) => String(r.id) === item.target);
+            // 刷新语义是「基于现状重新确认」：省略版本号，让新信封绑定当前版本；
+            // 带旧版本会被 planRatePreview 再判漂移。
+            rateProposals.push(record ? {
+              recordId: item.target,
+              // 同一轮已通过信任门，刷新只重绑版本：以直接因果保持原方向，
+              // observation 字符串无法再过对象型 direct_result 校验。
+              kind: item.rate.event_kind, source: 'automatic', direct_causal: true,
+              event_id: item.evidence.event_id,
+            } : null);
+          } else if (item.kind === 'add') {
+            saveProposals.push({ type: item.type, content: item.content, group: item.group, evidence: item.evidence, verified: true, isNew: true, conflictFree: true });
+          } else {
+            saveProposals.push({ kind: item.kind, target: item.target, content: item.content, evidence: item.evidence });
+          }
+        }
+        const savePlan = saveProposals.length ? planSavePreview({ records, proposals: saveProposals }) : { items: [], skipped: [] };
+        const ratePlan = rateProposals.some(Boolean) ? planRatePreview({ records, evidence: rateProposals.filter(Boolean), taskId: String(this.taskId || '') }) : { items: [], skipped: [] };
+        // 目标已消失的反馈条目按现状如实报不可用，不混入新信封。
+        const lostRate = rateProposals.filter((p) => !p).length;
+        for (let i = 0; i < lostRate; i += 1) skipped.push({ key: null, reason: 'target-missing', detail: '目标记录已不存在，反馈须重新评估' });
+        refreshed.push(...savePlan.items, ...ratePlan.items);
+        skipped.push(...savePlan.skipped, ...ratePlan.skipped);
+        if (refreshed.length) {
+          handle.refresh(refreshed);
+          rePreview = { items: handle.items.filter((item) => pausedKeys.has(item.key)), skipped };
+        } else {
+          rePreview = { items: [], skipped };
         }
       } catch { rePreview = null; }
     }
