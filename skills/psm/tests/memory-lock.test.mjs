@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, execFile } from 'node:child_process';
 import fs from 'node:fs';
@@ -8,7 +8,17 @@ import { fileURLToPath } from 'node:url';
 
 const cli = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../scripts/memory.mjs');
 const run = (root, ...argv) => execFileSync(process.execPath, [cli, '--project-root', root, ...argv], { encoding: 'utf8', env: { ...process.env, PSM_QUIET: '1' } });
-const temp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'psm-lock-'));
+const tempRoots = new Set();
+const temp = () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'psm-lock-'));
+  tempRoots.add(root);
+  return root;
+};
+// 每个用例结束后清掉自己的临时项目根：夹具不留在系统临时目录里（同 library-guard 惯例）。
+afterEach(() => {
+  for (const root of tempRoots) fs.rmSync(root, { recursive: true, force: true });
+  tempRoots.clear();
+});
 const memory = (root) => path.join(root, '.project-self-memory', 'memory.md');
 const lock = (root) => path.join(root, '.project-self-memory', 'memory.lock');
 const body = (root, text) => { const f = path.join(root, 'body.txt'); fs.writeFileSync(f, text); return f; };
@@ -110,20 +120,121 @@ test('no-change save skips backup and rewrite', () => {
 });
 
 /**
- * Given：两个并发 add 进程
+ * Given：两个并发 add 进程，各自持有独立的不可变正文文件
  * When：同时写入同一库
- * Then：两个都成功且产生两条不同 ID 的记录（串行化生效）
- * 防回归：并发写造成丢失更新
+ * Then：持久终态必属两者之一——(a) 双方成功且 ID 不同、两条正文各在库中出现一次；
+ *       (b) 恰一方成功，败者得到显式 PSM_CONFLICT；此时用原正文重试败者，终态仍回到
+ *       两条不同 ID 记录。同 ID 双成功（丢失已确认写入）或任何其它错误码都不可接受。
+ * 防回归：并发写造成丢失更新；或锁序列化把「基线撞车」伪装成静默覆盖
+ * 备注：原用例让两个子进程共用同一 body.txt 并断言「必然双成功」，实际依赖
+ *       「B 在 A rename 之后才加载基线」的时序运气；两进程都早加载时，契约的正确
+ *       结果是败者 PSM_CONFLICT（基线 021cd15 与本分支同样如此），而不是丢失更新。
  */
 test('concurrent CLI writers serialize through the lock', async () => {
   const root = temp(); run(root, 'init');
-  const add = (text) => new Promise((resolve, reject) => {
-    execFile(process.execPath, [cli, '--project-root', root, 'add', '--type', 'fact', '--content-file', body(root, text)], { env: { ...process.env, PSM_QUIET: '1' } }, (error, stdout) => error ? reject(error) : resolve(stdout.trim()));
+  // 独立不可变正文文件：每个子进程一个专属文件，启动后不再改写，消除覆写竞态。
+  const fileOf = (name, text) => { const f = path.join(root, name); fs.writeFileSync(f, text); return f; };
+  const fileA = fileOf('body-a.txt', '并发甲');
+  const fileB = fileOf('body-b.txt', '并发乙');
+  const add = (file) => new Promise((resolve) => {
+    execFile(process.execPath, [cli, '--project-root', root, 'add', '--type', 'fact', '--content-file', file],
+      { env: { ...process.env, PSM_QUIET: '1' } },
+      (error, stdout, stderr) => resolve({ code: error ? (error.code ?? 1) : 0, stdout: stdout.trim(), stderr: stderr.trim() }));
   });
-  const [a, b] = await Promise.all([add('并发甲'), add('并发乙')]);
-  assert.notEqual(a, b);
+  const [a, b] = await Promise.all([add(fileA), add(fileB)]);
+
+  const winners = [a, b].filter((r) => r.code === 0);
+  const losers = [a, b].filter((r) => r.code !== 0);
+  assert.equal(winners.length + losers.length, 2, '两个子进程都应给出明确终态');
+  for (const loser of losers) {
+    assert.match(loser.stderr, /PSM_CONFLICT/, `失败方必须得到显式 PSM_CONFLICT，实际 stderr: ${loser.stderr}`);
+  }
+  if (winners.length === 2) {
+    assert.notEqual(a.stdout, b.stdout, '双成功时 ID 必须不同（不得同 ID 双成功）');
+  } else {
+    assert.equal(winners.length, 1, '非双成功时必须恰一方成功');
+    // 败者按原正文重试：锁序列化应让它拿到自己的 ID，终态仍是两条记录。
+    const retry = await add(losers[0].code === a.code ? fileA : fileB);
+    assert.equal(retry.code, 0, `败者重试应成功：${retry.stderr}`);
+  }
   const model = JSON.parse(run(root, 'inspect'));
-  assert.equal(model.records.length, 2);
+  assert.equal(model.records.length, 2, '终态必须存续两条不同 ID 记录（无丢失更新）');
+  assert.equal(new Set(model.records.map((r) => r.id)).size, 2);
+  const contents = model.records.map((r) => r.content).sort().join('|');
+  assert.equal(contents, '并发乙|并发甲', '两条原正文必须各存续一次');
+});
+
+/**
+ * Given：已 init 的库；寄存一个活跃 memory.lock（属主为当前活进程），并留下与其属主
+ *       pid 同形的原子写入临时文件 memory.md.psm-<pid>-<毫秒>.tmp
+ * When：只读查询库状态（library-status），再用超短锁超时尝试写入（add）
+ * Then：状态仍是 valid，unknown_entries 为空；写入通过库门禁、只卡在寄存锁上（锁超时），
+ *       库目录内容不变，临时文件原样保留
+ * 防回归：并发写入方 B 在门禁扫描中看到写入方 A 的原子临时文件，被误判「来源不明」拒绝写入；
+ *       同时约束归属判定只认「精确文件名形态 + 活跃锁登记属主」，文件名里的活 pid 本身不构成归属
+ */
+test('an atomic temp covered by the registered owner lock is not an unknown entry', () => {
+  const root = temp(); run(root, 'init');
+  const base = path.join(root, '.project-self-memory');
+  // 寄存一个活跃锁：属主是当前测试进程（活着），使 pid 存活检查成立。
+  fs.writeFileSync(lock(root), JSON.stringify({ pid: process.pid, created_at: new Date().toISOString() }));
+  const tempName = `memory.md.psm-${process.pid}-${Date.now()}.tmp`;
+  const tempFile = path.join(base, tempName);
+  fs.writeFileSync(tempFile, '写入窗口中的半成品正文');
+  const before = fs.readFileSync(memory(root));
+
+  const status = JSON.parse(run(root, 'library-status'));
+  let stderr = '';
+  try {
+    // 与「live lock blocks writers」用例同一惯例：写入应通过库门禁、卡在寄存锁上等待超时。
+    run(root, 'add', '--type', 'fact', '--content-file', body(root, '甲'));
+  } catch (error) { stderr = error.stderr || ''; }
+
+  assert.equal(status.state, 'valid', '锁窗口内的同形临时文件不应判半初始化');
+  assert.deepEqual(status.unknown_entries, []);
+  assert.match(stderr, /锁超时/, '写入应通过库门禁、只被寄存锁拦下');
+  assert.doesNotMatch(stderr, /来源不明/, '门禁不得把锁窗口内的临时文件当成来源不明');
+  assert.ok(fs.existsSync(tempFile), '门禁分类不得清理或改写临时文件');
+  assert.ok(fs.readFileSync(memory(root)).equals(before), '被寄存锁拦下的写入不得改动正文');
+  fs.unlinkSync(lock(root));
+  fs.unlinkSync(tempFile);
+});
+
+/**
+ * Given：已 init 的库；一个与库无任何锁关联的活进程（当前测试进程）留下同形孤儿临时文件，
+ *       库目录没有任何 memory.lock
+ * When：只读查询库状态（library-status）
+ * Then：库仍判半初始化，unknown_entries 原样列出该文件，目录内容不变
+ * 防回归：按「文件名前缀 + 活 pid」全局放行无主临时文件——文件名里的活 pid 不构成归属
+ */
+test('an orphan same-shaped temp from an unrelated live pid stays unknown', () => {
+  const root = temp(); run(root, 'init');
+  const base = path.join(root, '.project-self-memory');
+  const tempName = `memory.md.psm-${process.pid}-${Date.now()}.tmp`;
+  fs.writeFileSync(path.join(base, tempName), '无主同形文件');
+
+  const status = JSON.parse(run(root, 'library-status'));
+
+  assert.equal(status.state, 'half_initialized');
+  assert.deepEqual(status.unknown_entries, [tempName]);
+});
+
+/**
+ * Given：已 init 的库；一个崩溃残留的同形孤儿临时文件（pid 已死），库目录没有 memory.lock
+ * When：只读查询库状态（library-status）
+ * Then：库仍判半初始化，unknown_entries 原样保留该文件名
+ * 防回归：崩溃残留被静默豁免或清理——无主残留必须持续暴露给用户显式处置
+ */
+test('a same-shaped orphan temp with a dead owner pid remains unknown', () => {
+  const root = temp(); run(root, 'init');
+  const base = path.join(root, '.project-self-memory');
+  const tempName = 'memory.md.psm-4294967294-1797548324664.tmp';
+  fs.writeFileSync(path.join(base, tempName), '崩溃残留');
+
+  const status = JSON.parse(run(root, 'library-status'));
+
+  assert.equal(status.state, 'half_initialized');
+  assert.deepEqual(status.unknown_entries, [tempName]);
 });
 
 /**
