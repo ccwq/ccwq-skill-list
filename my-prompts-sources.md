@@ -14,6 +14,7 @@
 | `infocard-white-purple-style` | 用户提供 `infocard-styles.zip` 中 `infocard-white-purple-style/SKILL.md`；包内未注明上游 URL | frontmatter 声明 author: Hermes Agent、version: 1.0.0、license: MIT；包内未附完整许可文本及版权声明，未核验上游。 |
 | `infocard-bigwhite-style` | 用户提供 `infocard-bigwhite-style.zip` 中同名目录的 SKILL 与创建笔记；包内未注明上游 URL | frontmatter 声明 author: Hermes Agent、version: 1.0.0、license: MIT；包内未附完整许可文本及版权声明，未核验上游。 |
 | `writing-for-agents` | 用户提供 `writing-for-agents.zip` 中的 SKILL、SKILL-MECHANICS 与 agents 元数据 | 包内未注明上游 URL、作者、版本或许可；未凭名称猜测。 |
+| `retro` | [mattpocock/skills](https://github.com/mattpocock/skills)；取自 `~/.agents/skills/retro/SKILL.md`，本地安装锁记录 `skills/engineering/retro/SKILL.md` | 本地源文未声明版本或许可，安装目录未附 LICENSE；未联网核验当前上游。 |
 
 `humanizer-zh` 本地材料还列有 [blader/humanizer v3.0.0](https://github.com/blader/humanizer/blob/v3.0.0/SKILL.md)、[Humanizer-zh PR #39](https://github.com/op7418/Humanizer-zh/pull/39)、[stop-slop](https://github.com/hardikpandya/stop-slop) 和 [Wikipedia: Signs of AI writing](https://en.wikipedia.org/wiki/Wikipedia:Signs_of_AI_writing)。这些是材料声明的参考来源，不代表本次独立核验了各自作者、当前内容或许可。
 
