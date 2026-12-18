@@ -10,9 +10,12 @@
  *
  * 哈希用于识别已知产物字节，不是可独立认证来源的签名机制。
  */
-export const runtimeVersion = '1.0.0';
+export const runtimeVersion = '1.1.0';
 
 export const knownRuntimeHashes = [
+  // 工单 13 之前的官方产物（v1.0.0，基线 1686aba）：保留为「官方旧版」，
+  // 供 runtime update 升级识别与回退工具识别；哈希按发布形态（LF 归一）计算。
+  '402db2f5f3cb5dd05188842991108c432ba80d01ba328972f91280497661ce36',
 ];
 
 export const knownViewerHashes = [

@@ -318,6 +318,9 @@ min_freshness: ${config.min_freshness}
     'backups', 'psm-cli.js', 'view-memoery.js',
     // 接入中断凭据（工单 05）：存在即代表同一次接入未完成；成功后由执行阶段清除。
     'setup-resume.json',
+    // 固定根 Wiki 目录（工单 13，spec §3.1）：正常 wiki/ 是有效库的可选目录，
+    // 不因它的存在把有效库判为来源不明；核心缺失、损坏与真正不明条目仍按原门禁。
+    'wiki',
   ]);
   const LIBRARY_LABELS = {
     missing: '缺库',

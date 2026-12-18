@@ -1,7 +1,7 @@
 ---
 name: psm
 argument-hint: "[--setup] [-g] [-r] [-t] [-l] [--no-load <body>] [--no-save <body>] [--no-rate <body>] [--no-load-session] [--no-save-session] [--no-rate-session] [body]"
-description: 维护项目级、可自进化的结论记忆。用于非简单仓库调查、诊断、实现、验证、维护或确定长期项目决策；开始时加载相关记忆，结束时用 CLI 保存已验证、可复用的事实、约束、决策和避坑。用户要求盘点经验时进入逐问 Grilling，要求整理或清理时进入 Trim。
+description: 维护项目级、可自进化的结论记忆，并独立提供固定根 Wiki（.project-self-memory/wiki/）的按需阅读；用于非简单仓库调查、诊断、实现、验证、维护或确定长期项目决策；开始时加载相关记忆，结束时用 CLI 保存已验证、可复用的事实、约束、决策和避坑。用户要求盘点经验时进入逐问 Grilling，要求整理或清理时进入 Trim。
 ---
 
 # 项目自记忆
@@ -52,7 +52,7 @@ description: 维护项目级、可自进化的结论记忆。用于非简单仓�
 - 查步骤（「项目以前怎么排查」）：解析末尾链接直达相关页，只读适用环境、步骤与版本依据，足够即停；不适用、断链或证据不足再查索引。
 - 重大变更（生产可用性、数据完整性、权限边界、难回滚）：即使已有直达页也查索引，核对取代记录、回退条件与现场；历史步骤不授权执行。
 
-链接相对 `memory.md` 解析；解析实际目标（含符号链接）后核对项目边界，项目外或远程目标未经项目规则或用户允许不跟随，说明原因并回退索引。冲突按环境、版本、取代关系与现场证据裁决，不以日期或评分武断取舍；证据足够、链接循环或无新证据时停止。缺库或损坏仍可按需读独立共享 Wiki，但明确未使用 PSM 记忆；`--no-load` 禁止自动召回。索引优先项目声明入口，其次项目内明显共享索引，不扫整库；断链核实主题后可改用替代页，修订留到收尾确认。
+固定根为 `<项目根>/.project-self-memory/wiki/`，唯一自动入口是其中的 `index.md`（工单 13，spec §0.1）。链接相对 `memory.md` 解析；解析实际目标（含符号链接）后核对项目边界，项目外、固定根外或远程目标未经项目规则或用户允许不跟随，说明原因并回退固定索引。旧索引声明、共享 Wiki 与外部链接不回退、不探测；没有固定索引或有效替代页时如实报告，不创建、不探测旧 Wiki。冲突按环境、版本、取代关系与现场证据裁决，不以日期或评分武断取舍；证据足够、链接循环或无新证据时停止。缺库或损坏时仍可按需只读已存在且通过边界检查的固定根 Wiki，但明确未使用 PSM 短记忆；`--no-load` 禁止自动召回。断链核实主题后可改用替代页，修订留到收尾确认。读路径不创建 Wiki；首次确认保存 Wiki 页才创建目录及索引（收尾写入由工单 09 承接）。
 
 ## 库状态与门禁
 
@@ -91,7 +91,7 @@ node <skill-path>/runtime-dist/psm-cli.js <command> [options]
 
 宿主把 `/psm` 调用（含项目规则隐式触发）接入生命周期时，入口是 `scripts/psm-entry.mjs`：`runInvocation(raw, { projectRoot, sessionState })` 先分流后动作——help 与 refuse 路由零 CLI 调用，task 路由创建 `MemorySession` 并 `beginTask`，session 路由把会话级开关写入 `createSessionState()` 返回的宿主持有对象（同一对象跨任务传递，换新对象即新会话）；`implicit: true` 让无斜杠参数的项目规则触发走同一任务路径。原始参数只作为字符串值参与解析，不经 shell 拼接；CLI 调用一律走 runner 参数数组。
 
-`--setup` 路由的执行器经 `runSetupDeps.runSetup` 注入：未注入时只回「未注入」提示，零 CLI 调用、零写入；注入后入口层永远以 `confirmed: false` 调用——只产出只读预检差异，写入授权由宿主交互层确认后再以 `confirmed: true` 调用 `runSetup`。预检（`scripts/setup-preflight.mjs` 的 `planSetup`）核对库状态、chief-of-staff 双入口、根 `AGENTS.md` 差异与接入中断凭据（`.project-self-memory/setup-resume.json`）；执行（`scripts/setup-runner.mjs` 的 `runSetup`）按「双入口安装并验收 → `init` 建库并验证 → 写根规则」顺序推进，中断保留已成功部分与凭据，重跑凭据核对通过才补缺。全流程写入面与判据见 [setup.md](references/setup.md)。
+`--setup` 路由的执行器经 `runSetupDeps.runSetup` 注入：未注入时只回「未注入」提示，零 CLI 调用、零写入；注入后入口层永远以 `confirmed: false` 调用——只产出只读预检差异，写入授权由宿主交互层确认后再以 `confirmed: true` 调用 `runSetup`。预检（`scripts/setup-preflight.mjs` 的 `planSetup`）核对库状态、根 `AGENTS.md` 差异与接入中断凭据（`.project-self-memory/setup-resume.json`）；执行（`scripts/setup-runner.mjs` 的 `runSetup`）按「`init` 建库并验证 → 写根规则」顺序推进，中断保留已成功部分与凭据，重跑凭据核对通过才补缺。原生接入不安装任何其他技能：PSM 不安装、查找、加载或调用 `chief-of-staff`，已有其他技能入口不阻塞接入且保持原样；接入不创建 Wiki。全流程写入面与判据见 [setup.md](references/setup.md)。
 
 每个计量会话的首次成功交付非空 `memoryContext` 时，`MemorySession` 对最终交付文本整体估算一次 token（UTF-16 长度除以 3 向上取整）。估算严格大于 37,000 时，通过 audit 通道发出非阻断 `recall-usage` warning，payload 上同时有 `recallUsage` 结构化结果；宿主必须把提醒展示给用户（含估算值、37,000 阈值与「压缩或复盘记忆」建议），当前任务继续，提醒不是整理授权。空召回、`auto_load` 关闭和加载失败不消耗检查机会。默认实例各自独立计量；多任务宿主显式传入同一 `recallState` 对象共享一次检查。原始 CLI `read` 不承担会话提醒。宿主接入细节见 [reference-host.md](references/reference-host.md)。
 

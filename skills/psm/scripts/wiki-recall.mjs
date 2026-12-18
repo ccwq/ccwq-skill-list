@@ -186,8 +186,10 @@ export function buildWikiRecall({ memoryPath, records, projectRoot, need = 'shor
 }
 
 /**
- * 定位 Wiki 索引：项目指定入口优先，其次项目内明显共享索引（WIKI.md /
- * wiki/index.md），不扫整库。返回按优先级排序的候选真实路径数组。
+ * 定位 Wiki 索引（工单 13，spec §0.1/§4）：唯一自动入口是固定根
+ * `<projectRoot>/.project-self-memory/wiki/index.md`。不再探测项目声明入口、
+ * 共享 WIKI.md 或项目根 wiki/index.md 等旧位置；不扫整库。
+ * 返回按优先级排序的候选真实路径数组（固定索引存在时至多一个）。
  */
 export function locateWikiIndex(projectRoot, { memoryDir, declaredEntry } = {}) {
   const root = path.resolve(projectRoot || process.cwd());
@@ -201,11 +203,9 @@ export function locateWikiIndex(projectRoot, { memoryDir, declaredEntry } = {}) 
       if (!candidates.includes(real)) candidates.push(real);
     } catch { /* 不存在则跳过 */ }
   };
-  // 1) 项目声明入口（配置/项目规则指定）最优先；缺失时跳过不整体失败。
-  if (declaredEntry) push(path.resolve(root, String(declaredEntry)));
-  // 2) 约定候选（memoryDir 同级 WIKI.md 与项目根共享索引）作后备。
-  if (memoryDir) push(path.join(memoryDir, 'WIKI.md'));
-  push(path.join(root, 'WIKI.md'));
-  push(path.join(root, 'wiki', 'index.md'));
+  // 唯一自动入口：固定根 wiki/index.md；不存在时候选为空，不探测旧共享位置。
+  // memoryDir / declaredEntry 参数保留兼容宿主调用签名，工单 13 起不再使用。
+  void memoryDir; void declaredEntry;
+  push(path.join(root, '.project-self-memory', 'wiki', 'index.md'));
   return candidates;
 }
