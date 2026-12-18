@@ -90,6 +90,7 @@ npx -y skills add https://github.com/ccwq/ccwq-skill-list --agent claude-code --
 | `tutor-man` | 用自适应费曼式掌握等级快速学会工具、概念或方法 | [速查](#tutor-man) · [SKILL](skills/tutor-man/SKILL.md) |
 | `website-state-sync-agent` | 在 Chrome 实例之间迁移加密的 Cookie 与 Web Storage | [速查](#website-state-sync-agent) · [SKILL](skills/website-state-sync-agent/SKILL.md) |
 | `wechat-headlines` | 生成与优化微信公众号标题，默认六条不同方向候选 | [速查](#wechat-headlines) · [SKILL](skills/wechat-headlines/SKILL.md) |
+| `whoami` | 只读查询任务进展，判断该等、追问还是介入；泛问固定七行并给交付完成度，窄问直答 | [速查](#whoami) · [SKILL](skills/whoami/SKILL.md) |
 
 > 触发形式：`/skill-name` 偏 slash command 风格，`$skill-name` 偏按 skill 名触发；实际以你的 Claude Code / skills 运行环境为准。
 
@@ -1405,6 +1406,33 @@ $wechat-headlines 更短、更尖锐一些，换三个方向  （按反馈迭代
 标题承诺必须在正文中兑现。不得虚构实测与效果。
 
 详情见 [SKILL.md](skills/wechat-headlines/SKILL.md)。
+
+---
+
+### whoami
+
+只读查询任务进展，判断该等、追问还是介入。无参查当前任务；指定工作线或 Agent 时只答该对象。泛问输出固定七行，窄问直答。
+
+仅显式调用时进入；泛问在「主线」开头给出交付完成度。
+
+```text
+/whoami
+$whoami 现在到哪了
+/whoami 导出任务卡在哪
+```
+
+<details>
+<summary>参数</summary>
+
+| 参数 | 说明 | 默认值 |
+|------|------|--------|
+| `[查询问题]` | 要问的目标、工作线或具体问题；留空查当前任务 | 当前任务整体 |
+
+</details>
+
+只读核查已有产物与记录，不联系执行者、不催办、不改文件；推进任务需另有明确指示。
+
+详情见 [SKILL.md](skills/whoami/SKILL.md)。
 
 ---
 
