@@ -44,6 +44,7 @@ const ARGUMENT_HINT_SKILLS = new Set([
   'prompt-refine',
   'skill-to-prompt',
   'tool-evaluator',
+  'whoami',
 ]);
 
 const args = process.argv.slice(2);
