@@ -59,6 +59,8 @@ export async function runInvocation(raw, options = {}) {
     runCli: options.runCli,
     agent: options.agent,
     retrieval: options.retrieval,
+    recallState: options.recallState,
+    wikiNeed: options.wikiNeed,
   };
   // 隐式任务（宿主项目规则触发，无斜杠参数）直接走任务路径，不进帮助。
   if (isImplicitTask(raw) && options.implicit === true) {
@@ -104,13 +106,15 @@ async function runTask(body, base, result, state) {
   if (result.noLoad) taskOverrides.auto_load = false;
   if (result.noSave) taskOverrides.auto_save = false;
   if (result.noRate) taskOverrides.auto_rate = false;
+  const { wikiNeed, ...sessionOptions } = base;
   const session = new MemorySession({
-    ...base,
+    ...sessionOptions,
     sessionOverrides: sessionPolicyFrom(state),
   });
   const payload = await session.beginTask({
     task_id: result.task_id ?? `slash-${Date.now()}`,
     query: body,
+    wikiNeed,
     ...taskOverrides,
   });
   return { route: 'task', kind: 'task', result, session, payload };

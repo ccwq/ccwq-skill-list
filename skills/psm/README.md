@@ -1,6 +1,6 @@
 # PSM · 项目自记忆
 
-`psm` 把经过筛选的项目结论保存到 `.project-self-memory/`。
+`psm` 把经过筛选的项目结论保存到项目选中的库：新项目用 `.psm/`，已有 `.project-self-memory/` 优先沿用。
 
 任务通过 `MemorySession` 加载相关记忆。它也负责保存结论和记录记忆的使用结果。
 
@@ -20,6 +20,23 @@
 ```bash
 npx -y skills add https://github.com/ccwq/ccwq-skill-list --agent claude-code --skill psm
 ```
+
+### Claude Code 收尾确认
+
+插件自带本机 `psm-local` MCP，无需安装其他技能。不使用插件而只复制 Skill 时，若要启用收尾写入，在目标项目根启动 Claude Code，并指向该安装中的 `scripts/claude-host.mjs`。可以用 `--mcp-config` 仅向本次进程提供配置，例如文件内容如下（用实际绝对路径替换占位符）：
+
+```json
+{
+  "mcpServers": {
+    "psm-local": {
+      "command": "node",
+      "args": ["<skill-path>/scripts/claude-host.mjs", "<project-root>"]
+    }
+  }
+}
+```
+
+交互确认需要支持 MCP 表单的 Claude Code（建议 v2.1.287 或更新）。表单里的勾选是收尾写入授权；点击取消、没有确认通道、或进程关闭，都不会凭对话记录续写。只装提示词且未接入该通道时，普通任务可读、可继续，但不自动保存。不配置代答表单的 `Elicitation` hook；该 hook 只用于隔离验收夹具。已明确授权的人工维护不走此收尾表单。
 
 ## 升级说明
 

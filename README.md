@@ -80,7 +80,7 @@ npx -y skills add https://github.com/ccwq/ccwq-skill-list --agent claude-code --
 | `pro-grilling` | 手动逐层厘清复杂决策，在共同理解前保持只读 | [速查](#pro-grilling) · [SKILL](skills/pro-grilling/SKILL.md) |
 | `progressive-doc` | 用渐进式披露结构创建、改写或审查中文技术文章 | [速查](#progressive-doc) · [SKILL](skills/progressive-doc/SKILL.md) |
 | `prompt-refine` | 仅显式调用的提示词优化器：语义去重、分层归并、结构重构与深度文言凝练，默认保义，支持 `--l1/--l2/--l3/--l-full` 分级输出 | [速查](#prompt-refine) · [SKILL](skills/prompt-refine/SKILL.md) |
-| `psm` | 维护项目级结论记忆，支持逐问策展、评分、候选逐条入库、显式接入 `--setup`、固定根原生 Wiki 按需召回、可选派生多标签与 legacy 迁移；附自包含单文件 CLI、统一 Web 预览与离线使用手册 | [速查](#psm) · [README](skills/psm/README.md) · [手册](skills/psm/manual.html) |
+| `psm` | 维护项目结论与固定根 Wiki，支持显式接入 `--setup`、逐项收尾确认和可选标签；附单文件 CLI、Web 预览与离线手册 | [速查](#psm) · [README](skills/psm/README.md) · [手册](skills/psm/manual.html) |
 | `rd-mode` | 远程开发模式规则，统一通过 `abc` 命令操作 host 浏览器 | [速查](#rd-mode) · [README](skills/rd-mode/README.md) |
 | `reptlite` | 显式调用的轻量任务简报：周期简报、立即简报与状态查询，含耗时与子 Agent 状态 | [速查](#reptlite) · [SKILL](skills/reptlite/SKILL.md) |
 | `skill-to-prompt` | 把技能源文提炼为文言式执行提示词，删除低频分支并以 `agent-skill` 标签封装 | [速查](#skill-to-prompt) · [SKILL](skills/skill-to-prompt/SKILL.md) |
@@ -986,7 +986,7 @@ $psm --no-load <正文>
 $psm -- -x 报错
 ```
 
-Codex 用 `$` 前缀显式调用；Claude Code 用 `/` 前缀（`/psm --setup`）。自然语言请求同样生效。
+Codex 用 `$` 前缀显式调用；Claude Code 用 `/` 前缀（`/psm --setup`）。自然语言请求同样生效。Claude Code 的自动收尾保存需要 PSM 本机确认通道；插件已内置，单装提示词的配置和降级见 [PSM 安装说明](skills/psm/README.md#claude-code-收尾确认)。
 
 `/psm`（或只有空白）显示帮助，可只读检查库，不召回、不启动任务。只解析任务正文之前的开关：首个普通词起均为任务正文（`/psm 解释 --setup` 是任务）；独立 `--` 后必须有非空正文（`/psm -- -x 报错`）。未知开关、非法组合与旧暂存开关在选项位置整次报停，不执行附带任务、不写入。项目规则触发的非简单任务走同一任务路径，不因没有斜杠参数进入帮助。
 
