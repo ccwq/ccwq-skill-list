@@ -7,21 +7,20 @@
 // 技能内调用名与评测 `skill_name`。
 // 不覆盖：技能内部行为（记忆/证据/标签/检索/查看器），由技能自身测试负责。
 //
-// 改名只动身份，不动数据布局：活动数据目录名、用户既有配置与 .gitignore 文案、
-// 仓库外验证夹具路径、历史归档路径都保留旧名，因此这里列出允许出现的上下文。
+// 区分技能名与数据目录：旧名不得作为调用名，旧数据路径和明确的升级说明仍可出现。
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
-const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..');
+const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const OLD_NAME = 'project-self-memory';
 const NEW_NAME = 'psm';
 
 // 旧名允许出现的上下文（改名不得波及）：
 const ALLOWED_OLD_NAME_CONTEXTS = [
-  '.project-self-memory', // 活动数据目录名（数据布局不变）
-  'subject/project-self-memory', // 仓库外 skillopt-validation 夹具的 Junction 路径
+  '.project-self-memory', // 已有项目的兼容数据目录
   'docs/teach/project-self-memory', // 历史教学材料归档路径
   'skills/project-self-memory/', // 升级说明里指出的旧安装目录（提示旧入口失效）
   '# project-self-memory 自动化配置', // config.yaml 首行注释（用户已有配置内容）
@@ -49,7 +48,8 @@ function listFiles(dir, out = []) {
 function skillTextFiles() {
   const skillDir = path.join(ROOT, 'skills', NEW_NAME);
   if (!fs.existsSync(skillDir)) return [];
-  return listFiles(skillDir).filter((file) => /\.(md|mjs|json|html)$/.test(file));
+  return listFiles(skillDir).filter((file) => !file.startsWith(path.join(skillDir, 'tests') + path.sep)
+    && /\.(md|mjs|json|html)$/.test(file));
 }
 
 // 生成产物的来源模块与产物本身：本次改名不改它们的字节，产物在集成分支按合并后源码统一重建，
@@ -79,8 +79,17 @@ function frontmatterName(skillMd) {
 }
 
 // 剔除允许上下文后，剩下的旧名出现即为「把旧名当技能身份」的别名残留。
-function identityHits(text) {
+function identityHits(text, { file } = {}) {
   let rest = text;
+  if (file === 'skills/psm/references/setup.md') {
+    rest = rest.replace('旧名（`project-self-memory`）替换差异', '旧名替换差异');
+  } else if (file === 'skills/psm/scripts/setup-preflight.mjs') {
+    for (const detection of [
+      '/(psm|project-self-memory|项目经验)/i',
+      '命中旧名 `project-self-memory` 即记录路径',
+      "text.includes('project-self-memory')",
+    ]) rest = rest.replace(detection, '');
+  }
   for (const allowed of ALLOWED_OLD_NAME_CONTEXTS) rest = rest.split(allowed).join('');
   const hits = [];
   let index = rest.indexOf(OLD_NAME);
@@ -118,7 +127,7 @@ test('插件与市场清单只登记 psm，无旧名条目或重复条目', () =
   assert.ok(psm, 'marketplace 必须有 psm 条目');
   assert.equal(psm.source, `./skills/${NEW_NAME}`, 'marketplace psm 的 source 必须是 ./skills/psm');
   assert.ok(psm.version, 'marketplace psm 必须声明版本');
-  assert.equal(psm.description.includes(OLD_NAME), false, 'marketplace 描述不得再把旧名当调用名');
+  assert.deepEqual(identityHits(psm.description), [], 'marketplace 描述不得再把旧名当调用名');
 
   const plugin = readJson(path.join('.claude-plugin', 'plugin.json'));
   assert.ok(plugin.skills.includes(`./skills/${NEW_NAME}`), 'plugin.json 必须列出 ./skills/psm');
@@ -165,14 +174,14 @@ test('主分组清单、校验清单与锁文件均登记 psm', () => {
 
 test('技能内文档与评测只以 psm 作为调用名，旧名不作为别名残留', () => {
   // Given：技能内的文档、脚本、评测都可能被用户直接读到
-  // When：逐文件查找旧名（剔除允许的数据布局与历史上下文，跳过待重建的生成产物范围）
+  // When：逐文件检查用户可用入口，剔除兼容上下文与生成物，排除测试样本中的故意旧名
   // Then：没有任何一处把旧名当技能名、调用名或安装路径
   const files = skillTextFiles();
   assert.ok(files.length > 0, 'skills/psm 下必须有文档文件');
   for (const file of files) {
     const relative = path.relative(ROOT, file).split(path.sep).join('/');
     if (isGeneratedScope(relative)) continue;
-    const hits = identityHits(fs.readFileSync(file, 'utf8'));
+    const hits = identityHits(fs.readFileSync(file, 'utf8'), { file: relative });
     assert.equal(hits.length, 0, `${relative} 仍把 ${OLD_NAME} 当作技能名/调用名：${hits.join(' | ')}`);
   }
 
@@ -185,13 +194,14 @@ test('技能内文档与评测只以 psm 作为调用名，旧名不作为别名
   assert.equal(evals.skill_name, NEW_NAME, 'evals.json 的 skill_name 必须是 psm');
 });
 
-test('数据布局与用户既有文案未随改名迁移', () => {
-  // Given：改名只动身份，记忆库目录与用户已有配置/.gitignore 文案必须原样
-  // When：检查 CLI 内核里的数据目录名、config.yaml 首行注释与 .gitignore 暂存区标记
-  // Then：全部保持原样，且没有引入新的 .psm 数据目录
+test('选址保留旧数据槽，新项目使用 .psm，旧库配置标记不变', () => {
+  // Given：旧项目沿用原数据，新项目使用 .psm，旧配置与忽略标记仍须兼容
+  // When：检查所选路径常量与 CLI 仍识别的既有标记
+  // Then：两种数据槽都保留，且旧库配置与 .gitignore 标记不因技能改名而改写
+  const selector = read(path.join('skills', NEW_NAME, 'scripts', 'data-root.mjs'));
+  assert.match(selector, /LEGACY_SLOT = '\.project-self-memory'/);
+  assert.match(selector, /NEW_SLOT = '\.psm'/);
   const cliCore = read(path.join('skills', NEW_NAME, 'scripts', 'psm-cli-core.mjs'));
-  assert.ok(cliCore.includes("'.project-self-memory'"), '活动数据目录名必须保持 .project-self-memory');
-  assert.equal(cliCore.includes("'.psm'"), false, '不得引入新的 .psm 数据目录');
   assert.ok(
     cliCore.includes('# project-self-memory 自动化配置'),
     'config.yaml 首行注释属于用户既有配置内容，改名不得改写',
