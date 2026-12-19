@@ -12,7 +12,7 @@
 | 主题标签 | `tags show`, `tags suggest`, `tags apply`, `tags set`, `tags stats` |
 | CRUD | `add`, `update`, `status`, `delete` |
 | 评分 | `score`, `score-reset`, `score-repair` |
-| 缓存 | `cache add`, `cache list`, `cache show`, `cache discard`, `cache apply`, `cache prune` |
+| 缓存（旧候选只读复核） | `cache list`, `cache show`；`cache add`, `cache discard`, `cache apply`, `cache prune` 已退役（退出 1，未执行） |
 | 生命周期 | `merge`（keep 必须较早）, `groups show|apply|rename|move`, `legacy scan|migrate`, `migrate-schema` |
 | 配置 | `config show|validate|set|reset|repair` |
 | 预览 | `preview` |
@@ -47,22 +47,20 @@
 
 宿主（`MemorySession`）在每次任务开始时先跑一次 `library-status`：缺库时发一条 `library` audit 事件并关掉自动读、自动存、自动评分（任务继续），半初始化与核心损坏时同样停用并置 `failClosed`。payload 上的 `library` 字段携带本次探测到的状态。宿主接入细节见 [reference-host.md](reference-host.md)。
 
-## cache 暂存区（自动流程的唯一去处）
+## cache 旧候选只读复核（暂存已退役）
 
-自动保存与自动评分只写 `.project-self-memory/cache.jsonl`（跨会话暂存区），不直接写 `memory.md` 或 `evidence.jsonl`。候选进入记忆库的唯一入口是 `cache apply`。cache 文件由 Git 忽略（`init` 写入项目根 `.gitignore`）。
+暂存流程已整体退役（spec §6）：`cache add`、`cache apply`、`cache discard`、`cache prune` 一律退出 1，输出 `PSM_ERROR:` 报停并给出新版用法（收尾确认直写与只读复核指引）；报停发生在任何读库、取锁、写盘之前，旧候选文件字节不变。skill 层 `-a`/`--stage-candidate`、`-c`/`--cache-write` 在选项位置整次报停（见入口分流），不转换成直接写入或任务。
 
-条目模型：`event_id`（内容哈希幂等键，含会话维度）、`type`（`add`/`update`/`delete`/`+1`/`-1`）、`target_refid`、`target_record_version`（失效判定基线）、`base_content`（暂存时的目标正文，供展示 diff）、`payload`（`{content, record_type, group}`，新增或修改的正文与记录类型）、`evidence`（`{reason, observation, event_id, kind, observed_at}`，内联证据原文）、`source`（任务或会话标识）、`created_at`、`processed_at`（处理时刻）、`status`。持久 `status` 只有 `pending`/`applied`/`discarded` 三态；`stale` 是读时派生态，不落盘。
+保留的只读命令（旧项目遗留 `cache.jsonl` 的复核入口，用户点名才用）：
 
-- `cache add`：追加候选。`--op` 必须是 `add`/`update`/`delete`/`+1`/`-1`；`add` 需要正文与记录类型，其余需要目标记录。同一会话重复提交同一操作得到同一 `event_id`，返回 `{"duplicate": true}` 且不重复追加。返回 `{"event_id", "status", "duplicate"}`。
-- `cache list`：列出待处理候选，按目标 refid 分组；返回 `{version, count, warning, groups}`，每组含 `key`、`kind`（`new`/`target`/`stale`）、`refid`、`stale`、`conflict`、`entries` 与目标记录的 `current` 快照。`conflict` 表示该组存在互相矛盾的候选。pending 超过 20 条时给出非阻断 warning（同时写入 stderr）。
-- `cache show`：返回单条候选，附带 `current` 快照（目标记录当前正文与版本）与 `base_content`（暂存时的目标正文），供展示「原正文 vs 新正文」diff 与失效对照。
-- `cache discard`：标记为 `discarded`；已落库条目拒绝丢弃。
-- `cache apply`：落库或丢弃单条候选。`write` 复用既有写入栈（`memory.lock` + 备份 + baseline sha256 乐观并发 + 单行契约校验），并可用 `--content-file` 提供「改写后写入」的正文（优先于条目暂存的正文）。成功返回 `{event_id, status, record_id, ...}`。
-- `cache prune`：清理已处理（`applied`/`discarded`）与已失效条目。`pending` 候选没有 TTL，不会自动过期，只在手动 prune 时按失效判定清理。返回 `{removed, kept, removed_ids}`。
+- `cache list`：列出 pending 候选，按目标 refid 分组；返回 `{version, count, warning, groups}`，每组含 `key`、`kind`（`new`/`target`/`stale`）、`refid`、`stale`、`conflict`、`entries` 与目标记录的 `current` 快照。`conflict` 表示该组存在互相矛盾的候选。pending 超过 20 条时给出非阻断 warning（同时写入 stderr）。零写入、不取锁。
+- `cache show <id>`：返回单条候选，附带 `current` 快照（目标记录当前正文与版本）与 `base_content`（原基准正文），供展示「原正文 vs 现状」diff 与失效对照。零写入、不取锁。
 
-失效判定是读时派生：目标记录的 `record_version` 与条目暂存时的 `target_record_version` 不一致（或目标已被删除）即视为失效。对失效条目执行 `cache apply --decision write` 会被拒绝，退出 1 并给出 `PSM_CONFLICT`，条目保持 `pending`。逐条独立成败：单条失败不影响其他条目。
+条目模型（历史格式，仍按原样解析识别）：`event_id`（32 位 hex 幂等键）、`type`（`add`/`update`/`delete`/`+1`/`-1`）、`target_refid`、`target_record_version`（失效判定基线）、`base_content`、`payload`（`{content, record_type, group}`）、`evidence`（`{reason, observation, event_id, kind, observed_at}`）、`source`、`created_at`、`processed_at`、`status`。持久 `status` 只有 `pending`/`applied`/`discarded`；`stale` 是读时派生态，不落盘。
 
-`cache.lock` 与 `memory.lock`/`evidence.lock` 分层：`cache.lock` 是最外层，`cache apply` 持有它期间再取库内锁，库内写入沿用既有命令的顺序（先追加账本事件，再写记忆库），两者不嵌套。读命令（`list`/`show`）不取锁。
+失效判定是读时派生：目标记录的 `record_version` 与条目暂存时的 `target_record_version` 不一致（或目标已被删除）即视为失效，`cache list` 归入 stale 组并附现状对照。解析失败（坏行、重复 id）整体拒绝：退出 1 并给出行号，不静默跳过、不丢证据。
+
+复核结论走新版收尾确认直写；CLI 不再提供从候选落库的路径。复核或拒绝都不标记、不删除旧候选文件；`cache.jsonl` 损坏不阻断记忆库其他功能。
 
 ## 标签读取与输出
 
@@ -78,7 +76,7 @@
 
 ## 新正文单行契约与错误行为
 
-提供**新正文**的入口（`add`、显式 `update`、`merge`、`legacy migrate`、`cache apply` 落库、查看器 PATCH）在写入前经过确定性校验：去除首尾空白后必须单行，不得以标题、列表或代码围栏开头，不得包含 psm 结构标记。文本文件末尾的单个换行会被去除。历史多行正文的读取不受影响；与磁盘一致的 no-op 重提交、纯元数据变更（`status`、`score`、`tags`、`groups`）不触发校验。
+提供**新正文**的入口（`add`、显式 `update`、`merge`、`legacy migrate`、收尾确认直写、查看器 PATCH）在写入前经过确定性校验：去除首尾空白后必须单行，不得以标题、列表或代码围栏开头，不得包含 psm 结构标记。文本文件末尾的单个换行会被去除。历史多行正文的读取不受影响；与磁盘一致的 no-op 重提交、纯元数据变更（`status`、`score`、`tags`、`groups`）不触发校验。
 
 - 校验失败时退出 1，错误带 `PSM_CONTRACT` 前缀并列出可定位原因；发生在任何持久化副作用之前——不追加账本事件、不产生备份、不留部分提交。
 - `legacy migrate` 不整体失败：多行条目在结果中标 `ok: false` 并给出契约原因，合法条目继续迁移。
@@ -87,7 +85,7 @@
 
 ## MemorySession 结束结果
 
-`MemorySession.endTask()` 返回 `cache` 状态。`staged` 表示候选已进入 cache，`total` 表示仍为 `pending` 的候选数，`next_action` 为 `cache apply`；`noop` 表示有暂存尝试但没有新的 pending 候选；`empty` 表示没有候选输入；`disabled` 表示自动保存和自动评分均已关闭。宿主必须向用户展示这些状态，不得把 `staged` 报告为已写入记忆库或 evidence ledger。
+暂存退役后（工单10），`MemorySession.endTask()` 不再产出 `staged`/`next_action: cache apply` 形态的候选队列结果：内容与反馈都走 `savePreview`/`ratePreview` 收尾预览勾选直写；宿主不得把预览报告为已写入记忆库或 evidence ledger。
 
 
 

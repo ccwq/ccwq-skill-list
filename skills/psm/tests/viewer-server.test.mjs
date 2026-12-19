@@ -1,6 +1,9 @@
+// 选址感知夹具（工单 14）：库文件跟随统一选址。
+import { dataBase } from './helpers/data-base.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -12,7 +15,7 @@ const cli = path.resolve(here, '../scripts/memory.mjs');
 const builder = path.resolve(here, '../scripts/build-viewer.mjs');
 const dist = path.resolve(here, '../viewer-dist/view-memoery.js');
 const temp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'psm-viewer-'));
-const memory = (root) => path.join(root, '.project-self-memory', 'memory.md');
+const memory = (root) => path.join(dataBase(root), 'memory.md');
 const record = (id, content, status = 'active') => `<!-- <psm id="${id}" type="fact" status="${status}" positive="0" negative="0" created_at="2026-08-05T00:00:00Z" last_scored_at="" /> -->\n${content}\n`;
 const store = (next = '0002') => `<!-- <psm-store version="1" next_id="${next}" group_dimension="" /> -->\n`;
 
@@ -116,7 +119,7 @@ test('stale snapshot is rejected with 409 and disk keeps the newer write', async
     assert.match(fs.readFileSync(memory(root), 'utf8'), /第一次写入/);
     assert.equal(JSON.parse(runCli(root, 'inspect', '0001')).content, '第一次写入');
     // 写入产生了备份。
-    const backups = fs.readdirSync(path.join(root, '.project-self-memory', 'backups'));
+    const backups = fs.readdirSync(path.join(dataBase(root), 'backups'));
     assert.ok(backups.length >= 1);
   } finally { await viewer.stop(); }
 });
@@ -147,7 +150,7 @@ test('ledger changes invalidate the snapshot token', async () => {
 test('busy lock answers 503 immediately', async () => {
   const root = project(store('0002') + record('0001', '甲'));
   const viewer = await startViewer(root);
-  const lockFile = path.join(root, '.project-self-memory', 'memory.lock');
+  const lockFile = path.join(dataBase(root), 'memory.lock');
   fs.writeFileSync(lockFile, JSON.stringify({ pid: process.pid, created_at: new Date().toISOString() }));
   try {
     const rev = (await snapshot(viewer)).store_revision;
@@ -245,7 +248,7 @@ test('single PATCH commits content, type and status atomically', async () => {
     assert.equal(after.type, 'pitfall');
     assert.equal(after.status, 'review');
     assert.equal(after.created_at, '2026-08-05T00:00:00Z');
-    const ledger = fs.readFileSync(path.join(root, '.project-self-memory', 'evidence.jsonl'), 'utf8');
+    const ledger = fs.readFileSync(path.join(dataBase(root), 'evidence.jsonl'), 'utf8');
     assert.equal(ledger, '');
   } finally { await viewer.stop(); }
 });
@@ -261,7 +264,7 @@ test('unchanged save does not write or back up', async () => {
   // Write through the CLI so the fixture is byte-canonical.
   const body = path.join(root, 'b.txt'); fs.writeFileSync(body, '甲');
   runCli(root, 'add', '--type', 'fact', '--content-file', body);
-  const backupsDir = path.join(root, '.project-self-memory', 'backups');
+  const backupsDir = path.join(dataBase(root), 'backups');
   const backupsBefore = fs.readdirSync(backupsDir).length;
   const viewer = await startViewer(root);
   try {
@@ -281,7 +284,7 @@ test('unchanged save does not write or back up', async () => {
  */
 test('backup failure aborts the write', async () => {
   const root = project(store('0002') + record('0001', '甲'));
-  fs.writeFileSync(path.join(root, '.project-self-memory', 'backups'), 'blocked');
+  fs.writeFileSync(path.join(dataBase(root), 'backups'), 'blocked');
   const viewer = await startViewer(root);
   try {
     const rev = (await snapshot(viewer)).store_revision;
@@ -376,6 +379,8 @@ async function startSourceViewer(root) {
   const { server } = serverModule.createViewerServer({
     fs, path, crypto, http, store: storeModule, lock: lockModule, ledger: ledgerModule, tags: tagsModule,
     projectRoot: root, token, pageHtml: pageModule.VIEWER_PAGE_HTML,
+    // 统一选址（工单 14）：查看器读所选库目录。
+    baseDir: dataBase(root),
   });
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
   return {
@@ -395,12 +400,12 @@ async function startSourceViewer(root) {
  */
 test('tag snapshot derives prefixes and project rules without writing files', async () => {
   const root = project(store('0002') + record('0001', '[host_scope=tenc] Redis backup'));
-  const tagFile = path.join(root, '.project-self-memory', 'tags.json');
+  const tagFile = path.join(dataBase(root), 'tags.json');
   fs.writeFileSync(tagFile, JSON.stringify({ version: 1, tags: [
     { name: 'backup', any: ['backup'], all: [] },
     { name: 'redis', any: [], all: ['REDIS', 'backup'] },
   ], overrides: {} }));
-  const files = [memory(root), path.join(root, '.project-self-memory', 'evidence.jsonl'), tagFile];
+  const files = [memory(root), path.join(dataBase(root), 'evidence.jsonl'), tagFile];
   const before = files.map((file) => fs.readFileSync(file));
   const viewer = await startSourceViewer(root);
   try {
@@ -432,7 +437,7 @@ test('tag snapshot supports missing taxonomy and recomputes tags after PATCH', a
     } });
     assert.equal(saved.status, 200);
     assert.deepEqual(saved.body.snapshot.records[0].tags, ['scope:new']);
-    assert.ok(!fs.existsSync(path.join(root, '.project-self-memory', 'tags.json')));
+    assert.ok(!fs.existsSync(path.join(dataBase(root), 'tags.json')));
     assert.doesNotMatch(fs.readFileSync(memory(root), 'utf8'), /tags=/);
   } finally { await viewer.stop(); }
 });
@@ -446,7 +451,7 @@ test('tag snapshot supports missing taxonomy and recomputes tags after PATCH', a
 test('tag snapshot warnings degrade to no tags without blocking saves', async () => {
   for (const invalid of ['{broken', JSON.stringify({ version: 1, tags: [{ name: 'INVALID' }], overrides: {} })]) {
     const root = project(store('0002') + record('0001', '[scope=old] 原文'));
-    const tagFile = path.join(root, '.project-self-memory', 'tags.json');
+    const tagFile = path.join(dataBase(root), 'tags.json');
     fs.writeFileSync(tagFile, invalid);
     const viewer = await startSourceViewer(root);
     try {
@@ -473,7 +478,7 @@ test('tag snapshot warnings degrade to no tags without blocking saves', async ()
  */
 test('tag metadata changes neither revisions nor the PATCH whitelist', async () => {
   const root = project(store('0002') + record('0001', 'Redis backup'));
-  const tagFile = path.join(root, '.project-self-memory', 'tags.json');
+  const tagFile = path.join(dataBase(root), 'tags.json');
   const viewer = await startSourceViewer(root);
   try {
     const before = await snapshot(viewer);
@@ -494,11 +499,31 @@ test('tag metadata changes neither revisions nor the PATCH whitelist', async () 
 
 // ---- 工单 02：快照 cache 节与三条 POST 路由 ------------------------------
 
-const cacheFile = (root) => path.join(root, '.project-self-memory', 'cache.jsonl');
+const cacheFile = (root) => path.join(dataBase(root), 'cache.jsonl');
 
-/** 造候选走 CLI（正文必须 --content-file，单行契约）。 */
-function cacheAdd(root, ...argv) {
-  return JSON.parse(runCli(root, 'cache', 'add', ...argv));
+// 工单10：CLI cache add 已退役。快照节与退役路由用例改为种子夹具——
+// 直接以模块解析器落一条旧库形态候选（复用 cache 解析，不经退役子命令）。
+import { normaliseEntry, payloadFingerprint } from '../scripts/memory-cache.mjs';
+import { recordVersion } from '../scripts/evidence-ledger.mjs';
+
+function seedCandidate(root, entry) {
+  const full = {
+    target_refid: null, target_record_version: null, base_content: null,
+    payload: null, evidence: {}, source: 'seed', created_at: '2026-09-01T00:00:00Z',
+    processed_at: null, status: 'pending', ...entry,
+  };
+  const idSource = payloadFingerprint(full.payload ?? {}) + full.type + full.source;
+  const line = normaliseEntry({
+    ...full,
+    event_id: createHash('sha256').update(idSource, 'utf8').digest('hex').slice(0, 32),
+  });
+  fs.appendFileSync(cacheFile(root), JSON.stringify(line) + '\n');
+  return line;
+}
+
+/** 目标记录当前 record_version（与 server stale 派生同一算法）。 */
+function recordVersionOf(root, id) {
+  return recordVersion(JSON.parse(runCli(root, 'inspect', id)));
 }
 
 /** CLI 造记录，返回新 id。 */
@@ -515,18 +540,29 @@ function cliAdd(root, content) {
  *       组对象含冻结 schema 全部字段；store_revision 不受 cache 影响
  * 防回归：分组规则与 CLI cacheList 漂移，或 03 页面拿不到 current 对照
  */
-test('snapshot cache section groups new/target/stale with current snapshot', async () => {
+test('snapshot cache section stays empty; CLI review surfaces the candidates', async () => {
+  /**
+   * Given：cache 里有一条 add 候选与同目标记录的两条 update 候选；目标正文在暂存后被改
+   * When：读取快照 cache 节；再用 CLI cache list 点名复核
+   * Then：快照 cache 节恒 {count:0, groups:[]}（工单10 合入阻断1，spec §6.5 默认
+   *       不读旧候选）；CLI 复核返回 new/stale 分组、stale 组 conflict=true、
+   *       current 为外部新正文；store_revision 不受 cache 影响
+   * 防回归：快照读旧候选等于未经点名的复核；CLI 复核呈现面（分组规则与
+   *         CLI cacheList 一致）被快照改动连带破坏
+   */
   const root = project(store('0002') + record('0001', '原文正文'));
-  const body1 = path.join(root, 'b1.txt');
-  fs.writeFileSync(body1, '全新候选记录');
-  cacheAdd(root, '--op', 'add', '--record-type', 'fact', '--content-file', body1);
-  const body2 = path.join(root, 'b2.txt');
-  fs.writeFileSync(body2, '修订一号');
-  cacheAdd(root, '--op', 'update', '--target', '0001', '--content-file', body2);
+  seedCandidate(root, { type: 'add', payload: { content: '全新候选记录', record_type: 'fact', group: null } });
+  seedCandidate(root, {
+    type: 'update', target_refid: '0001', source: 'seed-a',
+    target_record_version: recordVersionOf(root, '0001'), base_content: '原文正文',
+    payload: { content: '修订一号', record_type: null, group: null },
+  });
   // 同目标第二条 update：不同 source 才会有不同 event_id
-  const body3 = path.join(root, 'b3.txt');
-  fs.writeFileSync(body3, '修订二号');
-  cacheAdd(root, '--op', 'update', '--target', '0001', '--content-file', body3, '--source', 'session-2');
+  seedCandidate(root, {
+    type: 'update', target_refid: '0001', source: 'session-2',
+    target_record_version: recordVersionOf(root, '0001'), base_content: '原文正文',
+    payload: { content: '修订二号', record_type: null, group: null },
+  });
   // 令 0001 失效：外部 CLI 改目标正文（版本变化）
   const body4 = path.join(root, 'b4.txt');
   fs.writeFileSync(body4, '外部新正文');
@@ -535,34 +571,27 @@ test('snapshot cache section groups new/target/stale with current snapshot', asy
   const viewer = await startViewer(root);
   try {
     const snap = await snapshot(viewer);
-    assert.equal(snap.cache.count, 3);
-    const kinds = Object.groupBy(snap.cache.groups, (g) => g.kind);
-    // 两条 update 的 event_id 只差 fingerprint/content：同目标 update 成组时
-    // conflict=true（组内多修订），失效后并入 stale 组
+    assert.deepEqual(snap.cache, { count: 0, groups: [] }, '默认快照不呈现旧候选');
+    // 点名复核走显式 CLI：分组、失效派生与现状对照照旧
+    const listed = JSON.parse(runCli(root, 'cache', 'list'));
+    assert.equal(listed.count, 3);
+    const kinds = Object.groupBy(listed.groups, (g) => g.kind);
     assert.deepEqual(Object.keys(kinds).sort(), ['new', 'stale']);
-    assert.equal(kinds.new.length, 1);
-    assert.equal(kinds.stale.length, 1);
     const staleGroup = kinds.stale[0];
     assert.equal(staleGroup.key, 'stale:0001');
     assert.equal(staleGroup.stale, true);
     assert.equal(staleGroup.count, 2);
     assert.equal(staleGroup.conflict, true);
     assert.ok(staleGroup.entries.every((entry) => entry.stale === true));
-    // current 是失效后的新正文（外部 update 已落盘）
     assert.equal(staleGroup.current.exists, true);
     assert.equal(staleGroup.current.content, '外部新正文');
     assert.equal(typeof staleGroup.current.record_version, 'string');
     assert.equal(staleGroup.current.type, 'fact');
-    // new 组：key/refid/current 按冻结 schema
     const newGroup = kinds.new[0];
     assert.match(newGroup.key, /^new:[a-f0-9]{32}$/);
     assert.equal(newGroup.refid, null);
-    assert.equal(newGroup.stale, false);
     assert.equal(newGroup.conflict, false);
-    assert.equal(newGroup.count, 1);
-    assert.equal(newGroup.current, null);
     assert.equal(newGroup.entries[0].payload.content, '全新候选记录');
-    assert.equal(newGroup.entries[0].stale, false);
   } finally { await viewer.stop(); }
 });
 
@@ -573,24 +602,29 @@ test('snapshot cache section groups new/target/stale with current snapshot', asy
  *       响应带 record_id 与完整新快照
  * 防回归：写入成功但条目仍 pending 导致重复落库
  */
-test('apply add lands the candidate and marks it applied', async () => {
+test('apply add route is retired with 410 and zero side effects', async () => {
+  /**
+   * Given：一条 pending 旧候选，查看器已启动
+   * When：POST /api/cache/:id/apply（带当前 store_revision，含 content 改写）
+   * Then：410 STAGING_RETIRED；memory.md 不出现候选正文、cache.jsonl 逐字节不变、
+   *       无备份目录（spec §6.3 暂存移除，§6.5 不标记不落库）
+   * 防回归：退役路由绕道执行旧落库路径
+   */
   const root = project(store('0002'));
-  const body = path.join(root, 'b.txt');
-  fs.writeFileSync(body, 'ADD_APPLY_SENTINEL_9a1b');
-  const added = cacheAdd(root, '--op', 'add', '--record-type', 'fact', '--content-file', body);
+  const added = seedCandidate(root, { type: 'add', payload: { content: 'ADD_APPLY_SENTINEL_9a1b', record_type: 'fact', group: null } });
+  const cacheBefore = fs.readFileSync(cacheFile(root), 'utf8');
+  const memoryBefore = fs.readFileSync(memory(root), 'utf8');
   const viewer = await startViewer(root);
   try {
     const rev = (await snapshot(viewer)).store_revision;
     const r = await api(viewer, `/api/cache/${added.event_id}/apply`, { method: 'POST', body: { store_revision: rev } });
-    assert.equal(r.status, 200);
-    assert.equal(r.body.applied, true);
-    assert.match(r.body.record_id, /^\d{4}$/);
-    assert.match(fs.readFileSync(memory(root), 'utf8'), /ADD_APPLY_SENTINEL_9a1b/);
-    assert.equal(r.body.snapshot.cache.count, 0);
-    // 条目转 applied：磁盘上状态变化
-    const raw = fs.readFileSync(cacheFile(root), 'utf8');
-    assert.match(raw, /"status":"applied"/);
-    assert.match(raw, /"processed_at":"\d{4}-/);
+    assert.equal(r.status, 410);
+    assert.equal(r.body.error, 'STAGING_RETIRED');
+    const rRewrite = await api(viewer, `/api/cache/${added.event_id}/apply`, { method: 'POST', body: { store_revision: rev, content: '改写绕道' } });
+    assert.equal(rRewrite.status, 410);
+    assert.equal(fs.readFileSync(cacheFile(root), 'utf8'), cacheBefore, '候选不被标记');
+    assert.equal(fs.readFileSync(memory(root), 'utf8'), memoryBefore, '记忆库不被写入');
+    assert.equal(fs.existsSync(path.join(dataBase(root), 'backups')), false, '不产生备份');
   } finally { await viewer.stop(); }
 });
 
@@ -601,28 +635,29 @@ test('apply add lands the candidate and marks it applied', async () => {
  *       且条目保持 pending
  * 防回归：改写版未生效或多行正文绕过单行契约写坏库
  */
-test('apply update rewrites content, resets projection, rejects multiline', async () => {
+test('apply update route is retired: rewrite and multiline requests all 410', async () => {
+  /**
+   * Given：一条 pending 修改候选
+   * When：POST apply 带 content 改写版；另对多行正文发同请求
+   * Then：两者都 410（退役判定先于正文校验），条目保持 pending、记录不变
+   * 防回归：改写路径或多行契约分支复活落库
+   */
   const root = project(store('0002') + record('0001', '旧正文待修订'));
-  const body = path.join(root, 'b.txt');
-  fs.writeFileSync(body, '暂存版正文');
-  const added = cacheAdd(root, '--op', 'update', '--target', '0001', '--content-file', body);
+  const added = seedCandidate(root, {
+    type: 'update', target_refid: '0001',
+    target_record_version: recordVersionOf(root, '0001'), base_content: '旧正文待修订',
+    payload: { content: '暂存版正文', record_type: null, group: null },
+  });
   const viewer = await startViewer(root);
   try {
     const rev = (await snapshot(viewer)).store_revision;
     const ok = await api(viewer, `/api/cache/${added.event_id}/apply`, { method: 'POST', body: { store_revision: rev, content: '改写后的终稿' } });
-    assert.equal(ok.status, 200);
+    assert.equal(ok.status, 410);
+    const bad = await api(viewer, `/api/cache/${added.event_id}/apply`, { method: 'POST', body: { store_revision: rev, content: '第一行\n第二行' } });
+    assert.equal(bad.status, 410);
     const after = JSON.parse(runCli(root, 'inspect', '0001'));
-    assert.equal(after.content, '改写后的终稿');
-    assert.equal(after.positive, 0);
-    assert.equal(after.negative, 0);
-    // 多行正文 → 400 CONTRACT，条目保持 pending
-    const bad = cacheAdd(root, '--op', 'update', '--target', '0001', '--content-file', body, '--source', 's2');
-    const r = await api(viewer, `/api/cache/${bad.event_id}/apply`, { method: 'POST', body: { store_revision: rev, content: '第一行\n第二行' } });
-    assert.equal(r.status, 400);
-    assert.equal(r.body.error, 'CONTRACT');
-    const listed = JSON.parse(runCli(root, 'cache', 'list'));
-    assert.equal(listed.count, 1);
-    assert.equal(listed.groups[0].entries[0].event_id, bad.event_id);
+    assert.equal(after.content, '旧正文待修订');
+    assert.equal(JSON.parse(runCli(root, 'cache', 'list')).count, 1);
   } finally { await viewer.stop(); }
 });
 
@@ -632,11 +667,20 @@ test('apply update rewrites content, resets projection, rejects multiline', asyn
  * Then：409 且 message 含原基准 vs 现状；条目保持 pending（快照仍见）
  * 防回归：失效候选直接覆盖用户已改过的正文
  */
-test('stale candidate apply is rejected and stays pending', async () => {
+test('stale candidate reviewable via CLI; snapshot stays empty; apply 410', async () => {
+  /**
+   * Given：一条失效（目标被外部改）的修改候选
+   * When：读快照；POST apply；CLI cache list
+   * Then：快照 cache 节恒空；POST 得 410；CLI 复核仍以 stale 组如实呈现
+   *       （原基准 vs 现状对照保留，spec §6.5 重新生成差异）
+   * 防回归：退役顺手删掉 CLI 复核的失效对照，或快照重新开始读候选
+   */
   const root = project(store('0002') + record('0001', '基准正文'));
-  const body = path.join(root, 'b.txt');
-  fs.writeFileSync(body, '过期修订');
-  const added = cacheAdd(root, '--op', 'update', '--target', '0001', '--content-file', body);
+  const added = seedCandidate(root, {
+    type: 'update', target_refid: '0001',
+    target_record_version: recordVersionOf(root, '0001'), base_content: '基准正文',
+    payload: { content: '过期修订', record_type: null, group: null },
+  });
   const body2 = path.join(root, 'b2.txt');
   fs.writeFileSync(body2, '外部改动后的现状');
   runCli(root, 'update', '0001', '--content-file', body2);
@@ -644,14 +688,14 @@ test('stale candidate apply is rejected and stays pending', async () => {
   try {
     const rev = (await snapshot(viewer)).store_revision;
     const r = await api(viewer, `/api/cache/${added.event_id}/apply`, { method: 'POST', body: { store_revision: rev } });
-    assert.equal(r.status, 409);
-    assert.equal(r.body.error, 'CONFLICT');
-    assert.match(r.body.message, /基准正文/);
-    assert.match(r.body.message, /外部改动后的现状/);
-    // 条目保持 pending：快照里仍能看到
+    assert.equal(r.status, 410);
+    assert.equal(r.body.error, 'STAGING_RETIRED');
     const snap = await snapshot(viewer);
-    assert.equal(snap.cache.count, 1);
-    assert.equal(snap.cache.groups[0].kind, 'stale');
+    assert.deepEqual(snap.cache, { count: 0, groups: [] });
+    const listed = JSON.parse(runCli(root, 'cache', 'list'));
+    assert.equal(listed.count, 1);
+    assert.equal(listed.groups[0].kind, 'stale');
+    assert.equal(listed.groups[0].current.content, '外部改动后的现状');
   } finally { await viewer.stop(); }
 });
 
@@ -662,33 +706,26 @@ test('stale candidate apply is rejected and stays pending', async () => {
  *       全程 memory.md 不变（cache-only）
  * 防回归：丢弃路径写主库或覆盖已落库条目
  */
-test('discard state machine: pending ok, applied 409, repeat idempotent', async () => {
+test('discard route is retired: 410 for every state, no marking', async () => {
+  /**
+   * Given：一条 pending 旧候选
+   * When：POST discard 三次（同一 id）
+   * Then：三次都 410；cache.jsonl 逐字节不变（不标记 discarded、无幂等假象）、
+   *       memory.md 不变、无备份目录
+   * 防回归：退役路由仍走旧状态机（pending→discarded / applied 409）
+   */
   const root = project(store('0002'));
-  const body = path.join(root, 'b.txt');
-  fs.writeFileSync(body, '将被丢弃的候选');
-  const added = cacheAdd(root, '--op', 'add', '--record-type', 'fact', '--content-file', body);
+  const added = seedCandidate(root, { type: 'add', payload: { content: '将被丢弃的候选', record_type: 'fact', group: null } });
   const viewer = await startViewer(root);
   try {
     const rev = (await snapshot(viewer)).store_revision;
-    const r1 = await api(viewer, `/api/cache/${added.event_id}/discard`, { method: 'POST', body: { store_revision: rev } });
-    assert.equal(r1.status, 200);
-    assert.equal(r1.body.applied, true);
-    assert.match(fs.readFileSync(cacheFile(root), 'utf8'), /"status":"discarded"/);
-    // 重复 discard 幂等
-    const r2 = await api(viewer, `/api/cache/${added.event_id}/discard`, { method: 'POST', body: { store_revision: rev } });
-    assert.equal(r2.status, 200);
-    // cache-only 变更不产生备份（backups 目录不应被创建）
-    assert.equal(fs.existsSync(path.join(root, '.project-self-memory', 'backups')), false);
-    // applied 条目拒绝 discard
-    const body2 = path.join(root, 'b2.txt');
-    fs.writeFileSync(body2, '落库候选');
-    const applied = cacheAdd(root, '--op', 'add', '--record-type', 'fact', '--content-file', body2, '--source', 's2');
-    const ra = await api(viewer, `/api/cache/${applied.event_id}/apply`, { method: 'POST', body: { store_revision: rev } });
-    assert.equal(ra.status, 200);
-    const before = fs.readFileSync(memory(root));
-    const r3 = await api(viewer, `/api/cache/${applied.event_id}/discard`, { method: 'POST', body: { store_revision: rev } });
-    assert.equal(r3.status, 409);
-    assert.ok(fs.readFileSync(memory(root)).equals(before));
+    const before = fs.readFileSync(cacheFile(root), 'utf8');
+    for (let i = 0; i < 3; i++) {
+      const r = await api(viewer, `/api/cache/${added.event_id}/discard`, { method: 'POST', body: { store_revision: rev } });
+      assert.equal(r.status, 410, `第 ${i + 1} 次 discard 应 410`);
+    }
+    assert.equal(fs.readFileSync(cacheFile(root), 'utf8'), before, '候选不被标记');
+    assert.equal(fs.existsSync(path.join(dataBase(root), 'backups')), false);
   } finally { await viewer.stop(); }
 });
 
@@ -699,24 +736,29 @@ test('discard state machine: pending ok, applied 409, repeat idempotent', async 
  *       第二次不产生第二条事件（幂等）
  * 防回归：重试刷分或账本键与 CLI 不一致
  */
-test('score apply appends idempotent ledger event and updates projection', async () => {
+test('score apply route is retired: 410, ledger untouched', async () => {
+  /**
+   * Given：一条 ±1 旧候选
+   * When：POST apply 两次
+   * Then：两次都 410；evidence.jsonl 无 cache-apply-* 事件、评分投影不变（工单10
+   *       不补记评分，spec §6.5「不能排除重复的评分不补记」）
+   * 防回归：投票落库路径经查看器复活
+   */
   const root = project(store('0002') + record('0001', '被投票的记录'));
-  const added = cacheAdd(root, '--op', '+1', '--target', '0001', '--source', 'task-x');
+  const added = seedCandidate(root, { type: '+1', target_refid: '0001', target_record_version: recordVersionOf(root, '0001'), source: 'task-x' });
   const viewer = await startViewer(root);
   try {
     const rev = (await snapshot(viewer)).store_revision;
-    const r1 = await api(viewer, `/api/cache/${added.event_id}/apply`, { method: 'POST', body: { store_revision: rev } });
-    assert.equal(r1.status, 200);
-    assert.equal(r1.body.record_id, '0001');
-    const ledgerPath = path.join(root, '.project-self-memory', 'evidence.jsonl');
-    const ledgerText = fs.readFileSync(ledgerPath, 'utf8');
-    assert.equal(ledgerText.split('\n').filter((line) => line.includes(`cache-apply-${added.event_id}`)).length, 1);
+    const ledgerPath = path.join(dataBase(root), 'evidence.jsonl');
+    const ledgerBefore = fs.readFileSync(ledgerPath, 'utf8');
+    for (let i = 0; i < 2; i++) {
+      const r = await api(viewer, `/api/cache/${added.event_id}/apply`, { method: 'POST', body: { store_revision: rev } });
+      assert.equal(r.status, 410);
+    }
+    assert.equal(fs.readFileSync(ledgerPath, 'utf8'), ledgerBefore, '账本零追加');
     const after = JSON.parse(runCli(root, 'inspect', '0001'));
-    assert.equal(after.positive, 1);
-    // 重复 apply：条目已 applied → 409（非 pending 拒绝），账本仍只有一条
-    const r2 = await api(viewer, `/api/cache/${added.event_id}/apply`, { method: 'POST', body: { store_revision: rev } });
-    assert.equal(r2.status, 409);
-    assert.equal(fs.readFileSync(ledgerPath, 'utf8'), ledgerText);
+    assert.equal(after.positive, 0);
+    assert.equal(after.negative, 0);
   } finally { await viewer.stop(); }
 });
 
@@ -726,32 +768,36 @@ test('score apply appends idempotent ledger event and updates projection', async
  * Then：401 / 403 ORIGIN_REJECTED / 400 BAD_FIELDS / 503 LOCK_BUSY
  * 防回归：cache 路由绕过与记录 PATCH 相同的安检链
  */
-test('cache routes enforce token, origin, field whitelist and lock', async () => {
+test('retired cache routes keep token check first; everything else is 410', async () => {
+  /**
+   * Given：查看器已启动，外部预持 cache.lock
+   * When：无令牌请求、跨 Origin 请求、未知字段请求、锁忙请求打已退役路由
+   * Then：无令牌仍 401（认证不退役）；其余全部 410——退役判定先于 Origin/白名单/
+   *       锁获取，cache.lock 内容保持不变
+   * 防回归：退役路由或绕过认证，或误入旧安检链返回 400/403/503
+   */
   const root = project(store('0002') + record('0001', '甲'));
-  const body = path.join(root, 'b.txt');
-  fs.writeFileSync(body, '安检候选');
-  const added = cacheAdd(root, '--op', 'update', '--target', '0001', '--content-file', body);
+  const added = seedCandidate(root, {
+    type: 'update', target_refid: '0001',
+    target_record_version: recordVersionOf(root, '0001'), base_content: '甲',
+    payload: { content: '安检候选', record_type: null, group: null },
+  });
   const viewer = await startViewer(root);
-  const lockFile = path.join(root, '.project-self-memory', 'cache.lock');
+  const lockFile = path.join(dataBase(root), 'cache.lock');
+  const externalLock = JSON.stringify({ pid: process.pid, held_by: 'external-test' });
+  fs.writeFileSync(lockFile, externalLock);
   try {
     const rev = (await snapshot(viewer)).store_revision;
-    assert.equal((await api(viewer, `/api/cache/${added.event_id}/apply`, { method: 'POST', token: '', body: { store_revision: rev } })).status, 401);
+    assert.equal((await api(viewer, `/api/cache/${added.event_id}/apply`, { method: 'POST', token: '', body: { store_revision: rev } })).status, 401, '无令牌仍 401');
     const cross = await api(viewer, `/api/cache/${added.event_id}/apply`, { method: 'POST', body: { store_revision: rev }, headers: { Origin: 'http://evil.example' } });
-    assert.equal(cross.status, 403);
-    assert.equal(cross.body.error, 'ORIGIN_REJECTED');
+    assert.equal(cross.status, 410);
     const extra = await api(viewer, `/api/cache/${added.event_id}/apply`, { method: 'POST', body: { store_revision: rev, weight: 9 } });
-    assert.equal(extra.status, 400);
-    assert.equal(extra.body.error, 'BAD_FIELDS');
-    // prune 的白名单不同：older_than_days 合法、content 拒绝
-    const pruneBad = await api(viewer, '/api/cache/prune', { method: 'POST', body: { store_revision: rev, content: 'x' } });
-    assert.equal(pruneBad.status, 400);
-    // 锁忙：外部先持 cache.lock
-    fs.writeFileSync(lockFile, JSON.stringify({ pid: process.pid, created_at: new Date().toISOString() }));
+    assert.equal(extra.status, 410);
     const busy = await api(viewer, `/api/cache/${added.event_id}/apply`, { method: 'POST', body: { store_revision: rev } });
-    assert.equal(busy.status, 503);
-    assert.equal(busy.body.error, 'LOCK_BUSY');
+    assert.equal(busy.status, 410);
     const busyPrune = await api(viewer, '/api/cache/prune', { method: 'POST', body: { store_revision: rev } });
-    assert.equal(busyPrune.status, 503);
+    assert.equal(busyPrune.status, 410);
+    assert.equal(fs.readFileSync(lockFile, 'utf8'), externalLock, '外部锁内容不变');
   } finally {
     if (fs.existsSync(lockFile)) fs.unlinkSync(lockFile);
     await viewer.stop();
@@ -766,53 +812,37 @@ test('cache routes enforce token, origin, field whitelist and lock', async () =>
  *       保留（removed=0），且刚落库的 applied 条目仍在磁盘 cache.jsonl 上
  * 防回归：prune 误删 pending、时效阈值方向反了，或误清刚落库的审计条目
  */
-test('prune removes processed and stale, keeps pending; respects threshold', async () => {
+test('prune route is retired: 410 with and without threshold, nothing removed', async () => {
+  /**
+   * Given：pending、discarded、stale 条目并存的旧库
+   * When：POST prune（不带阈值；带 older_than_days=365）
+   * Then：两次都 410；cache.jsonl 逐字节不变——已处理与失效条目一并不清理
+   *       （spec §6.5「不标记、不清理旧文件」）
+   * 防回归：清理路径经查看器复活，把用户攒下的候选静默丢弃
+   */
   const root = project(store('0002') + record('0001', '基准'));
-  const body = path.join(root, 'b.txt');
-  fs.writeFileSync(body, '待丢弃');
-  const discarded = cacheAdd(root, '--op', 'add', '--record-type', 'fact', '--content-file', body);
-  runCli(root, 'cache', 'discard', '--id', discarded.event_id);
-  const body2 = path.join(root, 'b2.txt');
-  fs.writeFileSync(body2, '待落库后清理');
-  const applied = cacheAdd(root, '--op', 'add', '--record-type', 'fact', '--content-file', body2, '--source', 's2');
-  runCli(root, 'cache', 'apply', '--id', applied.event_id, '--decision', 'write');
-  const body3 = path.join(root, 'b3.txt');
-  fs.writeFileSync(body3, '存活的 pending');
-  cacheAdd(root, '--op', 'add', '--record-type', 'fact', '--content-file', body3, '--source', 's3');
-  const body4 = path.join(root, 'b4.txt');
-  fs.writeFileSync(body4, '过期的修订');
-  const stale = cacheAdd(root, '--op', 'update', '--target', '0001', '--content-file', body4, '--source', 's4');
+  seedCandidate(root, { type: 'add', source: 's3', payload: { content: '存活的 pending', record_type: 'fact', group: null } });
+  seedCandidate(root, { type: 'add', source: 's4', payload: { content: '已丢弃', record_type: 'fact', group: null }, status: 'discarded', processed_at: '2026-09-02T00:00:00Z' });
+  seedCandidate(root, {
+    type: 'update', target_refid: '0001', source: 's5',
+    target_record_version: recordVersionOf(root, '0001'), base_content: '基准',
+    payload: { content: '过期的修订', record_type: null, group: null },
+  });
   const body5 = path.join(root, 'b5.txt');
   fs.writeFileSync(body5, '外部改动');
   runCli(root, 'update', '0001', '--content-file', body5);
-  // stale 候选 apply 会被拒，它保持 pending 但读时 stale → prune 清掉
 
   const viewer = await startViewer(root);
   try {
     const rev = (await snapshot(viewer)).store_revision;
+    const before = fs.readFileSync(cacheFile(root), 'utf8');
     const r = await api(viewer, '/api/cache/prune', { method: 'POST', body: { store_revision: rev } });
-    assert.equal(r.status, 200);
-    assert.equal(r.body.removed, 3);
-    const kept = JSON.parse(runCli(root, 'cache', 'list'));
-    assert.equal(kept.count, 1);
-    assert.equal(kept.groups[0].entries[0].payload.content, '存活的 pending');
-    // 新建的已处理条目 + older_than_days=365 → 保留
-    const body6 = path.join(root, 'b6.txt');
-    fs.writeFileSync(body6, '刚落库的新条目');
-    const fresh = cacheAdd(root, '--op', 'add', '--record-type', 'fact', '--content-file', body6, '--source', 's6');
-    const rev2 = (await snapshot(viewer)).store_revision;
-    const ra = await api(viewer, `/api/cache/${fresh.event_id}/apply`, { method: 'POST', body: { store_revision: rev2 } });
-    assert.equal(ra.status, 200);
-    const r2 = await api(viewer, '/api/cache/prune', { method: 'POST', body: { store_revision: rev2, older_than_days: 365 } });
-    assert.equal(r2.status, 200);
-    assert.equal(r2.body.removed, 0);
-    const still = JSON.parse(runCli(root, 'cache', 'list'));
-    assert.equal(still.count, 1);
-    // 恒真式断言已修：cache list 只吐 pending，applied 条目要用 cache show
-    // 直查磁盘上的那条，断言它未被 365 天阈值 prune 掉且状态为 applied。
-    const shown = JSON.parse(runCli(root, 'cache', 'show', fresh.event_id));
-    assert.equal(shown.status, 'applied');
-    assert.equal(shown.payload.content, '刚落库的新条目');
+    assert.equal(r.status, 410);
+    const r2 = await api(viewer, '/api/cache/prune', { method: 'POST', body: { store_revision: rev, older_than_days: 365 } });
+    assert.equal(r2.status, 410);
+    assert.equal(fs.readFileSync(cacheFile(root), 'utf8'), before, 'cache.jsonl 逐字节不变');
+    const listed = JSON.parse(runCli(root, 'cache', 'list'));
+    assert.equal(listed.count, 2, 'pending 条目全部保留');
   } finally { await viewer.stop(); }
 });
 
@@ -822,16 +852,20 @@ test('prune removes processed and stale, keeps pending; respects threshold', asy
  * Then：PATCH 仍成功（cache 变更不参与 store_revision 口径）
  * 防回归：cache-only 操作打断用户的记录编辑流
  */
-test('cache-only changes keep the record PATCH revision valid', async () => {
+test('record PATCH stays valid while retired cache routes reject writes', async () => {
+  /**
+   * Given：一条 pending 旧候选与一条正式记录
+   * When：对已退役 prune 发 POST（旧 revision），随后用同一 revision PATCH 记录
+   * Then：prune 410（不产生任何 cache-only 变更），PATCH 仍成功——
+   *       store_revision 口径只含 memory.md 与 evidence.jsonl
+   * 防回归：退役改动 store_revision 口径或打断记录编辑流
+   */
   const root = project(store('0002') + record('0001', '不受影响的记录'));
-  const body = path.join(root, 'b.txt');
-  fs.writeFileSync(body, '走完 discard 与 prune 的候选');
-  const added = cacheAdd(root, '--op', 'add', '--record-type', 'fact', '--content-file', body);
+  seedCandidate(root, { type: 'add', payload: { content: '走完退役路由的候选', record_type: 'fact', group: null } });
   const viewer = await startViewer(root);
   try {
     const rev = (await snapshot(viewer)).store_revision;
-    assert.equal((await api(viewer, `/api/cache/${added.event_id}/discard`, { method: 'POST', body: { store_revision: rev } })).status, 200);
-    assert.equal((await api(viewer, '/api/cache/prune', { method: 'POST', body: { store_revision: rev } })).status, 200);
+    assert.equal((await api(viewer, '/api/cache/prune', { method: 'POST', body: { store_revision: rev } })).status, 410);
     const patched = await api(viewer, '/api/records/0001', { method: 'PATCH', body: { store_revision: rev, content: '新正文仍可用旧修订', type: 'fact', status: 'active' } });
     assert.equal(patched.status, 200);
   } finally { await viewer.stop(); }

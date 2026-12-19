@@ -9,10 +9,17 @@
  *   旧查看器保留但不再部署，viewer status 只用它判断既有文件是否为官方版本。
  *
  * 哈希用于识别已知产物字节，不是可独立认证来源的签名机制。
+ *
+ * 工单 10（暂存退役）源码与产物已重建，但本工单不发布：runtime/viewer 的新
+ * 产物哈希暂不进已知列表（补录随发布动作进行，先例见工单 08 a20309a）；
+ * 已知列表与 runtimeVersion 保持不变，官方历史哈希零删除。
  */
 export const runtimeVersion = '1.0.0';
 
 export const knownRuntimeHashes = [
+  // 工单 13 之前的官方产物（v1.0.0，基线 1686aba）：保留为「官方旧版」，
+  // 供 runtime update 升级识别与回退工具识别；哈希按发布形态（LF 归一）计算。
+  '402db2f5f3cb5dd05188842991108c432ba80d01ba328972f91280497661ce36',
 ];
 
 export const knownViewerHashes = [
@@ -47,4 +54,8 @@ export const knownViewerHashes = [
   'cdc43635bbaa01149747f145a0debdf6f0d6e58c3031d07ce6efa8d868a1b7df',
   '0201445aa16e4267179695d28e41467c99eeeb7b5e4ace4740c8c2f9848dcadf',
   '9e2cf0e401e3cfd0c5b9ca445bb3af01d2db6465c7b1ce15380b97c9479a9780',
+  // 工单 08 并入集成树后从合并源码重建的 viewer 产物（appendEventLockedHeld
+  // 内嵌 evidence-ledger；LF 归一哈希）；既有官方哈希零删除。
+  'c22d59bb6d3d6e9f5567368f2e0ae295b0ac94c80d477bec0daa90ba19e16537',
+  '11387c49bc22408c363ee8286957d9163d8947713fc8bdb6ca269ca06301ba5a',
 ];

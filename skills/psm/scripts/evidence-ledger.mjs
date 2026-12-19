@@ -41,9 +41,11 @@ const RECORD_ID_RE = /^(?:\d{4}|[1-9]\d{4,})$/;
 const VERSION_RE = /^[a-f0-9]{64}$/;
 const TIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 
-export function ledgerPaths(projectRoot) {
+export function ledgerPaths(projectRoot, { baseDir } = {}) {
   const root = path.resolve(projectRoot || process.cwd());
-  const base = path.join(root, '.project-self-memory');
+  // 统一选址（spec §2.1 / 工单 14）：调用方传入选定库目录时账本与账本锁落在
+  // 同一库；缺省维持旧目录形态，独立调用方行为不变。
+  const base = baseDir ? path.resolve(baseDir) : path.join(root, '.project-self-memory');
   return { root, base, ledger: path.join(base, LEDGER_FILE), lock: path.join(base, LOCK_FILE) };
 }
 
@@ -69,6 +71,12 @@ function isPlainObject(value) {
 
 function canonicalEvent(event) {
   return JSON.stringify(event);
+}
+
+/** 比对用规范化：observed_at 由宿主生成时省略即补默认，不得把重试变成假冲突（见 appendEvent）。 */
+function comparableEvent(event) {
+  const { observed_at, ...rest } = event;
+  return rest;
 }
 
 function validateProjection(value) {
@@ -149,8 +157,8 @@ export function parseLedger(text) {
   return { events, byId, errors };
 }
 
-export function readLedger(projectRoot, { required = true } = {}) {
-  const file = ledgerPaths(projectRoot).ledger;
+export function readLedger(projectRoot, { required = true, baseDir } = {}) {
+  const file = ledgerPaths(projectRoot, { baseDir }).ledger;
   if (!fs.existsSync(file)) {
     if (required) throw Error('缺少 evidence ledger；先运行 init 或 evidence migrate');
     return { events: [], byId: new Map(), errors: [], missing: true };
@@ -158,8 +166,8 @@ export function readLedger(projectRoot, { required = true } = {}) {
   return { ...parseLedger(fs.readFileSync(file, 'utf8')), missing: false };
 }
 
-export function initializeLedger(projectRoot) {
-  const { base, ledger } = ledgerPaths(projectRoot);
+export function initializeLedger(projectRoot, { baseDir } = {}) {
+  const { base, ledger } = ledgerPaths(projectRoot, { baseDir });
   fs.mkdirSync(base, { recursive: true });
   if (!fs.existsSync(ledger)) fs.writeFileSync(ledger, '');
 }
@@ -171,8 +179,8 @@ function sleep(ms) {
   return until;
 }
 
-function withLock(projectRoot, action, { timeoutMs = 15000 } = {}) {
-  const { base, lock } = ledgerPaths(projectRoot);
+function withLock(projectRoot, action, { timeoutMs = 15000, baseDir } = {}) {
+  const { base, lock } = ledgerPaths(projectRoot, { baseDir });
   fs.mkdirSync(base, { recursive: true });
   const started = Date.now();
   let acquired = false;
@@ -206,9 +214,9 @@ function defaultEventId(input) {
   return `manual-${crypto.randomUUID()}`;
 }
 
-export function appendEvent(projectRoot, input) {
+export function appendEvent(projectRoot, input, { baseDir } = {}) {
   return withLock(projectRoot, () => {
-    const current = readLedger(projectRoot);
+    const current = readLedger(projectRoot, { baseDir });
     const event = {
       schema_version: LEDGER_VERSION,
       event_id: input.event_id || defaultEventId(input),
@@ -231,10 +239,43 @@ export function appendEvent(projectRoot, input) {
       if (canonicalEvent(comparable(existing)) !== canonicalEvent(comparable(event))) throw Error(`event_id 冲突: ${event.event_id}`);
       return { applied: false, duplicate: true, event: existing, projection: projectEvents(current.events, event.record_id, event.record_version) };
     }
-    fs.appendFileSync(ledgerPaths(projectRoot).ledger, `${canonicalEvent(event)}\n`, 'utf8');
+    fs.appendFileSync(ledgerPaths(projectRoot, { baseDir }).ledger, `${canonicalEvent(event)}\n`, 'utf8');
     const events = [...current.events, event];
     return { applied: true, duplicate: false, event, projection: projectEvents(events, event.record_id, event.record_version) };
-  });
+  }, { baseDir });
+}
+
+/**
+ * 在「调用方已按 memory.lock→evidence.lock 持锁」的前提下落账（工单 08 复核
+ * 门禁 08-2 的内部确认通道）。不做任何加锁；校验、幂等与追加语义与 appendEvent
+ * 完全一致（event_id 幂等、observed_at 兼容比对、锁内重读）。公共路径必须继续
+ * 用 appendEvent；只有已持双锁的通道才可调用本函数，否则失去并发保护。
+ */
+export function appendEventLockedHeld(projectRoot, input, { baseDir } = {}) {
+  const { ledger } = ledgerPaths(projectRoot, { baseDir });
+  const current = readLedger(projectRoot, { baseDir });
+  const event = {
+    schema_version: LEDGER_VERSION,
+    event_id: input.event_id || defaultEventId(input),
+    record_id: String(input.record_id || input.recordId || ''),
+    record_version: String(input.record_version || input.recordVersion || ''),
+    task_id: String(input.task_id || input.taskId || `manual-${process.pid}`),
+    kind: String(input.kind || ''),
+    observed_at: input.observed_at || input.observedAt || new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
+    source: String(input.source || 'manual'),
+  };
+  if (input.quantity !== undefined) event.quantity = input.quantity;
+  if (input.projection !== undefined) event.projection = input.projection;
+  if (input.lineage !== undefined) event.lineage = input.lineage;
+  validateEvent(event);
+  const existing = current.byId.get(event.event_id);
+  if (existing) {
+    if (canonicalEvent(comparableEvent(existing)) !== canonicalEvent(comparableEvent(event))) throw Error(`event_id 冲突: ${event.event_id}`);
+    return { applied: false, duplicate: true, event: existing, projection: projectEvents(current.events, event.record_id, event.record_version) };
+  }
+  fs.appendFileSync(ledger, `${canonicalEvent(event)}\n`, 'utf8');
+  const events = [...current.events, event];
+  return { applied: true, duplicate: false, event, projection: projectEvents(events, event.record_id, event.record_version) };
 }
 
 export function projectEvents(events, recordId, recordVersion) {
@@ -263,27 +304,27 @@ export function projectEvents(events, recordId, recordVersion) {
   return { positive, negative, last_scored_at: lastScoredAt, event_count: relevant.length, lineage };
 }
 
-export function projectRecord(projectRoot, record) {
-  const ledger = readLedger(projectRoot);
+export function projectRecord(projectRoot, record, { baseDir } = {}) {
+  const ledger = readLedger(projectRoot, { baseDir });
   return { ...record, ...projectEvents(ledger.events, record.id, recordVersion(record)), record_version: recordVersion(record) };
 }
 
-export function inspectLedger(projectRoot, filters = {}) {
-  const ledger = readLedger(projectRoot);
+export function inspectLedger(projectRoot, filters = {}, { baseDir } = {}) {
+  const ledger = readLedger(projectRoot, { baseDir });
   const events = ledger.events.filter((event) => (!filters.event_id || event.event_id === filters.event_id)
     && (!filters.record_id || event.record_id === String(filters.record_id))
     && (!filters.record_version || event.record_version === filters.record_version));
-  return { schema_version: LEDGER_VERSION, path: ledgerPaths(projectRoot).ledger, count: events.length, events };
+  return { schema_version: LEDGER_VERSION, path: ledgerPaths(projectRoot, { baseDir }).ledger, count: events.length, events };
 }
 
-export function validateLedger(projectRoot) {
-  const ledger = readLedger(projectRoot);
-  return { schema_version: LEDGER_VERSION, path: ledgerPaths(projectRoot).ledger, count: ledger.events.length, valid: true };
+export function validateLedger(projectRoot, { baseDir } = {}) {
+  const ledger = readLedger(projectRoot, { baseDir });
+  return { schema_version: LEDGER_VERSION, path: ledgerPaths(projectRoot, { baseDir }).ledger, count: ledger.events.length, valid: true };
 }
 
-export function migrateLegacyScores(projectRoot, records) {
-  initializeLedger(projectRoot);
-  const ledger = readLedger(projectRoot, { required: false });
+export function migrateLegacyScores(projectRoot, records, { baseDir } = {}) {
+  initializeLedger(projectRoot, { baseDir });
+  const ledger = readLedger(projectRoot, { required: false, baseDir });
   const migrated = [];
   for (const record of records) {
     const version = recordVersion(record);
@@ -298,7 +339,7 @@ export function migrateLegacyScores(projectRoot, records) {
           kind,
           source: 'migration',
           observed_at: record.last_scored_at || record.created_at,
-        }));
+        }, { baseDir }));
       }
     }
   }

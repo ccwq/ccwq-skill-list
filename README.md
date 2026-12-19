@@ -79,7 +79,7 @@ npx -y skills add https://github.com/ccwq/ccwq-skill-list --agent claude-code --
 | `pro-grilling` | 手动逐层厘清复杂决策，在共同理解前保持只读 | [速查](#pro-grilling) · [SKILL](skills/pro-grilling/SKILL.md) |
 | `progressive-doc` | 用渐进式披露结构创建、改写或审查中文技术文章 | [速查](#progressive-doc) · [SKILL](skills/progressive-doc/SKILL.md) |
 | `prompt-refine` | 仅显式调用的提示词优化器：语义去重、分层归并、结构重构与深度文言凝练，默认保义，支持 `--l1/--l2/--l3/--l-full` 分级输出 | [速查](#prompt-refine) · [SKILL](skills/prompt-refine/SKILL.md) |
-| `psm` | 维护项目级结论记忆，支持逐问策展、评分、候选逐条入库、显式接入 `--setup`、可选派生多标签与 legacy 迁移；附自包含单文件 CLI、统一 Web 预览与离线使用手册 | [速查](#psm) · [README](skills/psm/README.md) · [手册](skills/psm/manual.html) |
+| `psm` | 维护项目结论与固定根 Wiki，支持显式接入 `--setup`、逐项收尾确认和可选标签；附单文件 CLI、Web 预览与离线手册 | [速查](#psm) · [README](skills/psm/README.md) · [手册](skills/psm/manual.html) |
 | `rd-mode` | 远程开发模式规则，统一通过 `abc` 命令操作 host 浏览器 | [速查](#rd-mode) · [README](skills/rd-mode/README.md) |
 | `reptlite` | 显式调用的轻量任务简报：周期简报、立即简报与状态查询，含耗时与子 Agent 状态 | [速查](#reptlite) · [SKILL](skills/reptlite/SKILL.md) |
 | `skill-to-prompt` | 把技能源文提炼为文言式执行提示词，删除低频分支并以 `agent-skill` 标签封装 | [速查](#skill-to-prompt) · [SKILL](skills/skill-to-prompt/SKILL.md) |
@@ -969,7 +969,7 @@ $psm --no-load <正文>
 $psm -- -x 报错
 ```
 
-Codex 用 `$` 前缀显式调用；Claude Code 用 `/` 前缀（`/psm --setup`）。自然语言请求同样生效。
+Codex 用 `$` 前缀显式调用；Claude Code 用 `/` 前缀（`/psm --setup`）。自然语言请求同样生效。Claude Code 的自动收尾保存需要 PSM 本机确认通道；插件已内置，单装提示词的配置和降级见 [PSM 安装说明](skills/psm/README.md#claude-code-收尾确认)。
 
 `/psm`（或只有空白）显示帮助，可只读检查库，不召回、不启动任务。只解析任务正文之前的开关：首个普通词起均为任务正文（`/psm 解释 --setup` 是任务）；独立 `--` 后必须有非空正文（`/psm -- -x 报错`）。未知开关、非法组合与旧暂存开关在选项位置整次报停，不执行附带任务、不写入。项目规则触发的非简单任务走同一任务路径，不因没有斜杠参数进入帮助。
 
@@ -978,7 +978,7 @@ Codex 用 `$` 前缀显式调用；Claude Code 用 `/` 前缀（`/psm --setup`�
 | 参数 | 说明 | 默认值 |
 |------|------|--------|
 | `/psm`（无参数或只有空白） | 精炼介绍能力、参数和用法；可只读检查库；缺库提示 `/psm --setup` | 不召回、不启动任务 |
-| `--setup` | 显式接入：预检、双入口安装、建库、写根规则 | 必须单用，不带正文；带其他开关或正文时整次拒绝 |
+| `--setup` | 显式接入：只读预检，确认后建库验证、补缺库内 README、写根规则；不安装其他技能、不创建 Wiki | 必须单用，不带正文；带其他开关或正文时整次拒绝 |
 | `-g` / `--grilling` | 逐问盘点新增、修订、合并、冲突和迁移候选 | 单用，不带正文 |
 | `-r` / `--rate` | 讨论本会话实际使用、有结果且尚未评分的记录 | 单用，不带正文；每条每会话最多评分一次 |
 | `-t` / `--trim` | 清理负分占优的记录；可保留、修订、设为 review/disabled 或删除 | 单用，不带正文；只处理 `positive - negative < 0` 或 `negative >= 3 && negative >= positive` |
@@ -987,11 +987,11 @@ Codex 用 `$` 前缀显式调用；Claude Code 用 `/` 前缀（`/psm --setup`�
 | `--no-load` / `--no-save` / `--no-rate` | 仅本次任务关掉自动读、自动存或自动评分 | 可叠加，必须接任务正文；`--no-load` 跳过启动库探测、缺库提示和自动 Wiki 召回，不跳过项目必读规则，收尾需要库时再查 |
 | `--no-load-session` / `--no-save-session` / `--no-rate-session` | 本次会话内持续关掉对应自动行为 | 可叠加，不带正文，持续至会话结束；任务级与会话级作用期不混用 |
 
-已停用的暂存开关：`-a` / `--stage-candidate`、`-c` / `--cache-write`（含旧组合 `-a -c`）在选项位置出现即整次报停；不转换成任务或直接写入。收尾自动暂存与 `cache apply` 落库流程本身保留，不受影响。
+已退役的暂存入口：`-a` / `--stage-candidate`、`-c` / `--cache-write`（含旧组合 `-a -c`）在选项位置出现即整次报停，不转换成任务或直接写入；CLI 的 `cache add`/`cache apply`/`cache discard`/`cache prune` 一并退役（退出 1 并给新版用法）。收尾内容与反馈走收尾预览勾选直写；旧项目遗留的 `cache.jsonl` 候选保持原状，用户点名才用 `cache list`/`cache show` 只读复核，确认走新版收尾流程。
 
 讨论量默认预计约 3 轮、复杂时可展开；以结论和具体操作授权为准，详见 [讨论轮次与结束条件](skills/psm/SKILL.md#讨论轮次与结束条件)。
 
-活动目录固定为 `.project-self-memory/`；`self-memory/` 仅能通过 `legacy` 命令只读迁移。所有命令均可附 `--project-root <path>`。不记录凭据、个人数据、易失机器状态或未经验证推断。
+活动目录按统一选址确定：已有 `.project-self-memory/` 就沿用旧库，没有旧目录才用 `.psm/`；两者并存沿用旧库。`self-memory/` 仅能通过 `legacy` 命令只读迁移。所有命令均可附 `--project-root <path>`。不记录凭据、个人数据、易失机器状态或未经验证推断。
 
 CLI 随 skill 安装，路径与当前工作目录无关：Codex 装在 `.agents/skills/psm/`，Claude Code 装在 `.claude/skills/psm/`。下面的示例用 `<skill-path>` 表示该目录。
 
@@ -1001,7 +1001,7 @@ CLI 随 skill 安装，路径与当前工作目录无关：Codex 装在 `.agents
 node <skill-path>/runtime-dist/psm-cli.js <command> [options]
 ```
 
-记忆库位置按 `--project-root` → 运行时所在项目的 `.project-self-memory/` 绑定 → 启动工作目录依次判定。skill 安装位置与项目记忆库位置互相独立：读取或维护某个项目的记忆，不需要在那个项目里再装一份 skill。
+记忆库位置按 `--project-root` → 运行时所在项目的库目录（`.psm/` 或旧库 `.project-self-memory/`）绑定 → 启动工作目录依次判定。skill 安装位置与项目记忆库位置互相独立：读取或维护某个项目的记忆，不需要在那个项目里再装一份 skill。
 
 源码入口 `scripts/memory.mjs` 是同一份实现的薄兼容层，供宿主适配器与源码调试使用。
 
@@ -1019,12 +1019,11 @@ node <skill-path>/runtime-dist/psm-cli.js catalog --by tag
 node <skill-path>/runtime-dist/psm-cli.js cache list
 node <skill-path>/runtime-dist/psm-cli.js cache show <id>
 # 以下为显式写入，先确认具体分类标准或修正内容
-node <skill-path>/runtime-dist/psm-cli.js cache apply --id <id> --decision write
 node <skill-path>/runtime-dist/psm-cli.js tags apply --plan-file taxonomy.json
 node <skill-path>/runtime-dist/psm-cli.js tags set 0001 --add component:api --remove host_scope:tenc
 ```
 
-活动目录固定为 `.project-self-memory/`；`self-memory/` 仅能通过 `legacy` 命令只读迁移。所有命令均可附 `--project-root <path>`。不记录凭据、个人数据、易失机器状态或未经验证推断。
+活动目录按统一选址确定：已有 `.project-self-memory/` 就沿用旧库，没有旧目录才用 `.psm/`；两者并存沿用旧库。`self-memory/` 仅能通过 `legacy` 命令只读迁移。所有命令均可附 `--project-root <path>`。不记录凭据、个人数据、易失机器状态或未经验证推断。
 
 <details>
 <summary>命令族</summary>
@@ -1041,13 +1040,10 @@ node <skill-path>/runtime-dist/psm-cli.js tags set 0001 --add component:api --re
 | `catalog --by tag` | 标签目录 `{name, count}[]`，只统计有效 active 记录 | 不传时保持旧分组数组；无旧分组时向 stderr 提示 `catalog --by tag` |
 | `add` / `update` / `status` / `delete` | 用文件或 stdin 传正文维护记录 | ID 永不复用 |
 | `score` / `merge` / `groups` / `legacy` / `config` | 评分、合并、兼容旧分组与迁移、自动行为配置 | 新分类推荐标签，不自动迁移 group |
-| `cache add --op <op> [--target <id>] [--content-file <f>] [--record-type <t>] [--group <g>] [--source <s>] [--evidence-json <json>]` | 追加待处理候选；`op` 为 `add`/`update`/`delete`/`+1`/`-1` | 自动流程只暂存不落库；同会话同操作幂等 |
-| `cache list` / `cache show <id>` | 列出待处理分组候选（含失效标记）/ 查看单条与目标正文快照 | 只列 `pending` |
-| `cache discard <id>` / `cache apply --id <id> --decision write\|discard [--content-file <f>]` | 丢弃单条 / 落库或丢弃单条；`--content-file` 是「改写后写入」的正文 | 候选入库的唯一入口 |
-| `cache prune [--older-than <N>d]` | 清理已处理与已失效条目 | `pending` 候选无 TTL，不自动过期 |
+| `cache list` / `cache show <id>` | 旧候选只读复核：列出 pending 分组候选（含失效标记）/ 查看单条与「原基准 vs 现状」快照 | 只读不取锁；`cache add`/`cache apply`/`cache discard`/`cache prune` 已退役 |
 | `migrate-schema` | v1 明确报告无可迁移前版；未知版本拒绝 | 当前格式为 v1 |
 | `preview` | 启动统一 Web 预览（前台长驻、本机回环、令牌保护） | 不部署任何脚本；缺库只读 |
-| `runtime install` / `runtime status` / `runtime update` | 部署、查询、升级项目运行时副本 `.project-self-memory/psm-cli.js` | 仅显式要求项目独立运行时执行 |
+| `runtime install` / `runtime status` / `runtime update` | 部署、查询、升级项目运行时副本（所选库目录下的 `psm-cli.js`） | 仅显式要求项目独立运行时执行 |
 | `viewer status` | 只读检查旧独立查看器（`viewer install`/`update` 已弃用，退出 1 且不执行） | `init` 不再部署旧查看器 |
 
 命令的 JSON 输出和退出语义见 [cli-contract.md](skills/psm/references/cli-contract.md)。新写入正文必须单行（宿主按内置 STE 表达契约改写，CLI 校验；历史多行记录保持可读），错误带 `PSM_CONTRACT` 前缀；`MemorySession` 首次召回超过 37,000 估算 token 时发非阻断提醒。规则见 [expression-contract.md](skills/psm/references/expression-contract.md) 与 [memory-format.md](skills/psm/references/memory-format.md)。
@@ -1062,7 +1058,7 @@ node <skill-path>/runtime-dist/psm-cli.js tags set 0001 --add component:api --re
 node <skill-path>/runtime-dist/psm-cli.js preview
 ```
 
-输出带 `#token=` 的本机地址；只监听 127.0.0.1；令牌只在进程与页面内存中；默认自动用系统默认浏览器打开（`--no-open` 可禁止）。写入带备份、原子替换与乐观并发，与 CLI 共用同一套锁与存储核心。暂存区可查看、编辑并入、丢弃、清理。详见 [runtime.md](skills/psm/references/runtime.md) 与 [viewer.md](skills/psm/references/viewer.md)。
+输出带 `#token=` 的本机地址；只监听 127.0.0.1；令牌只在进程与页面内存中；默认自动用系统默认浏览器打开（`--no-open` 可禁止）。写入带备份、原子替换与乐观并发，与 CLI 共用同一套锁与存储核心。查看器不再提供暂存区（spec §6.1）；旧项目遗留候选经快照 cache 节只读可见，不提供落库、丢弃或清理操作。详见 [runtime.md](skills/psm/references/runtime.md) 与 [viewer.md](skills/psm/references/viewer.md)。
 
 | 预览参数 / 环境变量 | 说明 | 默认值 |
 |------|------|--------|

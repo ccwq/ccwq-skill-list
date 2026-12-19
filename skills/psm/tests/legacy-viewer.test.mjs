@@ -94,6 +94,7 @@ test('mixed-eol sources build to a byte-stable artifact', () => {
  */
 test('script beside the store wins over the launch cwd, even with spaces', async () => {
   const spaced = fs.mkdtempSync(path.join(os.tmpdir(), 'psm spaced dir '));
+  fs.mkdirSync(path.join(spaced, '.project-self-memory'));
   runCli(spaced, 'init');
   fs.writeFileSync(memory(spaced), store('0002') + record('0001', '带空格路径'));
   fs.copyFileSync(dist, path.join(spaced, 'view-memoery.js'));
@@ -121,6 +122,7 @@ test('script beside the store wins over the launch cwd, even with spaces', async
  */
 test('legacy viewer survives the unified runtime rollout', async () => {
   const root = temp();
+  fs.mkdirSync(path.join(root, '.project-self-memory'));
   runCli(root, 'init');
   const legacy = path.join(root, '.project-self-memory', 'view-memoery.js');
   fs.copyFileSync(dist, legacy);

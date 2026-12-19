@@ -36,6 +36,7 @@ const MODULES = [
   ['ledger', 'evidence-ledger.mjs'],
   ['tags', 'memory-tags.mjs'],
   ['cache', 'memory-cache.mjs'],
+  ['dataroot', 'data-root.mjs'],
   ['server', 'viewer-server.mjs'],
   ['page', 'viewer-page.mjs'],
   ['core', 'psm-cli-core.mjs'],
@@ -48,6 +49,8 @@ const IMPORTS = {
   'evidence-ledger.mjs': ['crypto', 'fs', 'path'],
   'memory-tags.mjs': ['fs', 'path'],
   'memory-cache.mjs': ['crypto', 'fs', 'path'],
+  // 统一选址模块（工单 14）：随包运行时必须用同一份选址语义。
+  'data-root.mjs': ['fs', 'path'],
   'viewer-server.mjs': [],
   'viewer-page.mjs': [],
   // 核心实现不 import 任何模块：依赖全部由调用方注入，才能被内联打包。
@@ -118,9 +121,9 @@ function build() {
   const nodeModules = [...new Set(factories.flatMap((f) => f.nodeImports).concat(['http']))];
   const entry = `#!/usr/bin/env node
 /*
- * psm-cli.js — project-self-memory 自包含运行时（单文件产物）。
+ * psm-cli.js — psm 自包含运行时（单文件产物）。
  *
- * 由 skills/project-self-memory/scripts/build-runtime.mjs 生成。
+ * 由 skills/psm/scripts/build-runtime.mjs 生成。
  * 重新生成：node scripts/build-runtime.mjs
  * 一致性校验（不写文件）：node scripts/build-runtime.mjs --check
  *
@@ -129,11 +132,11 @@ function build() {
  *
  * 用法：
  *   node psm-cli.js <command> [options]
- *   node .project-self-memory/psm-cli.js <command> [options]
+ *   node .psm/psm-cli.js <command> [options]
  *   node psm-cli.js preview [--port N] [--no-open]
  *
- * 记忆库位置：显式 --project-root > 运行时所在项目的 .project-self-memory/
- * 绑定 > 当前工作目录。
+ * 记忆库位置（统一选址，工单 14）：显式 --project-root > 运行时所在项目的库
+ * 目录（.psm/ 或旧库 .project-self-memory/）绑定 > 当前工作目录。
  */
 'use strict';
 
@@ -149,6 +152,7 @@ const lock = lockFactory({}, ${['fs', 'path'].join(', ')});
 const ledger = ledgerFactory({}, ${['crypto', 'fs', 'path'].join(', ')});
 const tags = tagsFactory({}, fs, path);
 const cache = cacheFactory({ TYPES: store.TYPES }, crypto, fs, path);
+const dataroot = datarootFactory({}, fs, path);
 const server = serverFactory({});
 const page = pageFactory({});
 const core = coreFactory({});
@@ -167,6 +171,8 @@ core.createCli({
   release,
   bundle: true,
   selfPath: path.resolve(process.argv[1] || '.'),
+  // 统一选址（工单 14）：随包运行时注入同一份选址模块，避免副本漂移。
+  selectDataRoot: dataroot.selectDataRoot, dataRootIdentity: dataroot.dataRootIdentity,
 }).run(process.argv.slice(2));
 })().catch((error) => {
   console.error('PSM_ERROR: ' + (error && error.message ? error.message : String(error)));

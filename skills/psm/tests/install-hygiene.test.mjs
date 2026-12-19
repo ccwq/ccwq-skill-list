@@ -32,7 +32,9 @@ function runtimeEntries(root) {
       const rel = path.relative(root, full);
       if (entry.name === '.agents'
         || /\.(pid|port|stream)$/i.test(entry.name)
-        || entry.name === '.project-self-memory') found.push(rel);
+        // 两个库槽位都不得出现在安装副本里（工单 14 统一选址）。
+        || entry.name === '.project-self-memory'
+        || entry.name === '.psm') found.push(rel);
       if (entry.isDirectory() && !entry.isSymbolicLink()) visit(full);
     }
   };
@@ -55,6 +57,7 @@ test('disposable-copy installation does not pollute source or project root', () 
   const cwd = temp();
   copyTree(sourceRoot, installRoot);
   assert.equal(fs.existsSync(path.join(sourceRoot, '.project-self-memory')), false);
+  assert.equal(fs.existsSync(path.join(sourceRoot, '.psm')), false);
   const output = JSON.parse(execFileSync(process.execPath, [
     path.join(installRoot, 'scripts', 'reference-host.mjs'),
     '--project-root', projectRoot,
@@ -65,5 +68,6 @@ test('disposable-copy installation does not pollute source or project root', () 
   assert.deepEqual(runtimeEntries(validationRoot), beforeValidation);
   assert.equal(fs.existsSync(path.join(installRoot, '.agents')), false);
   assert.equal(fs.existsSync(path.join(installRoot, '.project-self-memory')), false);
+  assert.equal(fs.existsSync(path.join(installRoot, '.psm')), false);
   assert.equal(runtimeEntries(installRoot).some((entry) => path.basename(entry) === 'skills-lock.json'), false);
 });

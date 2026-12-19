@@ -46,15 +46,19 @@ test('single file runs every command without the skill directory', () => {
   assert.equal(runIn(dir, file, 'add', '--type', 'fact', '--content-file', body).trim(), '0001');
   assert.match(runIn(dir, file, 'read'), /单文件运行时可用/);
   assert.match(runIn(dir, file, 'validate'), /PSM_VALID/);
-  assert.match(runIn(dir, file, 'cache', 'add', '--op', 'add', '--record-type', 'fact', '--content-file', body, '--source', 'test'), /pending/);
+  // 工单10：cache 写子命令在单文件产物里同样退役（报停、零写入）；
+  // cache list 只读复核可用（无 cache.jsonl 时 count 0）。
+  assert.match(String(runFailIn(dir, file, 'cache', 'add', '--op', 'add', '--record-type', 'fact', '--content-file', body, '--source', 'test')), /退役/);
+  assert.match(String(runFailIn(dir, file, 'cache', 'apply', '--id', 'x', '--decision', 'write')), /退役/);
   assert.match(runIn(dir, file, 'cache', 'list'), /count/);
 
-  // 目录里除了记忆数据与本次暂存，没有源码、模块树或查看器产物。
-  const base = path.join(dir, '.project-self-memory');
+  // 目录里除了记忆数据，没有源码、模块树、查看器产物或暂存文件（写子命令已退役）。
+  const base = path.join(dir, '.psm');
+  assert.equal(fs.existsSync(path.join(dir, '.project-self-memory')), false);
   const files = fs.readdirSync(base)
     .filter((name) => fs.statSync(path.join(base, name)).isFile())
     .sort();
-  assert.deepEqual(files, ['cache.jsonl', 'config.yaml', 'evidence.jsonl', 'memory.md']);
+  assert.deepEqual(files, ['config.yaml', 'evidence.jsonl', 'memory.md']);
   assert.equal(fs.existsSync(path.join(dir, 'node_modules')), false);
   assert.equal(fs.existsSync(path.join(base, 'view-memoery.js')), false);
 });
@@ -78,29 +82,32 @@ test('single file runs under no package, CommonJS and ESM projects', () => {
     const file = path.join(dir, 'psm-cli.js');
     fs.copyFileSync(distribution, file);
     runIn(dir, file, 'init');
-    fs.writeFileSync(path.join(dir, '.project-self-memory', 'memory.md'), store('0002') + record('0001', `${item.name} 制式可用`));
+    fs.writeFileSync(path.join(dir, '.psm', 'memory.md'), store('0002') + record('0001', `${item.name} 制式可用`));
     assert.match(runIn(dir, file, 'read'), new RegExp(`${item.name} 制式可用`), `${item.name} 应可运行`);
   }
 });
 
 /**
- * Given：部署到项目 .project-self-memory/ 的运行时副本
+ * Given：项目运行时分别部署在旧库和新库目录下
  * When：从无关 cwd 启动且不带 --project-root
  * Then：操作该运行时所属项目的记忆库
  * 防回归：项目副本在别的目录启动时误读写当前目录的记忆
  */
 test('a deployed runtime binds to its own project regardless of cwd', () => {
-  const project = temp();
-  const source = path.join(project, '.project-self-memory', 'psm-cli.js');
-  fs.mkdirSync(path.dirname(source), { recursive: true });
-  fs.copyFileSync(distribution, source);
-  runIn(project, source, 'init');
-  const memory = path.join(project, '.project-self-memory', 'memory.md');
-  fs.writeFileSync(memory, store('0002') + record('0001', '绑定项目记忆'));
-
   const elsewhere = temp();
-  const out = execFileSync(process.execPath, [source, 'read'], { encoding: 'utf8', cwd: elsewhere });
-  assert.match(out, /绑定项目记忆/);
+  for (const slot of ['.project-self-memory', '.psm']) {
+    const project = temp();
+    const source = path.join(project, slot, 'psm-cli.js');
+    fs.mkdirSync(path.dirname(source), { recursive: true });
+    fs.copyFileSync(distribution, source);
+    runIn(project, source, 'init');
+    const memory = path.join(project, slot, 'memory.md');
+    fs.writeFileSync(memory, store('0002') + record('0001', '绑定项目记忆'));
+
+    const out = execFileSync(process.execPath, [source, 'read'], { encoding: 'utf8', cwd: elsewhere });
+    assert.match(out, /绑定项目记忆/, slot);
+  }
+  assert.deepEqual(fs.readdirSync(elsewhere), []);
 });
 
 /**
@@ -118,7 +125,7 @@ test('an explicit project root overrides the runtime binding', () => {
 
   const explicit = temp();
   runIn(bound, boundFile, 'init', '--project-root', explicit);
-  fs.writeFileSync(path.join(explicit, '.project-self-memory', 'memory.md'), store('0002') + record('0001', '显式项目记忆'));
+  fs.writeFileSync(path.join(explicit, '.psm', 'memory.md'), store('0002') + record('0001', '显式项目记忆'));
   fs.writeFileSync(path.join(bound, '.project-self-memory', 'memory.md'), store('0002') + record('0001', '绑定项目记忆'));
 
   const out = execFileSync(process.execPath, [boundFile, 'read', '--project-root', explicit], { encoding: 'utf8' });
@@ -142,7 +149,7 @@ test('paths with spaces and Chinese characters are handled', () => {
   fs.writeFileSync(body, '空格与中文路径可用');
   assert.equal(runIn(dir, file, 'add', '--type', 'fact', '--content-file', body).trim(), '0001');
   assert.match(runIn(dir, file, 'read'), /空格与中文路径可用/);
-  assert.ok(fs.existsSync(path.join(dir, '.project-self-memory', 'memory.md')));
+  assert.ok(fs.existsSync(path.join(dir, '.psm', 'memory.md')));
 });
 
 /**
@@ -159,7 +166,7 @@ test('a symlinked runtime does not pretend to be a project copy', () => {
 
   const elsewhere = temp();
   runIn(elsewhere, link, 'init');
-  assert.ok(fs.existsSync(path.join(elsewhere, '.project-self-memory', 'memory.md')));
+  assert.ok(fs.existsSync(path.join(elsewhere, '.psm', 'memory.md')));
   assert.equal(fs.existsSync(path.join(project, '.project-self-memory', 'memory.md')), false);
 });
 
@@ -219,13 +226,13 @@ test('preview on a missing store stays read-only and never initialises', async (
 /**
  * Given：preview 与 CLI 同时指向同一个记忆库
  * When：CLI 先写入一条记录，再用 preview 之前取到的 store_revision 提交编辑
- * Then：preview 返回 409 冲突，磁盘保留 CLI 的写入结果
- * 防回归：统一入口引入第二套并发语义，两个写入方互相覆盖
+ * Then：preview 返回 409 冲突，磁盘保留 CLI 的写入结果；旧槽出现后即使用最新版本也拒写
+ * 防回归：两个写入方互相覆盖，或查看器在库选址变化后继续写已不再使用的库
  */
 test('preview and CLI share one store and one concurrency contract', async () => {
   const { dir, file } = isolatedRuntime();
   runIn(dir, file, 'init');
-  fs.writeFileSync(path.join(dir, '.project-self-memory', 'memory.md'), store('0002') + record('0001', '原文'));
+  fs.writeFileSync(path.join(dir, '.psm', 'memory.md'), store('0002') + record('0001', '原文'));
 
   const child = spawn(process.execPath, [file, 'preview', '--no-open'], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
   const url = await new Promise((resolve, reject) => {
@@ -257,9 +264,22 @@ test('preview and CLI share one store and one concurrency contract', async () =>
       body: JSON.stringify({ store_revision: revision, content: 'preview 覆盖', type: 'fact', status: 'active' }),
     });
     assert.equal(stale.status, 409);
-    const onDisk = fs.readFileSync(path.join(dir, '.project-self-memory', 'memory.md'), 'utf8');
+    const onDisk = fs.readFileSync(path.join(dir, '.psm', 'memory.md'), 'utf8');
     assert.match(onDisk, /CLI 写入的结论/);
     assert.doesNotMatch(onDisk, /preview 覆盖/);
+
+    // 旧槽出现后，当前库身份变化；即使用最新正文版本也不能写原来的新库。
+    const latest = await fetch(`${base}/api/snapshot`, { headers: { Authorization: `Bearer ${token}` } }).then((r) => r.json());
+    const legacy = path.join(dir, '.project-self-memory');
+    fs.mkdirSync(legacy);
+    const drift = await fetch(`${base}/api/records/0001`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ store_revision: latest.store_revision, content: '目录漂移后的编辑', type: 'fact', status: 'active' }),
+    });
+    assert.equal(drift.status, 409);
+    assert.deepEqual(fs.readdirSync(legacy), []);
+    assert.equal(fs.readFileSync(path.join(dir, '.psm', 'memory.md'), 'utf8'), onDisk);
   } finally { child.kill(); }
 });
 

@@ -68,8 +68,10 @@ export function deriveTags(record, taxonomy = normaliseTaxonomy()) {
   return [...selected].sort((a, b) => (order.get(a) ?? 1000000) - (order.get(b) ?? 1000000) || a.localeCompare(b, 'en'));
 }
 
-export function loadTagTaxonomy(projectRoot) {
-  const file = path.join(projectRoot, '.project-self-memory', 'tags.json');
+export function loadTagTaxonomy(projectRoot, { baseDir } = {}) {
+  // 统一选址（spec §2.1 / 工单 14）：标签文件跟随选定库目录；缺省维持旧目录。
+  const base = baseDir ? baseDir : path.join(projectRoot, '.project-self-memory');
+  const file = path.join(base, 'tags.json');
   try {
     const stat = fs.statSync(file);
     if (stat.size > 1024 * 1024) throw Error('tags.json 超过 1 MiB');

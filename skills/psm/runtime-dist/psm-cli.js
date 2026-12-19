@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /*
- * psm-cli.js — project-self-memory 自包含运行时（单文件产物）。
+ * psm-cli.js — psm 自包含运行时（单文件产物）。
  *
- * 由 skills/project-self-memory/scripts/build-runtime.mjs 生成。
+ * 由 skills/psm/scripts/build-runtime.mjs 生成。
  * 重新生成：node scripts/build-runtime.mjs
  * 一致性校验（不写文件）：node scripts/build-runtime.mjs --check
  *
@@ -11,11 +11,11 @@
  *
  * 用法：
  *   node psm-cli.js <command> [options]
- *   node .project-self-memory/psm-cli.js <command> [options]
+ *   node .psm/psm-cli.js <command> [options]
  *   node psm-cli.js preview [--port N] [--no-open]
  *
- * 记忆库位置：显式 --project-root > 运行时所在项目的 .project-self-memory/
- * 绑定 > 当前工作目录。
+ * 记忆库位置（统一选址，工单 14）：显式 --project-root > 运行时所在项目的库
+ * 目录（.psm/ 或旧库 .project-self-memory/）绑定 > 当前工作目录。
  */
 'use strict';
 
@@ -236,9 +236,11 @@ const lockFactory = (deps, fs, path) => {
 const MEMORY_LOCK_FILE = 'memory.lock';
 const EVIDENCE_LOCK_FILE = 'evidence.lock';
 
-function memoryPaths(projectRoot) {
+function memoryPaths(projectRoot, { baseDir } = {}) {
   const root = path.resolve(projectRoot || process.cwd());
-  const base = path.join(root, '.project-self-memory');
+  // 统一选址（spec §2.1 / 工单 14）：调用方传入选定库目录时锁与备份落在同一库；
+  // 缺省维持旧目录形态，独立调用方行为不变。
+  const base = baseDir ? path.resolve(baseDir) : path.join(root, '.project-self-memory');
   return {
     root,
     base,
@@ -310,8 +312,8 @@ function tryAcquireLock(lockFile) {
  * Acquire memory.lock then evidence.lock (the only legal order). Returns null
  * when either is busy; any lock already taken is released before returning.
  */
-function tryAcquireStoreLocks(projectRoot) {
-  const { lock, evidenceLock } = memoryPaths(projectRoot);
+function tryAcquireStoreLocks(projectRoot, { baseDir } = {}) {
+  const { lock, evidenceLock } = memoryPaths(projectRoot, { baseDir });
   const memory = tryAcquireLock(lock);
   if (!memory) return null;
   const evidence = tryAcquireLock(evidenceLock);
@@ -321,7 +323,7 @@ function tryAcquireStoreLocks(projectRoot) {
 
 /** Blocking variant of tryAcquireStoreLocks for CLI paths. */
 function acquireStoreLocksSync(projectRoot, options = {}) {
-  const { lock, evidenceLock } = memoryPaths(projectRoot);
+  const { lock, evidenceLock } = memoryPaths(projectRoot, options);
   const memory = acquireLockSync(lock, options);
   try {
     const evidence = acquireLockSync(evidenceLock, options);
@@ -330,18 +332,18 @@ function acquireStoreLocksSync(projectRoot, options = {}) {
 }
 
 function acquireMemoryLockSync(projectRoot, options = {}) {
-  const { lock } = memoryPaths(projectRoot);
+  const { lock } = memoryPaths(projectRoot, options);
   return acquireLockSync(lock, options);
 }
 
-function tryAcquireMemoryLock(projectRoot) {
-  const { lock } = memoryPaths(projectRoot);
+function tryAcquireMemoryLock(projectRoot, options = {}) {
+  const { lock } = memoryPaths(projectRoot, options);
   return tryAcquireLock(lock);
 }
 
 /** Raw-bytes backup before a durable replacement. Failure must abort the write. */
-function backupMemoryFile(projectRoot, bytes) {
-  const { memory, backups } = memoryPaths(projectRoot);
+function backupMemoryFile(projectRoot, bytes, { baseDir } = {}) {
+  const { memory, backups } = memoryPaths(projectRoot, { baseDir });
   fs.mkdirSync(backups, { recursive: true });
   const stamp = new Date().toISOString().replace(/[-:T]/g, '').replace(/\..*$/, '');
   const name = `memory-${stamp}-${process.pid}-${Math.random().toString(36).slice(2, 8)}.md`;
@@ -415,9 +417,11 @@ const RECORD_ID_RE = /^(?:\d{4}|[1-9]\d{4,})$/;
 const VERSION_RE = /^[a-f0-9]{64}$/;
 const TIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 
-function ledgerPaths(projectRoot) {
+function ledgerPaths(projectRoot, { baseDir } = {}) {
   const root = path.resolve(projectRoot || process.cwd());
-  const base = path.join(root, '.project-self-memory');
+  // 统一选址（spec §2.1 / 工单 14）：调用方传入选定库目录时账本与账本锁落在
+  // 同一库；缺省维持旧目录形态，独立调用方行为不变。
+  const base = baseDir ? path.resolve(baseDir) : path.join(root, '.project-self-memory');
   return { root, base, ledger: path.join(base, LEDGER_FILE), lock: path.join(base, LOCK_FILE) };
 }
 
@@ -443,6 +447,12 @@ function isPlainObject(value) {
 
 function canonicalEvent(event) {
   return JSON.stringify(event);
+}
+
+/** 比对用规范化：observed_at 由宿主生成时省略即补默认，不得把重试变成假冲突（见 appendEvent）。 */
+function comparableEvent(event) {
+  const { observed_at, ...rest } = event;
+  return rest;
 }
 
 function validateProjection(value) {
@@ -523,8 +533,8 @@ function parseLedger(text) {
   return { events, byId, errors };
 }
 
-function readLedger(projectRoot, { required = true } = {}) {
-  const file = ledgerPaths(projectRoot).ledger;
+function readLedger(projectRoot, { required = true, baseDir } = {}) {
+  const file = ledgerPaths(projectRoot, { baseDir }).ledger;
   if (!fs.existsSync(file)) {
     if (required) throw Error('缺少 evidence ledger；先运行 init 或 evidence migrate');
     return { events: [], byId: new Map(), errors: [], missing: true };
@@ -532,8 +542,8 @@ function readLedger(projectRoot, { required = true } = {}) {
   return { ...parseLedger(fs.readFileSync(file, 'utf8')), missing: false };
 }
 
-function initializeLedger(projectRoot) {
-  const { base, ledger } = ledgerPaths(projectRoot);
+function initializeLedger(projectRoot, { baseDir } = {}) {
+  const { base, ledger } = ledgerPaths(projectRoot, { baseDir });
   fs.mkdirSync(base, { recursive: true });
   if (!fs.existsSync(ledger)) fs.writeFileSync(ledger, '');
 }
@@ -545,8 +555,8 @@ function sleep(ms) {
   return until;
 }
 
-function withLock(projectRoot, action, { timeoutMs = 15000 } = {}) {
-  const { base, lock } = ledgerPaths(projectRoot);
+function withLock(projectRoot, action, { timeoutMs = 15000, baseDir } = {}) {
+  const { base, lock } = ledgerPaths(projectRoot, { baseDir });
   fs.mkdirSync(base, { recursive: true });
   const started = Date.now();
   let acquired = false;
@@ -580,9 +590,9 @@ function defaultEventId(input) {
   return `manual-${crypto.randomUUID()}`;
 }
 
-function appendEvent(projectRoot, input) {
+function appendEvent(projectRoot, input, { baseDir } = {}) {
   return withLock(projectRoot, () => {
-    const current = readLedger(projectRoot);
+    const current = readLedger(projectRoot, { baseDir });
     const event = {
       schema_version: LEDGER_VERSION,
       event_id: input.event_id || defaultEventId(input),
@@ -605,10 +615,43 @@ function appendEvent(projectRoot, input) {
       if (canonicalEvent(comparable(existing)) !== canonicalEvent(comparable(event))) throw Error(`event_id 冲突: ${event.event_id}`);
       return { applied: false, duplicate: true, event: existing, projection: projectEvents(current.events, event.record_id, event.record_version) };
     }
-    fs.appendFileSync(ledgerPaths(projectRoot).ledger, `${canonicalEvent(event)}\n`, 'utf8');
+    fs.appendFileSync(ledgerPaths(projectRoot, { baseDir }).ledger, `${canonicalEvent(event)}\n`, 'utf8');
     const events = [...current.events, event];
     return { applied: true, duplicate: false, event, projection: projectEvents(events, event.record_id, event.record_version) };
-  });
+  }, { baseDir });
+}
+
+/**
+ * 在「调用方已按 memory.lock→evidence.lock 持锁」的前提下落账（工单 08 复核
+ * 门禁 08-2 的内部确认通道）。不做任何加锁；校验、幂等与追加语义与 appendEvent
+ * 完全一致（event_id 幂等、observed_at 兼容比对、锁内重读）。公共路径必须继续
+ * 用 appendEvent；只有已持双锁的通道才可调用本函数，否则失去并发保护。
+ */
+function appendEventLockedHeld(projectRoot, input, { baseDir } = {}) {
+  const { ledger } = ledgerPaths(projectRoot, { baseDir });
+  const current = readLedger(projectRoot, { baseDir });
+  const event = {
+    schema_version: LEDGER_VERSION,
+    event_id: input.event_id || defaultEventId(input),
+    record_id: String(input.record_id || input.recordId || ''),
+    record_version: String(input.record_version || input.recordVersion || ''),
+    task_id: String(input.task_id || input.taskId || `manual-${process.pid}`),
+    kind: String(input.kind || ''),
+    observed_at: input.observed_at || input.observedAt || new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
+    source: String(input.source || 'manual'),
+  };
+  if (input.quantity !== undefined) event.quantity = input.quantity;
+  if (input.projection !== undefined) event.projection = input.projection;
+  if (input.lineage !== undefined) event.lineage = input.lineage;
+  validateEvent(event);
+  const existing = current.byId.get(event.event_id);
+  if (existing) {
+    if (canonicalEvent(comparableEvent(existing)) !== canonicalEvent(comparableEvent(event))) throw Error(`event_id 冲突: ${event.event_id}`);
+    return { applied: false, duplicate: true, event: existing, projection: projectEvents(current.events, event.record_id, event.record_version) };
+  }
+  fs.appendFileSync(ledger, `${canonicalEvent(event)}\n`, 'utf8');
+  const events = [...current.events, event];
+  return { applied: true, duplicate: false, event, projection: projectEvents(events, event.record_id, event.record_version) };
 }
 
 function projectEvents(events, recordId, recordVersion) {
@@ -637,27 +680,27 @@ function projectEvents(events, recordId, recordVersion) {
   return { positive, negative, last_scored_at: lastScoredAt, event_count: relevant.length, lineage };
 }
 
-function projectRecord(projectRoot, record) {
-  const ledger = readLedger(projectRoot);
+function projectRecord(projectRoot, record, { baseDir } = {}) {
+  const ledger = readLedger(projectRoot, { baseDir });
   return { ...record, ...projectEvents(ledger.events, record.id, recordVersion(record)), record_version: recordVersion(record) };
 }
 
-function inspectLedger(projectRoot, filters = {}) {
-  const ledger = readLedger(projectRoot);
+function inspectLedger(projectRoot, filters = {}, { baseDir } = {}) {
+  const ledger = readLedger(projectRoot, { baseDir });
   const events = ledger.events.filter((event) => (!filters.event_id || event.event_id === filters.event_id)
     && (!filters.record_id || event.record_id === String(filters.record_id))
     && (!filters.record_version || event.record_version === filters.record_version));
-  return { schema_version: LEDGER_VERSION, path: ledgerPaths(projectRoot).ledger, count: events.length, events };
+  return { schema_version: LEDGER_VERSION, path: ledgerPaths(projectRoot, { baseDir }).ledger, count: events.length, events };
 }
 
-function validateLedger(projectRoot) {
-  const ledger = readLedger(projectRoot);
-  return { schema_version: LEDGER_VERSION, path: ledgerPaths(projectRoot).ledger, count: ledger.events.length, valid: true };
+function validateLedger(projectRoot, { baseDir } = {}) {
+  const ledger = readLedger(projectRoot, { baseDir });
+  return { schema_version: LEDGER_VERSION, path: ledgerPaths(projectRoot, { baseDir }).ledger, count: ledger.events.length, valid: true };
 }
 
-function migrateLegacyScores(projectRoot, records) {
-  initializeLedger(projectRoot);
-  const ledger = readLedger(projectRoot, { required: false });
+function migrateLegacyScores(projectRoot, records, { baseDir } = {}) {
+  initializeLedger(projectRoot, { baseDir });
+  const ledger = readLedger(projectRoot, { required: false, baseDir });
   const migrated = [];
   for (const record of records) {
     const version = recordVersion(record);
@@ -672,14 +715,14 @@ function migrateLegacyScores(projectRoot, records) {
           kind,
           source: 'migration',
           observed_at: record.last_scored_at || record.created_at,
-        }));
+        }, { baseDir }));
       }
     }
   }
   return { migrated: migrated.filter((item) => item.applied).length, duplicates: migrated.filter((item) => item.duplicate).length };
 }
 
-  return { LEDGER_VERSION, LEDGER_FILE, LOCK_FILE, EVENT_KINDS, EVENT_SOURCES, ledgerPaths, recordVersion, parseLedger, readLedger, initializeLedger, appendEvent, projectEvents, projectRecord, inspectLedger, validateLedger, migrateLegacyScores };
+  return { LEDGER_VERSION, LEDGER_FILE, LOCK_FILE, EVENT_KINDS, EVENT_SOURCES, ledgerPaths, recordVersion, parseLedger, readLedger, initializeLedger, appendEvent, appendEventLockedHeld, projectEvents, projectRecord, inspectLedger, validateLedger, migrateLegacyScores };
 };
 
 const tagsFactory = (deps, fs, path) => {
@@ -752,8 +795,10 @@ function deriveTags(record, taxonomy = normaliseTaxonomy()) {
   return [...selected].sort((a, b) => (order.get(a) ?? 1000000) - (order.get(b) ?? 1000000) || a.localeCompare(b, 'en'));
 }
 
-function loadTagTaxonomy(projectRoot) {
-  const file = path.join(projectRoot, '.project-self-memory', 'tags.json');
+function loadTagTaxonomy(projectRoot, { baseDir } = {}) {
+  // 统一选址（spec §2.1 / 工单 14）：标签文件跟随选定库目录；缺省维持旧目录。
+  const base = baseDir ? baseDir : path.join(projectRoot, '.project-self-memory');
+  const file = path.join(base, 'tags.json');
   try {
     const stat = fs.statSync(file);
     if (stat.size > 1024 * 1024) throw Error('tags.json 超过 1 MiB');
@@ -831,9 +876,11 @@ const PENDING_WARNING_THRESHOLD = 20;
 /** Ledger kinds an automatic flow can originate; they keep source=automatic. */
 const AUTOMATIC_EVIDENCE_KINDS = new Set(['applied_success', 'applied_failure', 'still_valid']);
 
-function cachePaths(projectRoot) {
+function cachePaths(projectRoot, { baseDir } = {}) {
   const root = path.resolve(projectRoot || process.cwd());
-  const base = path.join(root, '.project-self-memory');
+  // 统一选址（spec §2.1 / 工单 14）：调用方传入选定库目录时 cache 与其锁落在
+  // 同一库；缺省维持旧目录形态，独立调用方行为不变。
+  const base = baseDir ? path.resolve(baseDir) : path.join(root, '.project-self-memory');
   return { root, base, file: path.join(base, CACHE_FILE), lock: path.join(base, CACHE_LOCK_FILE) };
 }
 
@@ -964,8 +1011,8 @@ function parseCache(text) {
   return entries;
 }
 
-function readCache(projectRoot) {
-  const { file } = cachePaths(projectRoot);
+function readCache(projectRoot, { baseDir } = {}) {
+  const { file } = cachePaths(projectRoot, { baseDir });
   if (!fs.existsSync(file)) return [];
   return parseCache(fs.readFileSync(file, 'utf8'));
 }
@@ -975,8 +1022,8 @@ function serialiseCache(entries) {
 }
 
 /** Rewrite the cache file atomically. The caller holds cache.lock. */
-function writeCache(projectRoot, entries) {
-  const { file, base } = cachePaths(projectRoot);
+function writeCache(projectRoot, entries, { baseDir } = {}) {
+  const { file, base } = cachePaths(projectRoot, { baseDir });
   fs.mkdirSync(base, { recursive: true });
   const bytes = Buffer.from(serialiseCache(entries), 'utf8');
   const temp = `${file}.psm-${process.pid}-${Date.now()}.tmp`;
@@ -1044,6 +1091,192 @@ function groupEntries(entries) {
   return { CACHE_FILE, CACHE_LOCK_FILE, CACHE_VERSION, CACHE_OPS, PENDING_WARNING_THRESHOLD, AUTOMATIC_EVIDENCE_KINDS, cachePaths, cacheEventId, payloadFingerprint, normaliseEvidence, normalisePayload, normaliseEntry, parseCache, readCache, writeCache, deriveStale, groupEntries };
 };
 
+const datarootFactory = (deps, fs, path) => {
+// data-root.mjs — PSM 项目数据目录统一选址模块（工单 14 第一切片，未接线）。
+//
+// 规格 §2.1：项目内已有 .project-self-memory/ 就继续用旧槽位；没有旧目录才选
+// .psm/（仅显式接入时创建）。两者并存时明示所用旧路径与未使用的新路径，不合并。
+// 旧路径不可读取、不可安全使用、半初始化或损坏时，只诊断说明原因，不静默回退
+// 到 .psm/——两名槽位的路径安全检查不因优先级被绕过。
+//
+// 本模块只做选址与只读诊断，不做任何写入。调用层负责把「选址/诊断」与「实际
+// 写入、审批绑定、锁」区分开：写入前须复核所选目录及文件状态，预览后选址变化
+// 则拒绝受影响写入并重新预览。
+
+
+
+const LEGACY_SLOT = '.project-self-memory';
+const NEW_SLOT = '.psm';
+
+/**
+ * 判断目录形态（不跟随符号链接，拒绝把链接、非常规目录当成库目录）。
+ * 返回 'dir' | 'symlink' | 'missing' | 'unusable'。
+ */
+function classifySlot(dir) {
+  try {
+    const st = fs.lstatSync(dir);
+    if (st.isSymbolicLink()) return 'symlink';
+    if (st.isDirectory()) return 'dir';
+    return 'unusable';
+  } catch (error) {
+    if (error.code === 'ENOENT') return 'missing';
+    return 'unusable'; // 权限等探测异常按不可用处理
+  }
+}
+
+/**
+ * 只读盘点一个槽位目录的内容：普通文件 / 子目录 / 其他（链接、设备等非常规项）。
+ * 探测失败（如权限不足）时返回 { error, entries: [] }，不抛出。
+ */
+function inventorySlot(dir) {
+  const inv = { files: [], dirs: [], others: [], error: null };
+  let entries;
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch (error) {
+    inv.error = `${error.code ?? 'EUNKNOWN'}: ${error.message}`;
+    return inv;
+  }
+  for (const e of entries) {
+    try {
+      if (e.isSymbolicLink()) inv.others.push(e.name);
+      else if (e.isFile()) inv.files.push(e.name);
+      else if (e.isDirectory()) inv.dirs.push(e.name);
+      else inv.others.push(e.name);
+    } catch { /* 单项类型探测失败归入 others */ }
+  }
+  return inv;
+}
+
+/**
+ * 判断旧库是否处于「半初始化」：目录存在且非空，但核心文件不全。
+ * 核心文件按现行 CLI 的最小集：memory.md / config.yaml / evidence.jsonl。
+ * 只读判定，不写任何文件。
+ */
+function legacyCoreCompleteness(dir) {
+  const required = ['memory.md', 'config.yaml', 'evidence.jsonl'];
+  const missing = required.filter((f) => {
+    try {
+      const st = fs.statSync(path.join(dir, f));
+      return !st.isFile();
+    } catch {
+      return true;
+    }
+  });
+  return { complete: missing.length === 0, missing };
+}
+
+/**
+ * 统一选址：有旧库用旧库，无旧库才选 .psm。
+ *
+ * @param {string} projectRoot 项目根（调用方给定的项目目录）
+ * @returns 选址结果对象：
+ *   - slot: 'legacy' | 'new'   实际选中的槽位
+ *   - dir:  绝对路径            所选数据目录（可能尚不存在，创建由调用层把关）
+ *   - coexistence: 并存报告（仅旧槽位被选中且新槽位也存在时非 null）
+ *   - diagnostics: 槽位诊断数组（旧路径异常时必须非空，说明原因与处理范围）
+ *
+ * 本函数零写入：只读探测，从不创建、修改或删除任何路径。
+ */
+function selectDataRoot(projectRoot) {
+  const root = path.resolve(projectRoot || process.cwd());
+  const legacyDir = path.join(root, LEGACY_SLOT);
+  const newDir = path.join(root, NEW_SLOT);
+  const diagnostics = [];
+
+  const legacyKind = classifySlot(legacyDir);
+  const newKind = classifySlot(newDir);
+
+  // 1) 旧槽位是普通目录 → 沿用旧目录（用户确认口径 §2.1：已有旧目录就沿用）。
+  //    空是所选库的缺库状态，归 §2 状态表处理，不是改选 .psm 的理由；
+  //    半初始化只诊断；两者都在 diagnostics 里如实报告。
+  if (legacyKind === 'dir') {
+    const inv = inventorySlot(legacyDir);
+    const empty = inv.files.length === 0 && inv.dirs.length === 0 && inv.others.length === 0 && !inv.error;
+    if (inv.error) {
+      // 目录可分类但内容不可读：按 §2.1 诊断说明，不回退、不切 .psm。
+      diagnostics.push({
+        slot: 'legacy', dir: legacyDir, severity: 'unusable',
+        issue: `旧库目录不可读取（${inv.error}）`,
+        handling: '按 §2.2 停用记忆、只读诊断；不静默切换到 .psm。',
+      });
+    } else if (empty) {
+      // 空旧目录：槽位仍选旧路径；缺库判定交给调用层的 libraryState（§2 状态表）。
+      diagnostics.push({
+        slot: 'legacy', dir: legacyDir, severity: 'info',
+        issue: '旧库目录存在但完全为空',
+        handling: '按 §2 缺库处理（提示接入）；目录已存在即沿用，不改选 .psm。',
+      });
+    } else {
+      const core = legacyCoreCompleteness(legacyDir);
+      if (!core.complete) {
+        diagnostics.push({
+          slot: 'legacy', dir: legacyDir, severity: 'half-initialized',
+          issue: `旧库非空但核心文件不全（缺 ${core.missing.join('、')}）`,
+          handling: '按 §2.2 半初始化处理：停用记忆、只读诊断；仅 --setup 符合续建条件时补缺，不静默切换到 .psm。',
+        });
+      }
+    }
+
+    const coexistence = newKind === 'dir' ? reportCoexistence(root, newDir) : null;
+    return {
+      slot: 'legacy', dir: legacyDir,
+      diagnostics,
+      coexistence,
+    };
+  }
+
+  // 2) 旧槽位是符号链接或非常规文件 → 不可安全使用，只诊断不回退。
+  //    选中槽位仍固定为旧路径（不切 .psm），供调用层固定诊断、审批与锁目标。
+  if (legacyKind === 'symlink' || legacyKind === 'unusable') {
+    diagnostics.push({
+      slot: 'legacy', dir: legacyDir, severity: 'unusable',
+      issue: legacyKind === 'symlink'
+        ? '旧库路径是符号链接，不是普通目录，不能安全当库目录使用'
+        : '旧库路径存在但不是普通目录',
+      handling: '按 §2.2 停用记忆、只读诊断；不静默切换到 .psm。',
+    });
+    return { slot: 'legacy', dir: legacyDir, diagnostics, coexistence: newKind === 'dir' ? reportCoexistence(root, newDir) : null };
+  }
+
+  // 3) 旧槽位不存在才选新槽；新槽异常同样不能读取或写入。
+  if (newKind !== 'dir' && newKind !== 'missing') {
+    diagnostics.push({ slot: 'new', dir: newDir, severity: 'unusable', issue: '新库路径不可安全使用或不是普通目录' });
+  }
+  return { slot: 'new', slotReason: 'legacy-missing', dir: newDir, diagnostics, coexistence: null };
+}
+
+/** 确认绑定：同名目录被换掉不能复用旧授权；缺库绑定实际父目录。 */
+function dataRootIdentity(projectRoot) {
+  const { dir } = selectDataRoot(projectRoot);
+  try {
+    const stat = fs.lstatSync(dir, { bigint: true });
+    if (!stat.isDirectory()) return null;
+    return JSON.stringify([dir, fs.realpathSync(dir), String(stat.dev), String(stat.ino)]);
+  } catch (error) {
+    if (error.code !== 'ENOENT') return null;
+    try {
+      const parent = path.dirname(dir);
+      const stat = fs.statSync(parent, { bigint: true });
+      return JSON.stringify([dir, path.join(fs.realpathSync(parent), path.basename(dir)), String(stat.dev), String(stat.ino), 'missing']);
+    } catch { return null; }
+  }
+}
+
+/**
+ * 并存报告对象：明示所用旧路径与未使用的新路径，不合并、不搬动、不删除。
+ */
+function reportCoexistence(root, newDir) {
+  return {
+    used: path.join(root, LEGACY_SLOT),
+    unused: newDir,
+    note: '两库并存：继续使用旧库，不动 .psm/。不合并、不搬动、不删除数据。',
+  };
+}
+
+  return { LEGACY_SLOT, NEW_SLOT, selectDataRoot, dataRootIdentity };
+};
+
 const serverFactory = (deps) => {
 /**
  * HTTP service factory for the compact memory viewer.
@@ -1056,9 +1289,9 @@ const serverFactory = (deps) => {
  *   GET  /                    the compact page (no record data embedded)
  *   GET  /api/snapshot        full state snapshot + diagnostics + cache section
  *   PATCH /api/records/:id    restricted single-record update
- *   POST /api/cache/:id/apply     land one pending cache candidate into the store
- *   POST /api/cache/:id/discard   mark one pending candidate discarded (cache-only)
- *   POST /api/cache/prune         drop processed/stale candidates (cache-only)
+ *   POST /api/cache/:id/apply     (retired, 410) staging writes removed in ticket 10
+ *   POST /api/cache/:id/discard   (retired, 410) staging writes removed in ticket 10
+ *   POST /api/cache/prune         (retired, 410) staging writes removed in ticket 10
  *
  * Security contract: loopback only, Host allowlist, bearer token for every
  * /api call (reads included), Origin check on writes, conservative whole-store
@@ -1069,8 +1302,12 @@ function createViewerServer(deps) {
   const { fs, path, crypto, http, store, lock, ledger, tags, cache } = deps;
   const { projectRoot, token, pageHtml } = deps;
 
-  const paths = lock.memoryPaths(projectRoot);
-  const cacheFile = cache ? cache.cachePaths(projectRoot) : null;
+  // 统一选址（工单 14）：调用方传入所选库目录时，记忆、账本、缓存、标签与
+  // 锁都在同一库；缺省维持旧目录形态。
+  const baseDir = deps.baseDir || null;
+  const baseOpt = baseDir ? { baseDir } : {};
+  const paths = lock.memoryPaths(projectRoot, baseOpt);
+  const cacheFile = cache ? cache.cachePaths(projectRoot, baseOpt) : null;
   const MAX_BODY = 256 * 1024;
   const ALLOWED_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
   const SCORE_KINDS = new Set([
@@ -1104,7 +1341,7 @@ function createViewerServer(deps) {
   function buildSnapshot() {
     const diagnostics = [];
     // 标签只是只读旁路元数据：每次快照重载，不能影响存储版本或保存权限。
-    const tagState = tags.loadTagTaxonomy(projectRoot);
+    const tagState = tags.loadTagTaxonomy(projectRoot, baseOpt);
     diagnostics.push(...tagState.diagnostics);
     let model = null;
     let ledgerEvents = [];
@@ -1119,7 +1356,7 @@ function createViewerServer(deps) {
       }
     }
     try {
-      ledgerEvents = ledger.readLedger(paths.root, { required: false }).events;
+      ledgerEvents = ledger.readLedger(paths.root, { required: false, ...baseOpt }).events;
     } catch (error) {
       diagnostics.push({ kind: 'evidence', message: error.message, impact: 'fatal' });
     }
@@ -1169,46 +1406,14 @@ function createViewerServer(deps) {
   }
 
   /**
-   * 快照 cache 节（冻结 schema，工单 02-A）：pending 条目经读时失效派生后按
-   * 既有 groupEntries 规则分组，每组附目标记录现状 current。cache 文件缺失
-   * 视为空；store 不可读时 versions 传 null，stale 全部为 null（未知不猜）。
-   * cache 模块缺失或 cache.jsonl 损坏时降级为空节并记诊断，不阻断整个快照。
+   * 快照 cache 节恒空（工单10 合入阻断1，spec §6.5）：「用户点名才只读复核旧
+   * 候选」是默认口径——查看器页面每次加载都会请求 snapshot，若快照读取旧候选
+   * 就等于未经点名的复核。因此这里不读 cache.jsonl、不呈现任何候选；点名复核
+   * 走显式 CLI `cache list` / `cache show`。cache 节保留恒空形状，页面契约不变。
    */
   function buildCacheSection(model, diagnostics) {
-    if (!cache) return { count: 0, groups: [] };
-    let scoped = [];
-    try {
-      scoped = cache.readCache(projectRoot).filter((entry) => entry.status === 'pending');
-    } catch (error) {
-      diagnostics.push({ kind: 'cache', message: error.message, impact: 'warning' });
-      return { count: 0, groups: [] };
-    }
-    // 版本对照用快照已解析的记忆库模型；store 不可读（model=null）时传 null，
-    // deriveStale 全部 stale:null，不猜。
-    const versions = model ? new Map(model.records.map((record) => [record.id, ledger.recordVersion(record)])) : null;
-    const derived = cache.deriveStale(scoped, versions);
-    const groups = cache.groupEntries(derived).map((group) => ({
-      ...group,
-      // 对齐 CLI cacheList（memory.mjs cacheTargetSnapshot）：目标记录不存在
-      // 时 exists:false，各字段为 null。
-      // 冻结 schema：add 组（refid=null）current 为 null；有 refid 但模型里
-      // 查不到（或模型不可用）→ exists:false、各字段 null。
-      current: group.refid === null
-        ? null
-        : (model ? cacheTargetCurrent(model, group.refid) : { exists: false, record_version: null, content: null, type: null }),
-    }));
-    return { count: scoped.length, groups };
-  }
-
-  function cacheTargetCurrent(model, refid) {
-    const record = model.records.find((item) => item.id === refid);
-    if (!record) return { exists: false, record_version: null, content: null, type: null };
-    return {
-      exists: true,
-      record_version: ledger.recordVersion(record),
-      content: String(record.content || ''),
-      type: record.type,
-    };
+    void model; void diagnostics;
+    return { count: 0, groups: [] };
   }
 
   function hostOk(req) {
@@ -1246,7 +1451,7 @@ function createViewerServer(deps) {
     }
     // Non-blocking lock: a busy store answers 503 immediately instead of
     // stalling the event loop behind a synchronous wait.
-    const lease = lock.tryAcquireStoreLocks(paths.root);
+    const lease = lock.tryAcquireStoreLocks(paths.root, baseOpt);
     if (!lease) return json(res, 503, { error: 'LOCK_BUSY', message: 'memory.lock 或 evidence.lock 正被其他进程持有；稍后重试' });
     try {
       const currentRevision = storeRevision();
@@ -1258,7 +1463,7 @@ function createViewerServer(deps) {
         return json(res, 422, { error: 'READ_ONLY', message: `库损坏，只读: ${error.message}` });
       }
       const writeErrors = store.writeErrors(model);
-      try { ledger.validateLedger(paths.root); } catch (error) { writeErrors.push({ kind: 'evidence', message: error.message, impact: 'fatal' }); }
+      try { ledger.validateLedger(paths.root, baseOpt); } catch (error) { writeErrors.push({ kind: 'evidence', message: error.message, impact: 'fatal' }); }
       if (writeErrors.length) {
         return json(res, 422, { error: 'READ_ONLY', message: `库损坏，只读: ${writeErrors.map((x) => x.message).join('；')}` });
       }
@@ -1277,7 +1482,7 @@ function createViewerServer(deps) {
       record.type = payload.type;
       record.status = payload.status;
       // Sync compatibility projections exactly like the CLI does.
-      const events = ledger.readLedger(paths.root).events;
+      const events = ledger.readLedger(paths.root, baseOpt).events;
       for (const item of model.records) {
         const projection = ledger.projectEvents(events, item.id, ledger.recordVersion(item));
         item.positive = projection.positive;
@@ -1296,7 +1501,7 @@ function createViewerServer(deps) {
         return json(res, 500, { error: 'SERIALIZE_GUARD', message: `序列化结果校验失败，未写入: ${revalidate.map((x) => x.message).join('；')}` });
       }
       let backup;
-      try { backup = lock.backupMemoryFile(paths.root, onDisk); } catch (error) {
+      try { backup = lock.backupMemoryFile(paths.root, onDisk, baseOpt); } catch (error) {
         return json(res, 500, { error: 'BACKUP_FAILED', message: `备份失败，未写入: ${error.message}` });
       }
       try { lock.atomicReplace(paths.memory, bytes); } catch (error) {
@@ -1346,88 +1551,11 @@ function createViewerServer(deps) {
       json(res, 400, { error: 'BAD_FIELDS', message: `只允许 ${[...allowed].join('、')} 字段` });
       return null;
     }
+    if (deps.rootUnchanged && !deps.rootUnchanged()) {
+      json(res, 409, { error: 'CONFLICT', message: '所选库目录已变化；请重启查看器后重新确认' });
+      return null;
+    }
     return payload;
-  }
-
-  /**
-   * 落库写入复刻 CLI cacheWriteThrough（memory.mjs L727-776）的语义，只复用
-   * store/ledger 原语，不 import CLI 函数。持锁调用：
-   * - add：store 游标取新 id + push（status active、评分归零）；
-   * - update：定位记录改正文 + 评分投影重置；
-   * - delete：records 过滤；
-   * - ±1：kind 归一化 + task_id 取合法 source 否则 'cache' + assertBaselineFresh
-   *   + appendEvent（幂等键 cache-apply-<event_id>，与 CLI 同键；duplicate 按
-   *   幂等成功处理）。
-   * save 内部完成全量校验、投影同步、备份与原子替换；失败即抛，条目保持 pending。
-   */
-  function cacheWriteThrough(entry, model) {
-    const now = store.timestamp();
-    if (entry.type === 'add') {
-      const id = newIdFor(model);
-      model.records.push({
-        id, type: entry.payload.record_type, status: 'active', positive: 0, negative: 0,
-        created_at: now, last_scored_at: '', content: entry.payload.content, group: entry.payload.group,
-      });
-      saveModel(model);
-      return { record_id: id };
-    }
-    if (entry.type === 'update') {
-      const record = model.records.find((item) => item.id === entry.target_refid);
-      // 与 CLI update 一致：正文变更后 record_version 变化，旧投影不再适用。
-      record.content = entry.payload.content;
-      record.positive = 0; record.negative = 0; record.last_scored_at = '';
-      saveModel(model);
-      return { record_id: record.id };
-    }
-    if (entry.type === 'delete') {
-      const record = model.records.find((item) => item.id === entry.target_refid);
-      model.records = model.records.filter((item) => item.id !== record.id);
-      saveModel(model);
-      return { record_id: record.id, deleted: true };
-    }
-    const record = model.records.find((item) => item.id === entry.target_refid);
-    const version = ledger.recordVersion(record);
-    const positive = entry.type === '+1';
-    const kind = entry.evidence.kind && (positive
-      ? ['applied_success', 'still_valid', 'human_positive'].includes(entry.evidence.kind)
-      : ['applied_failure', 'human_negative'].includes(entry.evidence.kind))
-      ? entry.evidence.kind
-      : (positive ? 'human_positive' : 'human_negative');
-    const taskId = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/.test(entry.source) ? entry.source : 'cache';
-    // 账本事件在记忆库写入之前落盘，先做乐观并发预检，基线被外部改动直接拒绝。
-    assertBaselineFresh(model);
-    // 调用方已持 evidence.lock，不能走会自取阻塞锁的 ledger.appendEvent；
-    // 用其导出原语按 appendEvent 的幂等语义内联复刻（duplicate 视为幂等成功）。
-    const current = ledger.readLedger(paths.root);
-    const event = {
-      schema_version: ledger.LEDGER_VERSION,
-      event_id: `cache-apply-${entry.event_id}`,
-      record_id: record.id,
-      record_version: version,
-      task_id: taskId,
-      kind,
-      observed_at: entry.evidence.observed_at || new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
-      source: cache.AUTOMATIC_EVIDENCE_KINDS.has(kind) ? 'automatic' : 'manual',
-    };
-    const existing = current.byId.get(event.event_id);
-    if (existing) {
-      // 与 appendEvent 相同：observed_at 不参与幂等比较。
-      const comparable = (item) => { const { observed_at, ...rest } = item; return rest; };
-      if (JSON.stringify(comparable(existing)) !== JSON.stringify(comparable(event))) {
-        throw Error(`event_id 冲突: ${event.event_id}`);
-      }
-      return { record_id: record.id, evidence_kind: kind, duplicate_event: true };
-    }
-    fs.appendFileSync(paths.ledger, `${JSON.stringify(event)}\n`, 'utf8');
-    saveModel(model);
-    return { record_id: record.id, evidence_kind: kind, duplicate_event: false };
-  }
-
-  /** CLI newId 的等效实现（store 游标取新 id 并推进）。 */
-  function newIdFor(model) {
-    const id = model.store.next_id;
-    model.store.next_id = (BigInt(id) + 1n).toString().padStart(id.length, '0');
-    return id;
   }
 
   /**
@@ -1437,9 +1565,9 @@ function createViewerServer(deps) {
    */
   function saveModel(model) {
     const writeErrors = store.writeErrors(model);
-    try { ledger.validateLedger(paths.root); } catch (error) { writeErrors.push({ kind: 'evidence', message: error.message, impact: 'fatal' }); }
+    try { ledger.validateLedger(paths.root, baseOpt); } catch (error) { writeErrors.push({ kind: 'evidence', message: error.message, impact: 'fatal' }); }
     if (writeErrors.length) throw Error(`拒绝写入损坏库: ${writeErrors.map((x) => x.message).join('；')}`);
-    const ledgerEvents = ledger.readLedger(paths.root).events;
+    const ledgerEvents = ledger.readLedger(paths.root, baseOpt).events;
     for (const item of model.records) {
       const projection = ledger.projectEvents(ledgerEvents, item.id, ledger.recordVersion(item));
       item.positive = projection.positive;
@@ -1476,7 +1604,7 @@ function createViewerServer(deps) {
     const bytes = Buffer.from(store.serialize(model), 'utf8');
     if (onDisk.equals(bytes)) return false;
     let backup;
-    try { backup = lock.backupMemoryFile(paths.root, onDisk); } catch (error) {
+    try { backup = lock.backupMemoryFile(paths.root, onDisk, baseOpt); } catch (error) {
       throw Object.assign(Error(`备份失败，未写入: ${error.message}`), { code: 'BACKUP_FAILED' });
     }
     try { lock.atomicReplace(file, bytes); } catch (error) {
@@ -1486,187 +1614,17 @@ function createViewerServer(deps) {
   }
 
   /**
-   * CLI assertBaselineFresh 的等效（仅 ±1 路径）：先写账本后写库，写前确认
-   * 基线仍与磁盘一致，避免校验失败时留下半条账本事件。基线取「持锁后读入
-   * 模型的当前磁盘摘要」，即本次成功校验时刻的快照。
+   * 暂存写路由退役报停（spec §0「保留能力」、§6.1、§6.3，工单10）：新版查看器
+   * 不再提供暂存或批量落库。apply / discard / prune 三条路由一律 410——判定
+   * 先于安检链深读与任何锁获取，不读体、不取锁、不触碰 cache.jsonl 与记忆库；
+   * 旧候选只经快照 cache 节只读复核，确认走新版收尾流程。
    */
-  function assertBaselineFresh(model) {
-    if (!fs.existsSync(paths.memory)) throw Error('PSM_CONFLICT: memory.md 已不存在；重读后重试');
-    // 持锁窗口内磁盘只可能因本进程变化；基线未知（null）时以当前磁盘为准。
-    if (model.__baseline !== null && model.__baseline !== sha(fs.readFileSync(paths.memory))) {
-      throw Error('PSM_CONFLICT: memory.md 已被外部修改；重读后重试');
-    }
-    model.__baseline = sha(fs.readFileSync(paths.memory));
-  }
-
-  /**
-   * POST /api/cache/<event_id>/apply：把一条 pending 候选落库。
-   * 锁序 cache.lock → memory.lock + evidence.lock（tryAcquireStoreLocks），
-   * 全部非阻塞，忙即 503。持锁后重读磁盘（防 TOCTOU），持久化次序与 CLI
-   * cacheApply 一致：库写入全部成功后才标 applied + processed_at 并写 cache。
-   */
-  async function applyCacheEntry(req, res, eventId) {
-    const payload = await readJsonPostBody(req, res, ['store_revision', 'content']);
-    if (!payload) return;
-    if (typeof payload.store_revision !== 'string' || !payload.store_revision) {
-      return json(res, 400, { error: 'VALIDATION', message: '缺少 store_revision' });
-    }
-    if (payload.content !== undefined && typeof payload.content !== 'string') {
-      return json(res, 400, { error: 'VALIDATION', message: 'content 必须是字符串' });
-    }
-    const cacheLease = lock.tryAcquireLock(cacheFile.lock);
-    if (!cacheLease) return json(res, 503, { error: 'LOCK_BUSY', message: 'cache.lock 正被其他进程持有；稍后重试' });
-    try {
-      const entries = cache.readCache(projectRoot);
-      const index = entries.findIndex((entry) => entry.event_id === eventId);
-      if (index < 0) return json(res, 404, { error: 'NOT_FOUND', message: `不存在 cache 条目: ${eventId}` });
-      // 持锁后重读确认条目仍 pending，防 TOCTOU。
-      if (entries[index].status !== 'pending') {
-        return json(res, 409, { error: 'CONFLICT', message: `cache 条目不是 pending（${entries[index].status}），拒绝落库` });
-      }
-      // op 非 add/update 时请求带 content → 400 VALIDATION（工单冻结决定）。
-      if (payload.content !== undefined && !['add', 'update'].includes(entries[index].type)) {
-        return json(res, 400, { error: 'VALIDATION', message: '该操作类型不接受 content 改写' });
-      }
-      // 提交正文 = 请求改写版（存在时）否则条目暂存版；落库这一刻过单行契约。
-      // ±1/delete 条目无 payload（null），正文校验仅对 add/update 有意义。
-      const entry = entries[index];
-      const content = payload.content !== undefined
-        ? payload.content.trim()
-        : (entry.payload ? entry.payload.content : null);
-      if (entry.payload || payload.content !== undefined) {
-        const contractErrors = store.contentContractErrors(content);
-        if (contractErrors.length) return json(res, 400, { error: 'CONTRACT', message: contractErrors.join('；') });
-      }
-      const storeLease = lock.tryAcquireStoreLocks(paths.root);
-      if (!storeLease) return json(res, 503, { error: 'LOCK_BUSY', message: 'memory.lock 或 evidence.lock 正被其他进程持有；稍后重试' });
-      try {
-        // 只读守卫在持锁后：库损坏一律 422，条目保持 pending。
-        let model;
-        try { model = store.parseStore(fs.readFileSync(paths.memory, 'utf8')); } catch (error) {
-          return json(res, 422, { error: 'READ_ONLY', message: `库损坏，只读: ${error.message}` });
-        }
-        const writeErrors = store.writeErrors(model);
-        try { ledger.validateLedger(paths.root); } catch (error) { writeErrors.push({ kind: 'evidence', message: error.message, impact: 'fatal' }); }
-        if (writeErrors.length) {
-          return json(res, 422, { error: 'READ_ONLY', message: `库损坏，只读: ${writeErrors.map((x) => x.message).join('；')}` });
-        }
-        // 失效守卫：目标记录不存在或版本已变（原基准 vs 现状）→ 409 拒直写。
-        if (entry.target_refid) {
-          const record = model.records.find((item) => item.id === entry.target_refid);
-          if (!record) {
-            return json(res, 409, { error: 'CONFLICT', message: `目标记录已不存在（${entry.target_refid}）；原基准已被删除，请基于现状重新评估` });
-          }
-          const version = ledger.recordVersion(record);
-          if (version !== entry.target_record_version) {
-            return json(res, 409, {
-              error: 'CONFLICT',
-              message: `目标记录已变更（${entry.target_refid}）；候选基于原基准「${String(entry.base_content || '')}」，现状为「${String(record.content || '')}」，请基于现状重新评估`,
-            });
-          }
-        }
-        // 乐观并发：请求携带的 store_revision 必须等于当前值。
-        const currentRevision = storeRevision();
-        if (currentRevision !== payload.store_revision) {
-          return json(res, 409, { error: 'CONFLICT', message: '库已被外部修改；请刷新后重试', store_revision: currentRevision });
-        }
-        // 落库模型：请求带改写版时换成提交正文；基线戳在模型上供
-        // assertBaselineFresh 预检（等效 CLI save 的 __baseline 口径）。
-        const landing = payload.content !== undefined ? { ...entry, payload: { ...entry.payload, content } } : entry;
-        // baselineKnown 跳过分支：saveModel 内重读磁盘与本进程读取一致 → 不比对
-        model.__baseline = null;
-        let result;
-        try { result = cacheWriteThrough(landing, model); } catch (error) {
-          if (error && error.code === 'STORE_CONFLICT') {
-            return json(res, 409, { error: 'CONFLICT', message: error.message, store_revision: storeRevision() });
-          }
-          return json(res, 500, { error: 'IO_FAILED', message: error.message });
-        }
-        // 持久化次序与 CLI cacheApply 一致：库写成功才标 applied + processed_at。
-        const next = entries.slice();
-        next[index] = { ...entry, status: 'applied', processed_at: store.timestamp() };
-        cache.writeCache(projectRoot, next);
-        const applied = { ...next[index] };
-        return json(res, 200, { applied: true, record_id: result.record_id, entry: applied, snapshot: buildSnapshot() });
-      } finally { storeLease.release(); }
-    } catch (error) {
-      return json(res, 500, { error: 'IO_FAILED', message: error.message });
-    } finally { cacheLease.release(); }
-  }
-
-  /**
-   * POST /api/cache/<event_id>/discard：仅 pending → discarded，持 cache.lock、
-   * 锁内重读防竞态；applied 409；重复 discard 幂等 200。只写 cache.jsonl。
-   */
-  async function discardCacheEntry(req, res, eventId) {
-    const payload = await readJsonPostBody(req, res, ['store_revision']);
-    if (!payload) return;
-    if (typeof payload.store_revision !== 'string' || !payload.store_revision) {
-      return json(res, 400, { error: 'VALIDATION', message: '缺少 store_revision' });
-    }
-    const cacheLease = lock.tryAcquireLock(cacheFile.lock);
-    if (!cacheLease) return json(res, 503, { error: 'LOCK_BUSY', message: 'cache.lock 正被其他进程持有；稍后重试' });
-    try {
-      const entries = cache.readCache(projectRoot);
-      const index = entries.findIndex((entry) => entry.event_id === eventId);
-      if (index < 0) return json(res, 404, { error: 'NOT_FOUND', message: `不存在 cache 条目: ${eventId}` });
-      const entry = entries[index];
-      if (entry.status === 'applied') {
-        return json(res, 409, { error: 'CONFLICT', message: `cache 条目已落库，不能再丢弃: ${eventId}` });
-      }
-      if (entry.status !== 'discarded') {
-        const next = entries.slice();
-        next[index] = { ...entry, status: 'discarded', processed_at: store.timestamp() };
-        cache.writeCache(projectRoot, next);
-      }
-      // 已是 discarded：幂等 200，不重复写。
-      return json(res, 200, { applied: true, snapshot: buildSnapshot() });
-    } catch (error) {
-      return json(res, 500, { error: 'IO_FAILED', message: error.message });
-    } finally { cacheLease.release(); }
-  }
-
-  /**
-   * POST /api/cache/prune：语义同 CLI cachePrune——清 applied|discarded|读时
-   * stale 条目，时效起点 processed_at||created_at，持 cache.lock。
-   */
-  async function pruneCacheEntries(req, res) {
-    const payload = await readJsonPostBody(req, res, ['store_revision', 'older_than_days']);
-    if (!payload) return;
-    if (typeof payload.store_revision !== 'string' || !payload.store_revision) {
-      return json(res, 400, { error: 'VALIDATION', message: '缺少 store_revision' });
-    }
-    let days = null;
-    if (payload.older_than_days !== undefined) {
-      days = payload.older_than_days;
-      if (!Number.isSafeInteger(days) || days < 0) {
-        return json(res, 400, { error: 'VALIDATION', message: 'older_than_days 必须是非负整数' });
-      }
-    }
-    const cacheLease = lock.tryAcquireLock(cacheFile.lock);
-    if (!cacheLease) return json(res, 503, { error: 'LOCK_BUSY', message: 'cache.lock 正被其他进程持有；稍后重试' });
-    try {
-      const entries = cache.readCache(projectRoot);
-      let model = null;
-      try { model = store.parseStore(fs.readFileSync(paths.memory, 'utf8')); } catch { model = null; }
-      const versions = model ? new Map(model.records.map((record) => [record.id, ledger.recordVersion(record)])) : null;
-      const derived = cache.deriveStale(entries, versions);
-      const cutoff = days === null ? null : Date.now() - days * 86400000;
-      const kept = [];
-      let removed = 0;
-      for (const [index, entry] of entries.entries()) {
-        // stale 是读时派生态，不写回磁盘；判定只用于决定是否清理。
-        const processed = entry.status === 'applied' || entry.status === 'discarded' || derived[index].stale === true;
-        const since = entry.processed_at || entry.created_at;
-        const oldEnough = cutoff === null || Date.parse(since) <= cutoff;
-        if (processed && oldEnough) removed += 1;
-        else kept.push(entry);
-      }
-      if (removed) cache.writeCache(projectRoot, kept);
-      return json(res, 200, { removed, snapshot: buildSnapshot() });
-    } catch (error) {
-      return json(res, 500, { error: 'IO_FAILED', message: error.message });
-    } finally { cacheLease.release(); }
+  function retiredCacheWriteRoute(res, action) {
+    json(res, 410, {
+      error: 'STAGING_RETIRED',
+      message: `暂存写操作已退役（${action}）：新版查看器不再提供暂存落库、丢弃或清理。`
+        + '旧候选保持原状，可在快照 cache 节只读复核；内容与使用反馈一律经任务收尾确认直写。',
+    });
   }
 
   const server = http.createServer((req, res) => {
@@ -1694,17 +1652,16 @@ function createViewerServer(deps) {
       if (!tokenOk(req)) return json(res, 401, { error: 'UNAUTHORIZED', message: '缺少或错误的访问令牌；请使用本次启动输出的地址' });
       return patchRecord(req, res, patchMatch[1]).catch((error) => json(res, 500, { error: 'IO_FAILED', message: error.message }));
     }
-    // 三条 cache 路由：与 PATCH 相同的 Host + 令牌前置检查，安检链在各自
-    // handler 内照 patchRecord 顺序执行。
+    // 三条 cache 写路由已退役（工单10）：令牌校验之后立即 410 报停，
+    // 不再进入安检链深读、锁获取或任何落盘；未知 id/未知子命令同样退役报停。
     const cacheMatch = url.pathname.match(/^\/api\/cache\/([a-f0-9]{32})\/(apply|discard)$/);
     if (cacheMatch && req.method === 'POST') {
       if (!tokenOk(req)) return json(res, 401, { error: 'UNAUTHORIZED', message: '缺少或错误的访问令牌；请使用本次启动输出的地址' });
-      const handler = cacheMatch[2] === 'apply' ? applyCacheEntry : discardCacheEntry;
-      return handler(req, res, cacheMatch[1]).catch((error) => json(res, 500, { error: 'IO_FAILED', message: error.message }));
+      return retiredCacheWriteRoute(res, cacheMatch[2]);
     }
     if (url.pathname === '/api/cache/prune' && req.method === 'POST') {
       if (!tokenOk(req)) return json(res, 401, { error: 'UNAUTHORIZED', message: '缺少或错误的访问令牌；请使用本次启动输出的地址' });
-      return pruneCacheEntries(req, res).catch((error) => json(res, 500, { error: 'IO_FAILED', message: error.message }));
+      return retiredCacheWriteRoute(res, 'prune');
     }
     if (url.pathname.startsWith('/api/')) return json(res, 404, { error: 'NOT_FOUND', message: '未知接口' });
     // No arbitrary file service: everything outside the page and the API 404s.
@@ -1770,45 +1727,6 @@ button, input, select, textarea { font: inherit; color: inherit; }
   font-size: 11px; line-height: 18px; vertical-align: middle; overflow: hidden; text-overflow: ellipsis; }
 #editor-tags { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
 #editor-tags .tag-chip { white-space: normal; overflow-wrap: anywhere; }
-/* 暂存区面板：与编辑器同层的右侧面板，窄屏全屏；徽标沿用 .pill 先例。 */
-#cache-btn .count-badge { display: inline-block; min-width: 14px; margin-left: 4px;
-  padding: 0 4px; border-radius: 8px; line-height: 16px; font-size: 11px; text-align: center;
-  background: var(--accent); border: 1px solid var(--accent); color: #fff; }
-#cache-btn.muted .count-badge { background: var(--bg-alt); border-color: var(--border); color: var(--muted); }
-#cache-panel { width: 390px; flex: none; border-left: 1px solid var(--border);
-  display: flex; flex-direction: column; background: var(--bg); }
-#cache-panel.hidden { display: none; }
-#cache-head { display: flex; align-items: center; gap: 6px; padding: 6px 10px;
-  border-bottom: 1px solid var(--border); font-weight: 600; }
-#cache-head .spacer { flex: 1; }
-#cache-head button { padding: 2px 8px; border: 1px solid var(--border); border-radius: 3px;
-  background: var(--bg-alt); cursor: pointer; }
-#cache-head button:hover { border-color: var(--accent); }
-#cache-body { flex: 1; overflow-y: auto; padding: 8px 10px; display: flex; flex-direction: column; gap: 10px; }
-.cache-group { border: 1px solid var(--border); border-radius: 3px; }
-.cache-group-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 4px 8px;
-  background: var(--bg-alt); border-bottom: 1px solid var(--border); font-weight: 600;
-  overflow-wrap: anywhere; }
-.cache-group.stale-group { border-color: var(--danger); }
-.cache-group .count { color: var(--muted); font-weight: 400; }
-.cache-group .warn { color: var(--danger); font-weight: 600; }
-.cache-entry { padding: 8px; border-bottom: 1px solid var(--border); display: flex;
-  flex-direction: column; gap: 6px; }
-.cache-entry:last-child { border-bottom: none; }
-.cache-entry .ev { font-size: 12px; color: var(--muted); display: grid;
-  grid-template-columns: auto 1fr; gap: 2px 8px; word-break: break-all; }
-.cache-entry textarea { width: 100%; min-height: 60px; resize: vertical; padding: 6px;
-  border: 1px solid var(--border); border-radius: 3px; font-family: inherit; }
-.cache-entry .pair { display: grid; grid-template-columns: 1fr; gap: 4px; }
-.cache-entry .pair .old { border-left: 3px solid var(--border); padding: 4px 6px;
-  background: var(--bg-alt); white-space: pre-wrap; overflow-wrap: anywhere; }
-.cache-entry .pair .old.stale-pair { border-left-color: var(--danger); }
-.cache-entry .foot { display: flex; gap: 6px; align-items: center; }
-.cache-entry .foot button { padding: 3px 10px; border: 1px solid var(--border); border-radius: 3px; cursor: pointer; }
-.cache-entry .foot .write-btn { background: var(--accent); border-color: var(--accent); color: #fff; }
-.cache-entry .foot button:disabled { background: var(--muted); border-color: var(--muted); cursor: default; }
-.cache-entry .label { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
-.cache-empty { padding: 24px 0; color: var(--muted); text-align: center; }
 .pill.op-add, .pill.op-update { background: var(--type-decision); }
 .pill.op-delete { background: var(--type-pitfall); color: var(--danger); }
 .pill.op-plus { background: var(--net-pos); color: var(--ok); }
@@ -1880,8 +1798,7 @@ td .pill { display: inline-block; padding: 0 6px; border-radius: 3px; line-heigh
 #mobile-toggle { display: none; }
 @media (max-width: 767px) {
   #editor { position: fixed; inset: 0; width: auto; z-index: 5; }
-  #cache-panel { position: fixed; inset: 0; width: auto; z-index: 5; }
-  #cache-body { padding: 8px; }  #mobile-toggle { display: inline-block; }
+  #mobile-toggle { display: inline-block; }
   .hide-narrow { display: none; }
   .group-head { height: auto; min-height: 29px; overflow-wrap: anywhere; }
   #toolbar input[type=search] { width: 130px; max-width: 100%; }
@@ -1921,7 +1838,7 @@ td .pill { display: inline-block; padding: 0 6px; border-radius: 3px; line-heigh
   <label for="color-mode">上色</label><select id="color-mode">
     <option value="type">按类型</option><option value="status">按状态</option>
     <option value="net">按净分</option><option value="">不上色</option></select>
-  <button id="cache-btn" aria-label="打开或关闭暂存区面板">暂存区<span id="cache-badge" class="count-badge" hidden></span></button>  <button id="reload">重新加载</button>
+  <button id="reload">重新加载</button>
   <button id="mobile-toggle">列表 / 编辑</button>
 </div>
 <div id="main">
@@ -1941,13 +1858,6 @@ td .pill { display: inline-block; padding: 0 6px; border-radius: 3px; line-heigh
       <button id="reset-btn">重置草稿</button>
       <span id="dirty-flag" aria-live="polite"></span>
     </div>
-  </section>
-    <section id="cache-panel" class="hidden" aria-label="暂存区">
-    <div id="cache-head">暂存区<span class="spacer"></span>
-      <button id="cache-prune">清理已处理</button>
-      <button id="cache-refresh">刷新</button>
-      <button id="cache-close">关闭</button></div>
-    <div id="cache-body"></div>
   </section>
 </div>
 <div id="status-line" role="status"></div>
@@ -1984,7 +1894,7 @@ var state = {
   viewGroup: 'type', sortKey: 'created_at', sortDesc: true, colorMode: 'type',
   collapsed: {}, selectedId: null,
   edit: { status: 'clean', draft: null, baseline: null, message: '' },
-  cacheDrafts: {}, cacheBusy: false,};
+};
 
 var $ = function (id) { return document.getElementById(id); };
 var els = {
@@ -1996,9 +1906,7 @@ var els = {
   eType: $('e-type'), eStatus: $('e-status'), eContent: $('e-content'),
   saveBtn: $('save-btn'), resetBtn: $('reset-btn'), dirtyFlag: $('dirty-flag'),
   statusLine: $('status-line'), banner: $('banner'), mobileToggle: $('mobile-toggle'),
-  cacheBtn: $('cache-btn'), cacheBadge: $('cache-badge'), cachePanel: $('cache-panel'),
-  cacheBody: $('cache-body'), cachePrune: $('cache-prune'),
-  cacheRefresh: $('cache-refresh'), cacheClose: $('cache-close'),};
+};
 
 function fillSelect(el, values, labels) {
   for (var i = 0; i < values.length; i++) {
@@ -2039,7 +1947,7 @@ function acceptSnapshot(snapshot) {
   var msgs = (snapshot.diagnostics || []).map(function (d) { return d.message; });
   showBanner(state.readOnly ? '库损坏或格式不支持，只读诊断模式：' + msgs.join('；') : msgs.join('；'));
   rebuildGroupFilter();
-  updateCacheBadge();  rebuildTagFilter();
+  rebuildTagFilter();
 }
 
 function load() {
@@ -2062,8 +1970,7 @@ function load() {
     if (state.readOnly) msg += ' · 只读';
     setStatus(msg);
     if (state.selectedId && !findRecord(state.selectedId)) closeEditor();
-    if (!els.cachePanel.classList.contains('hidden')) renderCache(true);
-    else if (state.selectedId) refreshEditorBaseline();
+    if (state.selectedId) refreshEditorBaseline();
   }).catch(function (e) { setStatus('加载失败: ' + e.message, 'error'); });
 }
 
@@ -2476,287 +2383,6 @@ function save() {
 }
 
 // ---------------------------------------------------------------------------
-// 暂存区面板（cache staging panel）。
-// 数据契约：快照 cache 节 { count, groups[] }，组 { key, kind, refid, stale,
-// conflict, count, entries[], current }；条目含 cache.jsonl 全部字段 + stale。
-// 全部渲染走 textContent/createElement，零 innerHTML。
-
-var CACHE_OP_LABEL = { add: '新增', update: '修订', delete: '删除', '+1': '调分+', '-1': '调分-' };
-
-function cacheSection() {
-  var snap = state.snapshot || {};
-  // 旧版 server 无 cache 节：按空处理，面板给出空态而非报错。
-  return snap.cache || { count: 0, groups: [] };
-}
-
-function updateCacheBadge() {
-  var info = cacheSection();
-  var count = info.count || 0;
-  els.cacheBadge.textContent = String(count);
-  els.cacheBadge.hidden = count === 0;
-  els.cacheBtn.className = count === 0 ? 'muted' : '';
-  els.cacheBtn.title = count === 0 ? '暂存区没有待处理项' : '暂存区有 ' + count + ' 条待处理候选';
-}
-
-function toggleCachePanel() {
-  var hidden = els.cachePanel.classList.toggle('hidden');
-  if (!hidden) {
-    // 打开时拉一次快照刷新，避免展示陈旧数据（简洁方案）。
-    refreshCache(true);
-  }
-}
-
-function refreshCache(preserveDrafts) {
-  if (els.cachePanel.classList.contains('hidden')) return;
-  setStatus('加载中…');
-  api('/api/snapshot').then(function (r) {
-    if (r.status !== 200) { setStatus('加载失败: ' + ((r.body || {}).message || r.status), 'error'); return; }
-    acceptSnapshot(r.body);
-    render();
-    renderCache(preserveDrafts);
-    setStatus('共 ' + state.records.length + ' 条 · 修订 ' + r.body.store_revision.slice(0, 8));
-  }).catch(function (e) { setStatus('加载失败: ' + e.message, 'error'); });
-}
-
-// 渲染整个面板。失败路径不调用本函数（草稿与 DOM 原样保留）。
-function renderCache(preserveDrafts) {
-  var body = els.cacheBody;
-  body.textContent = '';
-  var info = cacheSection();
-  var gs = info.groups || [];
-  if (!(info.count > 0)) {
-    var empty = document.createElement('div');
-    empty.className = 'cache-empty';
-    empty.textContent = '暂存区没有待处理项';
-    body.appendChild(empty);
-    return;
-  }
-  for (var i = 0; i < gs.length; i++) body.appendChild(buildCacheGroup(gs[i], preserveDrafts));
-}
-
-function buildCacheGroup(group, preserveDrafts) {
-  var box = document.createElement('div');
-  box.className = 'cache-group' + (group.stale ? ' stale-group' : '');
-  var head = document.createElement('div');
-  head.className = 'cache-group-head';
-  if (group.stale) {
-    head.appendChild(pill('op-stale', '失效'));
-  } else if (group.kind === 'new') {
-    head.appendChild(pill('op-new', '新记录'));
-  }
-  if (group.refid !== null && group.refid !== undefined) {
-    var ref = document.createElement('span'); ref.textContent = '目标 ' + group.refid;
-    head.appendChild(ref);
-  } else {
-    var ref2 = document.createElement('span'); ref2.textContent = '新记录';
-    head.appendChild(ref2);
-  }
-  if (group.conflict) head.appendChild(pill('op-conflict', '冲突'));
-  var gcount = document.createElement('span');
-  gcount.className = 'count'; gcount.textContent = (group.count || 0) + ' 条';
-  head.appendChild(gcount);
-  box.appendChild(head);
-  for (var i = 0; i < (group.entries || []).length; i++) {
-    box.appendChild(buildCacheEntry(group, group.entries[i], preserveDrafts));
-  }
-  return box;
-}
-
-function evidenceRows(entry) {
-  var ev = entry.evidence || {};
-  var rows = [
-    ['理由', ev.reason], ['观察', ev.observation],
-    ['来源', ev.kind], ['时间', ev.observed_at],
-  ];
-  var grid = document.createElement('div'); grid.className = 'ev';
-  for (var i = 0; i < rows.length; i++) {
-    if (!rows[i][1]) continue;
-    var dt = document.createElement('div'); dt.textContent = rows[i][0];
-    var dd = document.createElement('div'); dd.textContent = rows[i][1];
-    grid.appendChild(dt); grid.appendChild(dd);
-  }
-  return grid;
-}
-
-function oldPair(labelText, text, stale) {
-  var wrap = document.createElement('div'); wrap.className = 'pair';
-  var label = document.createElement('div'); label.className = 'label';
-  label.textContent = labelText;
-  var old = document.createElement('div'); old.className = 'old' + (stale ? ' stale-pair' : '');
-  old.textContent = text;
-  wrap.appendChild(label); wrap.appendChild(old);
-  return wrap;
-}
-
-function buildCacheEntry(group, entry, preserveDrafts) {
-  var op = entry.type;
-  var stale = entry.stale === true;
-  var item = document.createElement('div'); item.className = 'cache-entry';
-  var top = document.createElement('div');
-  var opPill = pill(op === '+1' ? 'op-plus' : (op === '-1' ? 'op-minus' : 'op-' + op), CACHE_OP_LABEL[op] || op);
-  top.appendChild(opPill);
-  if (stale) top.appendChild(pill('op-stale', '失效'));
-  var src = document.createElement('span');
-  src.className = 'label';
-  src.textContent = ' · 来源 ' + (entry.source || '—') + ' · 暂存 ' + String(entry.created_at || '').replace('T', ' ').replace('Z', '');
-  top.appendChild(src);
-  item.appendChild(top);
-
-  // 修订：原正文（base_content）对照；失效：原基准与现状（current.content）双对照。
-  if (stale) {
-    item.appendChild(oldPair('原基准', entry.base_content == null ? '（无）' : entry.base_content, true));
-    var current = group.current;
-    item.appendChild(oldPair('现状' + (current && current.exists === false ? '（记录已不存在）' : ''),
-      current && current.content ? current.content : '（无）', true));
-  } else if (op === 'update') {
-    item.appendChild(oldPair('原正文', entry.base_content == null ? '（无）' : entry.base_content, false));
-  }
-
-  // 正文：add/update 预填 payload.content 可编辑；失效组无编辑框（只给丢弃）。
-  var textarea = null;
-  if ((op === 'add' || op === 'update') && !stale && entry.payload && entry.payload.content != null) {
-    textarea = document.createElement('textarea');
-    textarea.spellcheck = false;
-    textarea.value = preserveDrafts && state.cacheDrafts[entry.event_id] != null
-      ? state.cacheDrafts[entry.event_id]
-      : entry.payload.content;
-    textarea.addEventListener('input', function () { state.cacheDrafts[entry.event_id] = textarea.value; });
-    item.appendChild(textarea);
-  }
-
-  var evGrid = evidenceRows(entry);
-  if (evGrid.childNodes.length) item.appendChild(evGrid);
-
-  var foot = document.createElement('div'); foot.className = 'foot';
-  var writeBtn = document.createElement('button');
-  writeBtn.type = 'button'; writeBtn.className = 'write-btn'; writeBtn.textContent = '写入';
-  var dropBtn = document.createElement('button');
-  dropBtn.type = 'button'; dropBtn.textContent = '丢弃';
-  // 失效组只给「丢弃」，写入入口不提供（失效拒直写）。
-  if (stale) {
-    foot.appendChild(dropBtn);
-  } else {
-    writeBtn.addEventListener('click', function () { applyCache(entry, textarea ? textarea.value : null, writeBtn, dropBtn); });
-    foot.appendChild(writeBtn);
-    foot.appendChild(dropBtn);
-  }
-  dropBtn.addEventListener('click', function () { discardCache(entry, writeBtn, dropBtn); });
-  item.appendChild(foot);
-  return item;
-}
-
-function setCacheButtonsDisabled(disabled) {
-  var buttons = els.cacheBody.querySelectorAll('button');
-  for (var i = 0; i < buttons.length; i++) buttons[i].disabled = disabled;
-  els.cachePrune.disabled = disabled;
-}
-
-// 失败路径：不重渲染、不清编辑框，草稿保留；setStatus 说明原因（对齐编辑器先例）。
-function applyCache(entry, draftContent, writeBtn, dropBtn) {
-  if (state.cacheBusy) return;
-  if (state.readOnly) { setStatus('库为只读，无法写入暂存候选', 'error'); return; }
-  var op = entry.type;
-  if ((op === 'delete' || op === '+1' || op === '-1')
-    && !confirm((CACHE_OP_LABEL[op] || op) + '候选将直接作用于记录 ' + (entry.target_refid || '') + '，确认写入？')) return;
-  state.cacheBusy = true;
-  setCacheButtonsDisabled(true);
-  setStatus('写入中…');
-  var body = { store_revision: state.snapshot.store_revision };
-  if (draftContent != null) body.content = draftContent;
-  api('/api/cache/' + entry.event_id + '/apply', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  }).then(function (r) {
-    if (r.status === 200) {
-      acceptSnapshot(r.body.snapshot);
-      delete state.cacheDrafts[entry.event_id];
-      render(); renderCache(false);
-      setStatus('已写入' + (r.body.record_id ? ' · 记录 ' + r.body.record_id : ''));
-      return;
-    }
-    if (r.status === 409) {
-      setStatus('冲突：' + ((r.body || {}).message || '库已被外部修改') + '。草稿已保留；点击「重新加载」获取最新内容。', 'conflict');
-      return;
-    }
-    if (r.status === 503) {
-      setStatus('存储正被其他进程写入（锁忙），请稍后重试。草稿已保留。', 'error');
-      return;
-    }
-    setStatus('写入失败：' + ((r.body || {}).message || ('HTTP ' + r.status)) + '。草稿已保留。', 'error');
-  }).catch(function (e) {
-    setStatus('写入失败：' + e.message + '。草稿已保留。', 'error');
-  }).then(function () {
-    state.cacheBusy = false;
-    setCacheButtonsDisabled(false);
-  });
-}
-
-function discardCache(entry, writeBtn, dropBtn) {
-  if (state.cacheBusy) return;
-  if (state.readOnly) { setStatus('库为只读，无法丢弃暂存候选', 'error'); return; }
-  state.cacheBusy = true;
-  setCacheButtonsDisabled(true);
-  setStatus('丢弃中…');
-  api('/api/cache/' + entry.event_id + '/discard', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ store_revision: state.snapshot.store_revision }),
-  }).then(function (r) {
-    if (r.status === 200) {
-      acceptSnapshot(r.body.snapshot);
-      delete state.cacheDrafts[entry.event_id];
-      render(); renderCache(false);
-      setStatus('已丢弃');
-      return;
-    }
-    if (r.status === 409) {
-      setStatus('冲突：' + ((r.body || {}).message || '候选状态已变化') + '。点击「刷新」获取最新内容。', 'conflict');
-      return;
-    }
-    if (r.status === 503) {
-      setStatus('存储正被其他进程写入（锁忙），请稍后重试。', 'error');
-      return;
-    }
-    setStatus('丢弃失败：' + ((r.body || {}).message || ('HTTP ' + r.status)), 'error');
-  }).catch(function (e) {
-    setStatus('丢弃失败：' + e.message, 'error');
-  }).then(function () {
-    state.cacheBusy = false;
-    setCacheButtonsDisabled(false);
-  });
-}
-
-function pruneCache() {
-  if (state.cacheBusy) return;
-  if (state.readOnly) { setStatus('库为只读，无法清理暂存区', 'error'); return; }
-  if (!confirm('清理全部已处理与已失效的暂存条目？此操作不可撤销。')) return;
-  state.cacheBusy = true;
-  setCacheButtonsDisabled(true);
-  setStatus('清理中…');
-  api('/api/cache/prune', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ store_revision: state.snapshot.store_revision }),
-  }).then(function (r) {
-    if (r.status === 200) {
-      acceptSnapshot(r.body.snapshot);
-      render(); renderCache(false);
-      setStatus('已清理 ' + ((r.body || {}).removed != null ? r.body.removed : '?') + ' 条已处理条目');
-      return;
-    }
-    if (r.status === 503) {
-      setStatus('存储正被其他进程写入（锁忙），请稍后重试。', 'error');
-      return;
-    }
-    setStatus('清理失败：' + ((r.body || {}).message || ('HTTP ' + r.status)), 'error');
-  }).catch(function (e) {
-    setStatus('清理失败：' + e.message, 'error');
-  }).then(function () {
-    state.cacheBusy = false;
-    setCacheButtonsDisabled(false);
-  });
-}
 els.q.addEventListener('input', function () { state.q = els.q.value; render(); });
 els.fType.addEventListener('change', function () { state.fType = els.fType.value; render(); });
 els.fStatus.addEventListener('change', function () { state.fStatus = els.fStatus.value; render(); });
@@ -2782,10 +2408,7 @@ els.resetBtn.addEventListener('click', function () {
     renderEditor(findRecord(state.selectedId));
   }
 });
-els.cacheBtn.addEventListener('click', toggleCachePanel);
-els.cacheClose.addEventListener('click', toggleCachePanel);
-els.cacheRefresh.addEventListener('click', function () { refreshCache(true); });
-els.cachePrune.addEventListener('click', pruneCache);els.mobileToggle.addEventListener('click', function () {
+els.mobileToggle.addEventListener('click', function () {
   els.editor.classList.toggle('hidden');
 });
 document.addEventListener('keydown', function (e) {
@@ -2821,6 +2444,12 @@ const coreFactory = (deps) => {
 function createCli(deps) {
   // Node 内建模块。
   const { fs, path, crypto, process, http } = deps;
+  // 统一选址（spec §2.1 / 工单 14，用户确认口径）：已有 .project-self-memory/
+  // 就沿用（含空目录——空是所选库的缺库状态，归 §2 状态表，不是改选理由）；
+  // 没有旧目录才选 .psm/；两者并存用旧并报告；旧路径异常固定诊断目标为旧路径、
+  // 不回退 .psm。选址器由调用方注入（scripts/data-root.mjs），核心零 import
+  // 可被单文件打包；缺省用内置只读实现，保证独立调用方行为一致。
+  const selectDataRoot = deps.selectDataRoot || builtinSelectDataRoot;
   // 同目录存储模块（命名空间直传，便于 preview 复用同一套核心）。
   const { store, lock, ledger, tags, cache } = deps;
   // 查看器服务与页面：preview 直接复用，不另造一套读写核心。
@@ -2861,8 +2490,9 @@ function createCli(deps) {
   const die = (message) => { console.error(`PSM_ERROR: ${message}`); process.exit(1); };
   const json = (data) => console.log(JSON.stringify(data, null, 2));
   /**
-   * 运行时绑定：单文件产物落在某项目的 .project-self-memory/ 内时，该项目就是
-   * 默认记忆库。用真实路径判定，指向全局产物的链接不会伪装成项目独立副本。
+   * 运行时绑定：单文件产物落在某项目的库目录内时（.project-self-memory/ 或
+   * 新槽 .psm/，工单 14），该项目就是默认记忆库。用真实路径判定，指向全局
+   * 产物的链接不会伪装成项目独立副本。
    */
   let boundRootCache;
   function boundProjectRoot() {
@@ -2871,15 +2501,36 @@ function createCli(deps) {
     try {
       const real = fs.realpathSync(selfPath);
       const dir = path.dirname(real);
-      if (path.basename(dir) === '.project-self-memory') boundRootCache = path.dirname(dir);
+      const slot = path.basename(dir);
+      if (slot === '.project-self-memory' || slot === '.psm') boundRootCache = path.dirname(dir);
     } catch { /* 运行时文件不可读：按未绑定处理 */ }
     return boundRootCache;
   }
   /**
    * 项目解析优先级：显式 --project-root → 运行时绑定所属项目 → 启动 cwd。
    * 相对 --project-root 按启动 cwd 解析。
+   * 数据目录统一选址（spec §2.1 / 工单 14）：有旧库用旧库，无旧库才选 .psm/；
+   * 两者并存沿用旧库，旧路径异常只诊断、不静默回退（诊断目标固定旧路径）。
+   * root 仍是项目根；base 是选中的库目录，memory/config 等全部派生自 base，
+   * 保证从根状态到实际文件、锁同一库。
    */
-  function paths() { const root = path.resolve(opt('--project-root') || boundProjectRoot() || process.cwd()); const base = path.join(root, '.project-self-memory'); return { root, base, memory: path.join(base, 'memory.md'), config: path.join(base, 'config.yaml'), legacy: path.join(root, 'self-memory', 'memory.md') }; }
+  function paths() {
+    const root = path.resolve(opt('--project-root') || boundProjectRoot() || process.cwd());
+    const picked = selectDataRoot(root);
+    const expected = opt('--expect-data-root');
+    if (expected !== null && (deps.dataRootIdentity?.(root) !== expected || picked.dir !== JSON.parse(expected)[0])) {
+      throw Error('PSM_CONFLICT: 所选库目录已变化，须重新预览并确认');
+    }
+    const base = picked.dir;
+    return {
+      root, base,
+      slot: picked.slot, dataRootDiagnostics: picked.diagnostics, dataRootCoexistence: picked.coexistence,
+      memory: path.join(base, 'memory.md'), config: path.join(base, 'config.yaml'),
+      legacy: path.join(root, 'self-memory', 'memory.md'),
+    };
+  }
+  /** 存储模块统一经 baseDir 覆盖使用同一选址库目录（锁/账本/cache/标签同库）。 */
+  const baseOpt = () => ({ baseDir: paths().base });
   function contentInput() {
     const file = opt('--content-file');
     const value = file ? fs.readFileSync(path.resolve(file), 'utf8') : !process.stdin.isTTY ? fs.readFileSync(0, 'utf8') : null;
@@ -2902,8 +2553,8 @@ function createCli(deps) {
     return next;
   }
 
-  function loadStore() { const file = paths().memory; if (!fs.existsSync(file)) throw Error('缺少 memory.md；先运行 init'); const model = withBaseline(parseStore(fs.readFileSync(file, 'utf8'))); model.records = tagRecords(model.records, loadTagTaxonomy(paths().root)); return model; }
-  function mustWritable(model) { const errors = writeErrors(model); try { validateLedger(paths().root); } catch (error) { errors.push(issue('evidence', error.message, { impact: 'fatal' })); } if (errors.length) throw Error(`拒绝写入损坏库: ${errors.map((x) => x.message).join('；')}`); }
+  function loadStore() { const file = paths().memory; if (!fs.existsSync(file)) throw Error('缺少 memory.md；先运行 init'); const model = withBaseline(parseStore(fs.readFileSync(file, 'utf8'))); model.records = tagRecords(model.records, loadTagTaxonomy(paths().root, baseOpt())); return model; }
+  function mustWritable(model) { const errors = writeErrors(model); try { validateLedger(paths().root, baseOpt()); } catch (error) { errors.push(issue('evidence', error.message, { impact: 'fatal' })); } if (errors.length) throw Error(`拒绝写入损坏库: ${errors.map((x) => x.message).join('；')}`); }
 
   /**
    * Durable write path shared by every CLI command and (via the same factory
@@ -2917,9 +2568,10 @@ function createCli(deps) {
     // 不落任何文件，也不补缺、不重置。
     requireWritableLibrary();
     syncProjections(model);
-    const root = paths().root;
-    const file = paths().memory;
-    const lease = acquireMemoryLockSync(root);
+    const p = paths();
+    const root = p.root;
+    const file = p.memory;
+    const lease = acquireMemoryLockSync(root, baseOpt());
     try {
       const onDisk = fs.existsSync(file) ? fs.readFileSync(file) : Buffer.alloc(0);
       const fresh = onDisk.length ? parseStore(onDisk.toString('utf8')) : null;
@@ -2949,7 +2601,7 @@ function createCli(deps) {
       }
       const bytes = Buffer.from(serialize(model), 'utf8');
       if (onDisk.equals(bytes)) return false; // no change: no backup, no rewrite
-      const backup = backupMemoryFile(root, onDisk);
+      const backup = backupMemoryFile(root, onDisk, baseOpt());
       atomicReplace(file, bytes);
       process.env.PSM_QUIET || console.error(`PSM_BACKUP: ${backup.file}`);
       return true;
@@ -2995,7 +2647,7 @@ function createCli(deps) {
   // remains the only source of truth, including when an unrelated record is
   // written after an external evidence append.
   function syncProjections(model) {
-    const ledger = readLedger(paths().root);
+    const ledger = readLedger(paths().root, baseOpt());
     for (const record of model.records) {
       const projection = projectEvents(ledger.events, record.id, recordVersion(record));
       record.positive = projection.positive;
@@ -3125,8 +2777,14 @@ min_freshness: ${config.min_freshness}
     'config.yaml', 'memory.md', 'evidence.jsonl', 'tags.json',
     'cache.jsonl', 'cache.lock', 'memory.lock', 'evidence.lock',
     'backups', 'psm-cli.js', 'view-memoery.js',
+    // 库内说明文件（spec §3.5，工单 14）：README 是可选文档，不是核心文件；
+    // 它的存在不得把有效库判为来源不明，也不得被当成核心库。
+    'README.md',
     // 接入中断凭据（工单 05）：存在即代表同一次接入未完成；成功后由执行阶段清除。
     'setup-resume.json',
+    // 固定根 Wiki 目录（工单 13，spec §3.1）：正常 wiki/ 是有效库的可选目录，
+    // 不因它的存在把有效库判为来源不明；核心缺失、损坏与真正不明条目仍按原门禁。
+    'wiki',
   ]);
   const LIBRARY_LABELS = {
     missing: '缺库',
@@ -3177,6 +2835,12 @@ min_freshness: ${config.min_freshness}
       reasons: [], missing_files: [], unknown_entries: [],
       tags_enabled: true, tags_diagnostics: [], writable: false,
     };
+    const unsafe = p.dataRootDiagnostics.find((item) => item.severity === 'unusable');
+    if (unsafe) {
+      state.state = 'corrupt'; state.label = LIBRARY_LABELS.corrupt; state.failure_point = '目录';
+      state.reasons.push(`${unsafe.dir}：${unsafe.issue}`);
+      return state;
+    }
     if (!fs.existsSync(p.base)) {
       state.reasons.push('记忆库目录不存在');
       state.missing_files = [...LIBRARY_CORE_FILES];
@@ -3220,7 +2884,7 @@ min_freshness: ${config.min_freshness}
     }
     if (!state.missing_files.includes('evidence.jsonl')) {
       try {
-        const ledgerState = readLedger(p.root, { required: false });
+        const ledgerState = readLedger(p.root, { required: false, ...baseOpt() });
         if (ledgerState.errors?.length) ledgerBroken = ledgerState.errors.map((x) => x.message).join('；');
       } catch (error) { ledgerBroken = error.message; }
     }
@@ -3243,7 +2907,7 @@ min_freshness: ${config.min_freshness}
       state.state = 'valid'; state.label = LIBRARY_LABELS.valid;
     }
     // 仅可选标签异常：只停用标签检索，普通检索与读写照常。
-    const taxonomy = loadTagTaxonomy(p.root);
+    const taxonomy = loadTagTaxonomy(p.root, baseOpt());
     state.tags_enabled = taxonomy.enabled !== false;
     state.tags_diagnostics = taxonomy.diagnostics || [];
     state.writable = state.state === 'valid';
@@ -3329,7 +2993,7 @@ min_freshness: ${config.min_freshness}
         }),
       });
     }
-    fs.mkdirSync(p.base, { recursive: true }); if (!fs.existsSync(p.config)) fs.writeFileSync(p.config, configText(CONFIG_DEFAULT)); if (!fs.existsSync(p.memory)) fs.writeFileSync(p.memory, '<!-- <psm-store version="1" next_id="0001" group_dimension="" /> -->\n'); initializeLedger(p.root);
+    fs.mkdirSync(p.base, { recursive: true }); if (!fs.existsSync(p.config)) fs.writeFileSync(p.config, configText(CONFIG_DEFAULT)); if (!fs.existsSync(p.memory)) fs.writeFileSync(p.memory, '<!-- <psm-store version="1" next_id="0001" group_dimension="" /> -->\n'); initializeLedger(p.root, baseOpt());
     // setup 通道（--no-gitignore）：只建必要库文件，不增删 .gitignore（spec §3.4
     // 禁止接入流程改写旧暂存忽略项）；legacy 裸 init 保持写 cache 屏蔽块。
     if (!has('--no-gitignore')) ensureCacheIgnored(p.root);
@@ -3374,6 +3038,8 @@ min_freshness: ${config.min_freshness}
     return { exists: true, symlink, hash, official, up_to_date: hash !== null && hash === current };
   }
   function runtimeInstall() {
+    const selected = paths();
+    if (selected.dataRootDiagnostics.some((item) => item.severity === 'unusable')) throw Error('PSM_RUNTIME_REFUSED: 库目录不可安全使用');
     const source = distributionPath();
     if (!fs.existsSync(source)) throw Error(`PSM_RUNTIME_REFUSED: 发行产物缺失 ${source}；请先构建 runtime-dist/${RUNTIME_FILE}`);
     const target = runtimeTarget();
@@ -3415,6 +3081,8 @@ min_freshness: ${config.min_freshness}
     });
   }
   function runtimeUpdate() {
+    const selected = paths();
+    if (selected.dataRootDiagnostics.some((item) => item.severity === 'unusable')) throw Error('PSM_RUNTIME_REFUSED: 库目录不可安全使用');
     const source = distributionPath();
     if (!fs.existsSync(source)) throw Error(`PSM_RUNTIME_REFUSED: 发行产物缺失 ${source}；请先构建 runtime-dist/${RUNTIME_FILE}`);
     const target = runtimeTarget();
@@ -3468,11 +3136,20 @@ min_freshness: ${config.min_freshness}
     const openMode = process.env.PSM_VIEWER_OPEN === 'echo'
       ? 'echo'
       : (args.includes('--no-open') || process.env.PSM_VIEWER_OPEN === '0' ? '' : 'open');
-    const root = paths().root;
+    const selected = paths();
+    const unsafe = selected.dataRootDiagnostics.find((item) => item.severity === 'unusable');
+    if (unsafe) throw Error(`${unsafe.dir}：${unsafe.issue}`);
+    const root = selected.root;
     const token = crypto.randomBytes(32).toString('hex');
     const { server: httpServer } = server.createViewerServer({
       fs, path, crypto, http, store, lock, ledger, tags, cache,
       projectRoot: root, token, pageHtml: page.VIEWER_PAGE_HTML,
+      // 统一选址（工单 14）：查看器读同一库（记忆、账本、缓存、标签、锁同库）。
+      baseDir: selected.base,
+      rootUnchanged: deps.dataRootIdentity ? (() => {
+        const expected = deps.dataRootIdentity(root);
+        return () => Boolean(expected) && deps.dataRootIdentity(root) === expected;
+      })() : undefined,
     });
     try {
       await new Promise((resolve, reject) => {
@@ -3485,7 +3162,7 @@ min_freshness: ${config.min_freshness}
     }
     const url = 'http://127.0.0.1:' + httpServer.address().port + '/#token=' + token;
     console.log('PSM_VIEWER_URL: ' + url);
-    console.log('记忆目录: ' + path.join(root, '.project-self-memory'));
+    console.log('记忆目录: ' + paths().base);
     console.log('只监听本机回环；停止服务请按 Ctrl+C。');
     if (openMode) launchBrowser(url, openMode);
     return new Promise(() => {}); // 前台长驻：由 HTTP 服务持有事件循环
@@ -3518,7 +3195,10 @@ min_freshness: ${config.min_freshness}
     if (!stat) return { exists: false, symlink: false, hash: null, official: false, current, up_to_date: false };
     const symlink = stat.isSymbolicLink();
     const hash = stat.isFile() && !symlink ? publishedSha(target) : null;
-    const official = hash ? ((release && release.knownViewerHashes) || []).includes(hash) : false;
+    // 官方判定与 runtime status 同一语义（工单10 对齐）：发行物自身即当前官方
+    // 产物；已知列表识别的是「官方旧版」。缺 hash===current 分支会把未发布期的
+    // 当前产物误判成「无法判定官方版本」。
+    const official = hash ? (hash === current || ((release && release.knownViewerHashes) || []).includes(hash)) : false;
     return { exists: true, symlink, hash, official, current, up_to_date: hash !== null && current !== null && hash === current };
   }
   function viewerCommand() {
@@ -3537,8 +3217,8 @@ min_freshness: ${config.min_freshness}
     throw Error('未知 viewer 子命令');
   }
 
-  function validate() { const config = loadConfig(); let store; try { store = loadStore(); validateLedger(paths().root); } catch (e) { die(e.message); } const errors = [...config.errors, ...validateModel(store)]; if (errors.length) die(errors.map((x) => `${x.kind}: ${x.message}`).join('\n')); console.log('PSM_VALID'); }
-  function diagnose() { const library = libraryState(); const config = loadConfig(); let model; let evidenceError = null; try { model = loadStore(); try { validateLedger(paths().root); } catch (error) { evidenceError = issue('evidence', error.message, { impact: 'fatal' }); } } catch (e) { return json({ library_state: library.state, library_reasons: library.reasons, config: config.errors, store: [issue('store', e.message, { impact: 'fatal' })], group: [], record: [], legacy: [], evidence: [], valid_records: 0, write_safe: false }); } const errors = writeErrors(model); if (evidenceError) errors.push(evidenceError); const by = (kind) => errors.filter((x) => x.kind === kind); const badIds = new Set(by('record').map((x) => x.id)); json({ library_state: library.state, library_reasons: library.reasons, config: config.errors, store: by('store'), group: by('group'), record: by('record'), legacy: model.legacy.map((content, index) => ({ line: index + 1, content })), evidence: by('evidence'), tags: loadTagTaxonomy(paths().root).diagnostics, valid_records: Math.max(0, model.records.filter((x) => !badIds.has(x.id)).length), write_safe: errors.length === 0 && library.state === 'valid' }); }
+  function validate() { const config = loadConfig(); let store; try { store = loadStore(); validateLedger(paths().root, baseOpt()); } catch (e) { die(e.message); } const errors = [...config.errors, ...validateModel(store)]; if (errors.length) die(errors.map((x) => `${x.kind}: ${x.message}`).join('\n')); console.log('PSM_VALID'); }
+  function diagnose() { const library = libraryState(); const config = loadConfig(); let model; let evidenceError = null; try { model = loadStore(); try { validateLedger(paths().root, baseOpt()); } catch (error) { evidenceError = issue('evidence', error.message, { impact: 'fatal' }); } } catch (e) { return json({ library_state: library.state, library_reasons: library.reasons, config: config.errors, store: [issue('store', e.message, { impact: 'fatal' })], group: [], record: [], legacy: [], evidence: [], valid_records: 0, write_safe: false }); } const errors = writeErrors(model); if (evidenceError) errors.push(evidenceError); const by = (kind) => errors.filter((x) => x.kind === kind); const badIds = new Set(by('record').map((x) => x.id)); json({ library_state: library.state, library_reasons: library.reasons, config: config.errors, store: by('store'), group: by('group'), record: by('record'), legacy: model.legacy.map((content, index) => ({ line: index + 1, content })), evidence: by('evidence'), tags: loadTagTaxonomy(paths().root, baseOpt()).diagnostics, valid_records: Math.max(0, model.records.filter((x) => !badIds.has(x.id)).length), write_safe: errors.length === 0 && library.state === 'valid' }); }
   /**
    * 只读库状态查询：任何时候都可执行，不创建、不修改任何文件。
    * 宿主与用户据此判断「该继续独立工作」还是「该停用记忆」。
@@ -3557,6 +3237,8 @@ min_freshness: ${config.min_freshness}
       tags_diagnostics: state.tags_diagnostics,
       notice: libraryNotice(state),
       next_step: LIBRARY_NEXT_STEP[state.state],
+      data_root: paths().base,
+      coexistence: paths().dataRootCoexistence,
     });
   }
   function read() {
@@ -3569,23 +3251,22 @@ min_freshness: ${config.min_freshness}
     }
     if (state.state === 'half_initialized') die(libraryNotice(state));
     if (state.state === 'corrupt') die(libraryNotice(state));
-    const model = loadStore(); const ledger = readLedger(paths().root); const errors = validateModel(model); if (errors.some((x) => x.impact === 'fatal')) die(errors.map((x) => x.message).join('；')); const invalid = new Set(errors.filter((x) => x.kind === 'record').map((x) => x.id)); const wanted = new Set((opt('--ids') || '').split(',').filter(Boolean)); const wantedGroups = new Set((opt('--group') || '').split(',').filter(Boolean)); const wantedTags = new Set((opt('--tag') || '').split(',').filter(Boolean)); const type = opt('--type'); const visible = model.records.filter((x) => x.status === 'active' && !invalid.has(x.id) && (!wantedTags.size || x.tags.some((tag) => wantedTags.has(tag))) && (!wanted.size || wanted.has(x.id)) && (!wantedGroups.size || wantedGroups.has(x.group)) && (!type || x.type === type)); let lastGroup = Symbol('none'); for (const record of visible) { const version = recordVersion(record); const projection = projectEvents(ledger.events, record.id, version); if (record.group !== lastGroup) { const group = model.groups.find((x) => x.id === record.group); if (group) console.log(`## ${group.title}`); lastGroup = record.group; } console.log(`[${record.id}][${TYPE_LABEL[record.type]}] ${record.content}`); } }
+    const model = loadStore(); const ledger = readLedger(paths().root, baseOpt()); const errors = validateModel(model); if (errors.some((x) => x.impact === 'fatal')) die(errors.map((x) => x.message).join('；')); const invalid = new Set(errors.filter((x) => x.kind === 'record').map((x) => x.id)); const wanted = new Set((opt('--ids') || '').split(',').filter(Boolean)); const wantedGroups = new Set((opt('--group') || '').split(',').filter(Boolean)); const wantedTags = new Set((opt('--tag') || '').split(',').filter(Boolean)); const type = opt('--type'); const visible = model.records.filter((x) => x.status === 'active' && !invalid.has(x.id) && (!wantedTags.size || x.tags.some((tag) => wantedTags.has(tag))) && (!wanted.size || wanted.has(x.id)) && (!wantedGroups.size || wantedGroups.has(x.group)) && (!type || x.type === type)); let lastGroup = Symbol('none'); for (const record of visible) { const version = recordVersion(record); const projection = projectEvents(ledger.events, record.id, version); if (record.group !== lastGroup) { const group = model.groups.find((x) => x.id === record.group); if (group) console.log(`## ${group.title}`); lastGroup = record.group; } console.log(`[${record.id}][${TYPE_LABEL[record.type]}] ${record.content}`); } }
   function add() { requireWritableLibrary(); const type = opt('--type'); if (!TYPES.has(type)) throw Error('--type 必须是合法类型'); const model = loadStore(); mustWritable(model); const group = opt('--group'); if (group && !model.groups.some((x) => x.id === group)) throw Error(`未知分组: ${group}`); const id = newId(model); model.records.push({ id, type, status: 'active', positive: 0, negative: 0, created_at: timestamp(), last_scored_at: '', content: contentInput(), group }); save(model); console.log(id); }
   function update() {
     requireWritableLibrary();
     const model = loadStore(); mustWritable(model); const record = find(model, args[1]);
     expectRecordVersion(model, record.id);
-    const old = projectRecord(paths().root, record);
+    const old = projectRecord(paths().root, record, baseOpt());
     record.content = contentInputFor(model, record.id);
     if (has('--keep-score')) {
       appendEvent(paths().root, {
         record_id: record.id,
         record_version: recordVersion(record),
         task_id: `manual-${process.pid}`,
-        kind: 'projection_repair',
-        source: 'system',
+        kind: 'projection_repair',        source: 'system',
         projection: { positive: old.positive, negative: old.negative },
-      });
+      }, baseOpt());
     } else {
       record.positive = 0; record.negative = 0; record.last_scored_at = '';
     }
@@ -3610,9 +3291,9 @@ min_freshness: ${config.min_freshness}
       if (vote !== '+1' && vote !== '-1') throw Error('日常评分只接受 +1 或 -1');
       input = { ...common, kind: vote === '+1' ? 'human_positive' : 'human_negative', source: 'manual' };
     }
-    appendEvent(paths().root, input);
+    appendEvent(paths().root, input, baseOpt());
     save(model);
-    json(projectRecord(paths().root, record));
+    json(projectRecord(paths().root, record, baseOpt()));
   }
   function merge() {
     requireWritableLibrary();
@@ -3631,17 +3312,17 @@ min_freshness: ${config.min_freshness}
         { record_id: keep, record_version: keepVersion },
         { record_id: remove, record_version: removedVersion },
       ],
-    });
+    }, baseOpt());
     model.records = model.records.filter((x) => x.id !== remove); save(model); console.log(keep);
   }
   /** Explicit taxonomy writes share the memory lock; never serialize the main store. */
   function saveTaxonomy(makeNext) {
     const p = paths();
-    const lease = acquireMemoryLockSync(p.root);
+    const lease = acquireMemoryLockSync(p.root, baseOpt());
     try {
       const target = path.join(p.base, 'tags.json');
       if (fs.existsSync(target) && fs.lstatSync(target).isSymbolicLink()) throw Error('拒绝替换 tags.json 符号链接');
-      const current = loadTagTaxonomy(p.root);
+      const current = loadTagTaxonomy(p.root, baseOpt());
       const next = normaliseTaxonomy(makeNext(current));
       const bytes = Buffer.from(JSON.stringify(next, null, 2) + '\n');
       if (bytes.length > 1024 * 1024) throw Error('tags.json 超过 1 MiB，拒绝写入');
@@ -3667,7 +3348,7 @@ min_freshness: ${config.min_freshness}
     const sub = args[1] || 'show';
     if (sub === 'apply' || sub === 'set') requireWritableLibrary();
     const model = loadStore();
-    const loaded = loadTagTaxonomy(paths().root);
+    const loaded = loadTagTaxonomy(paths().root, baseOpt());
     if (sub === 'show') return json(loaded);
     if (sub === 'suggest') return json(suggestTaxonomy(model.records, loaded));
     if (sub === 'stats') return json({ total_records: model.records.length, tagged_records: model.records.filter((r) => r.tags.length).length, tags: tagCatalog(model.records), diagnostics: loaded.diagnostics });
@@ -3719,11 +3400,11 @@ min_freshness: ${config.min_freshness}
     const p = paths(); const legacyTemp = writePrepared(p.legacy, newLegacy); const memoryTemp = writePrepared(p.memory, newMemory); try { fs.renameSync(legacyTemp, p.legacy); fs.renameSync(memoryTemp, p.memory); } catch (e) { if (fs.existsSync(legacyTemp)) fs.unlinkSync(legacyTemp); if (fs.existsSync(memoryTemp)) fs.unlinkSync(memoryTemp); throw e; } json(result); }
   function evidence() {
     const sub = args[1];
-    if (sub === 'validate') return json(validateLedger(paths().root));
+    if (sub === 'validate') return json(validateLedger(paths().root, baseOpt()));
     if (sub === 'inspect') {
       return json(inspectLedger(paths().root, {
         event_id: opt('--event-id'), record_id: opt('--record-id'), record_version: opt('--record-version'),
-      }));
+      }, baseOpt()));
     }
     if (sub === 'migrate') {
       // 账本写入属于库内写入：只有有效库可迁移，缺库/半初始化/损坏库一律拒绝。
@@ -3731,8 +3412,8 @@ min_freshness: ${config.min_freshness}
       const model = loadStore();
       const errors = writeErrors(model);
       if (errors.length) throw Error(`拒绝迁移损坏库: ${errors.map((x) => x.message).join('；')}`);
-      initializeLedger(paths().root);
-      const result = migrateLegacyScores(paths().root, model.records);
+      initializeLedger(paths().root, baseOpt());
+      const result = migrateLegacyScores(paths().root, model.records, baseOpt());
       save(model);
       return json(result);
     }
@@ -3762,7 +3443,7 @@ min_freshness: ${config.min_freshness}
       if (opt('--projection') !== null) {
         try { input.projection = JSON.parse(opt('--projection')); } catch (error) { throw Error(`projection 不是合法 JSON: ${error.message}`); }
       }
-      const result = appendEvent(paths().root, input);
+      const result = appendEvent(paths().root, input, baseOpt());
       save(model);
       return json(result);
     }
@@ -3802,7 +3483,9 @@ min_freshness: ${config.min_freshness}
   function ensureCacheIgnored(root) {
     const file = path.join(root, '.gitignore');
     // 运行时产物一律不入库：暂存区、锁文件与备份目录。
-    const block = `${CACHE_IGNORE_START}\n# 运行时产物：跨会话暂存与并发锁，不入版本库\n/.project-self-memory/cache.jsonl\n/.project-self-memory/cache.lock\n/.project-self-memory/memory.lock\n/.project-self-memory/evidence.lock\n/.project-self-memory/backups\n${CACHE_IGNORE_END}\n`;
+    // 屏蔽路径跟随实际选中的库目录（工单 14）：新库是 .psm/，旧库是 .project-self-memory/。
+    const slot = path.basename(paths().base);
+    const block = `${CACHE_IGNORE_START}\n# 运行时产物：跨会话暂存与并发锁，不入版本库\n/${slot}/cache.jsonl\n/${slot}/cache.lock\n/${slot}/memory.lock\n/${slot}/evidence.lock\n/${slot}/backups\n${CACHE_IGNORE_END}\n`;
     const current = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
     const from = current.indexOf(CACHE_IGNORE_START);
     const to = current.indexOf(CACHE_IGNORE_END);
@@ -3878,19 +3561,19 @@ min_freshness: ${config.min_freshness}
       base_content: baseContent, payload, evidence, source, created_at: timestamp(),
       processed_at: null, status: 'pending',
     });
-    const lease = acquireLockSync(cachePaths(paths().root).lock);
+    const lease = acquireLockSync(cachePaths(paths().root, baseOpt()).lock);
     try {
-      const entries = readCache(paths().root);
+      const entries = readCache(paths().root, baseOpt());
       const existing = entries.find((item) => item.event_id === eventId);
       if (existing) return json({ event_id: eventId, status: existing.status, duplicate: true });
       entries.push(entry);
-      writeCache(paths().root, entries);
+      writeCache(paths().root, entries, baseOpt());
       return json({ event_id: eventId, status: 'pending', duplicate: false });
     } finally { lease.release(); }
   }
 
   function cacheList() {
-    const entries = readCache(paths().root);
+    const entries = readCache(paths().root, baseOpt());
     const scoped = entries.filter((entry) => entry.status === 'pending');
     const { model, versions } = cacheStoreSnapshot();
     const derived = deriveStale(scoped, versions);
@@ -3906,7 +3589,7 @@ min_freshness: ${config.min_freshness}
   }
 
   function cacheShow() {
-    const entries = readCache(paths().root);
+    const entries = readCache(paths().root, baseOpt());
     const index = cacheEntryIndex(entries, args[2]);
     const entry = entries[index];
     const { model, versions } = cacheStoreSnapshot();
@@ -3923,15 +3606,15 @@ min_freshness: ${config.min_freshness}
    */
   function cacheMarkDiscarded(id) {
     requireWritableLibrary();
-    const lease = acquireLockSync(cachePaths(paths().root).lock);
+    const lease = acquireLockSync(cachePaths(paths().root, baseOpt()).lock);
     try {
-      const entries = readCache(paths().root);
+      const entries = readCache(paths().root, baseOpt());
       const index = cacheEntryIndex(entries, id);
       const entry = entries[index];
       if (entry.status === 'applied') throw Error(`cache 条目已落库，不能再丢弃: ${id}`);
       if (entry.status !== 'discarded') {
         entries[index] = { ...entry, status: 'discarded', processed_at: timestamp() };
-        writeCache(paths().root, entries);
+        writeCache(paths().root, entries, baseOpt());
       }
       return json({ event_id: id, status: 'discarded' });
     } finally { lease.release(); }
@@ -3954,9 +3637,9 @@ min_freshness: ${config.min_freshness}
     if (!id) throw Error('必须提供 --id');
     if (decision !== 'write' && decision !== 'discard') throw Error('--decision 必须是 write 或 discard');
     if (decision === 'discard') return cacheMarkDiscarded(id);
-    const lease = acquireLockSync(cachePaths(paths().root).lock);
+    const lease = acquireLockSync(cachePaths(paths().root, baseOpt()).lock);
     try {
-      const entries = readCache(paths().root);
+      const entries = readCache(paths().root, baseOpt());
       const index = cacheEntryIndex(entries, id);
       const entry = entries[index];
       if (entry.status !== 'pending') throw Error(`cache 条目不是 pending（${entry.status}），拒绝落库: ${id}`);
@@ -3971,7 +3654,7 @@ min_freshness: ${config.min_freshness}
       const result = cacheWriteThrough(entry, model);
       const next = entries.slice();
       next[index] = { ...entry, status: 'applied', processed_at: timestamp() };
-      writeCache(paths().root, next);
+      writeCache(paths().root, next, baseOpt());
       return json({ event_id: id, status: 'applied', ...result });
     } finally { lease.release(); }
   }
@@ -4023,7 +3706,7 @@ min_freshness: ${config.min_freshness}
       // source 沿用账本既有约定：自动来源的 kind 记 automatic，人工的记 manual。
       source: AUTOMATIC_EVIDENCE_KINDS.has(kind) ? 'automatic' : 'manual',
       observed_at: entry.evidence.observed_at || undefined,
-    });
+    }, baseOpt());
     save(model);
     return { record_id: record.id, evidence_kind: kind };
   }
@@ -4033,9 +3716,9 @@ min_freshness: ${config.min_freshness}
     const olderThan = opt('--older-than');
     const days = olderThan === null ? null : Number(String(olderThan).replace(/d$/, ''));
     if (days !== null && (!Number.isFinite(days) || days < 0)) throw Error('--older-than 必须是天数（如 7d）');
-    const lease = acquireLockSync(cachePaths(paths().root).lock);
+    const lease = acquireLockSync(cachePaths(paths().root, baseOpt()).lock);
     try {
-      const entries = readCache(paths().root);
+      const entries = readCache(paths().root, baseOpt());
       const { model, versions } = cacheStoreSnapshot();
       const derived = deriveStale(entries, versions);
       const cutoff = days === null ? null : Date.now() - days * 86400000;
@@ -4050,28 +3733,34 @@ min_freshness: ${config.min_freshness}
         if (processed && oldEnough) removed.push(entry.event_id);
         else kept.push(entry);
       }
-      if (removed.length) writeCache(paths().root, kept);
+      if (removed.length) writeCache(paths().root, kept, baseOpt());
       return json({ removed: removed.length, kept: kept.length, removed_ids: removed });
     } finally { lease.release(); }
   }
 
-  function cacheCommand() {
-    const sub = args[1] || 'list';
-    if (sub === 'add') return cacheAdd();
-    if (sub === 'list') return cacheList();
-    if (sub === 'show') return cacheShow();
-    if (sub === 'discard') {
-      // 与 `cache apply --decision discard` 同一入口：`--id` 优先，兼容位置参数。
-      const id = opt('--id') || args[2];
-      if (!id) throw Error('必须提供 --id');
-      return cacheMarkDiscarded(id);
-    }
-    if (sub === 'apply') return cacheApply();
-    if (sub === 'prune') return cachePrune();
-    throw Error('未知 cache 子命令');
+  /**
+   * 旧暂存子命令退役报停（spec §6.3，工单10）：写语境的 cache 子命令一律明确
+   * 失败并给新版用法——不转换成直接写入或任务，不执行附带任务，不触碰旧候选
+   * 文件（不标记、不落库、不清理）。退役发生在任何读库、取锁、写盘之前。
+   * cache list / cache show 保留为只读复核入口（spec §6.5：用户点名才只读复核）。
+   */
+  function retireCacheWriteCommand(sub) {
+    throw Error(`暂存子命令已退役（cache ${sub}）：新版不再提供暂存或批量落库，旧候选文件保持原状。`
+      + '内容与使用反馈一律经任务收尾确认直写（自然语言收尾或 MemorySession 收尾预览勾选）；'
+      + '旧候选如需只读复核，用 cache list / cache show 查看，确认走新版收尾流程。');
   }
 
-  async function main() { const command = args[0]; try { if (command === 'init') return initialize(); if (command === 'validate') return validate(); if (command === 'diagnose') return diagnose(); if (command === 'library-status') return libraryStatus(); if (command === 'read') return read(); if (command === 'preview') return preview(); if (command === 'runtime') return runtimeCommand(); if (command === 'tags') return tagsCommand(); if (command === 'catalog') { validateLedger(paths().root); const model = loadStore(); const invalid = new Set(validateModel(model).filter((x) => x.kind === 'record').map((x) => x.id)); if (opt('--by') === 'tag') { const active = model.records.filter((r) => r.status === 'active' && !invalid.has(r.id)); const result = tagCatalog(active); if (!result.length) console.error(`PSM_CATALOG: ${JSON.stringify({ mode: 'tag', tag_count: 0, record_count: active.length, next_command: active.length ? null : 'init' })}`); return json(result); } const active = model.records.filter((r) => r.status === 'active' && !invalid.has(r.id)); const groups = model.groups.map((g) => ({ ...g, count: active.filter((r) => r.group === g.id).length })); if (!groups.length) console.error(`PSM_CATALOG: ${JSON.stringify({ mode: 'group', group_count: 0, record_count: active.length, next_command: active.length ? 'catalog --by tag' : 'init' })}`); return json(groups); } if (command === 'inspect') { const model = loadStore(); if (has('--legacy')) { const source=legacySource(); return json({ snapshot: source.snapshot, items: source.items.map((item, i) => ({ temporary_id: `U${String(i + 1).padStart(3, '0')}`, source_hash: item.source_hash, content: item.bytes.toString('utf8') })) }); } validateLedger(paths().root); if (/^\d/.test(args[1] || '')) return json(projectRecord(paths().root, find(model, args[1]))); if (has('--trim-candidates')) return json(model.records.map((r) => projectRecord(paths().root, r)).filter((r) => r.positive - r.negative < 0 || (r.negative >= 3 && r.negative >= r.positive))); return json(has('--groups') ? model.groups : model); } if (command === 'add') return add(); if (command === 'update') return update(); if (command === 'status') { requireWritableLibrary(); const m=loadStore(); mustWritable(m); const r=find(m,args[1]); expectRecordVersion(m, r.id); if(!STATUS.has(args[2])) throw Error('状态非法'); r.status=args[2]; save(m); return console.log(r.id); } if (command === 'delete') { requireWritableLibrary(); const m=loadStore(); mustWritable(m); const ids=new Set((opt('--ids')||'').split(',').filter(Boolean)); if (opt('--expect-version') !== null) { if (ids.size !== 1) throw Error('--expect-version 只支持单 ID 删除'); expectRecordVersion(m, [...ids][0]); } m.records=m.records.filter((r)=>!ids.has(r.id)); save(m); return console.log('PSM_DELETED'); } if (command === 'score') return score('normal'); if (command === 'score-reset') return score('reset'); if (command === 'score-repair') return score('repair'); if (command === 'merge') return merge(); if (command === 'groups' || command === 'group') return groups(); if (command === 'legacy') return legacy(); if (command === 'evidence' || command === 'migrate-evidence') return evidence(); if (command === 'cache') return cacheCommand(); if (command === 'config') return config(); if (command === 'viewer') return viewerCommand(); if (command === 'migrate-schema') { const model=loadStore(); if(model.store?.version === '1') return console.log('PSM_NO_MIGRATION: 当前已是 v1，无可迁移前版'); throw Error('未知或未来结构化版本不能迁移'); } throw Error('未知命令'); } catch (e) { die(e.message); } }
+  function cacheCommand() {
+    const sub = args[1] || 'list';
+    // 写语境子命令：在一切执行前统一报停（不读库、不取锁、不动文件）。
+    if (['add', 'apply', 'discard', 'prune'].includes(sub)) return retireCacheWriteCommand(sub);
+    if (sub === 'list') return cacheList();
+    if (sub === 'show') return cacheShow();
+    throw Error('未知 cache 子命令；写语境子命令（add/apply/discard/prune）已随暂存流程退役，'
+      + '仅保留只读的 list / show 用于旧候选复核');
+  }
+
+  async function main() { const command = args[0]; try { if (command === 'init') return initialize(); if (command === 'validate') return validate(); if (command === 'diagnose') return diagnose(); if (command === 'library-status') return libraryStatus(); if (command === 'read') return read(); if (command === 'preview') return preview(); if (command === 'runtime') return runtimeCommand(); if (command === 'tags') return tagsCommand(); if (command === 'catalog') { validateLedger(paths().root, baseOpt()); const model = loadStore(); const invalid = new Set(validateModel(model).filter((x) => x.kind === 'record').map((x) => x.id)); if (opt('--by') === 'tag') { const active = model.records.filter((r) => r.status === 'active' && !invalid.has(r.id)); const result = tagCatalog(active); if (!result.length) console.error(`PSM_CATALOG: ${JSON.stringify({ mode: 'tag', tag_count: 0, record_count: active.length, next_command: active.length ? null : 'init' })}`); return json(result); } const active = model.records.filter((r) => r.status === 'active' && !invalid.has(r.id)); const groups = model.groups.map((g) => ({ ...g, count: active.filter((r) => r.group === g.id).length })); if (!groups.length) console.error(`PSM_CATALOG: ${JSON.stringify({ mode: 'group', group_count: 0, record_count: active.length, next_command: active.length ? 'catalog --by tag' : 'init' })}`); return json(groups); } if (command === 'inspect') { const model = loadStore(); if (has('--legacy')) { const source=legacySource(); return json({ snapshot: source.snapshot, items: source.items.map((item, i) => ({ temporary_id: `U${String(i + 1).padStart(3, '0')}`, source_hash: item.source_hash, content: item.bytes.toString('utf8') })) }); } validateLedger(paths().root, baseOpt()); if (/^\d/.test(args[1] || '')) return json(projectRecord(paths().root, find(model, args[1]), baseOpt())); if (has('--trim-candidates')) return json(model.records.map((r) => projectRecord(paths().root, r, baseOpt())).filter((r) => r.positive - r.negative < 0 || (r.negative >= 3 && r.negative >= r.positive))); return json(has('--groups') ? model.groups : model); } if (command === 'add') return add(); if (command === 'update') return update(); if (command === 'status') { requireWritableLibrary(); const m=loadStore(); mustWritable(m); const r=find(m,args[1]); expectRecordVersion(m, r.id); if(!STATUS.has(args[2])) throw Error('状态非法'); r.status=args[2]; save(m); return console.log(r.id); } if (command === 'delete') { requireWritableLibrary(); const m=loadStore(); mustWritable(m); const ids=new Set((opt('--ids')||'').split(',').filter(Boolean)); if (opt('--expect-version') !== null) { if (ids.size !== 1) throw Error('--expect-version 只支持单 ID 删除'); expectRecordVersion(m, [...ids][0]); } m.records=m.records.filter((r)=>!ids.has(r.id)); save(m); return console.log('PSM_DELETED'); } if (command === 'score') return score('normal'); if (command === 'score-reset') return score('reset'); if (command === 'score-repair') return score('repair'); if (command === 'merge') return merge(); if (command === 'groups' || command === 'group') return groups(); if (command === 'legacy') return legacy(); if (command === 'evidence' || command === 'migrate-evidence') return evidence(); if (command === 'cache') return cacheCommand(); if (command === 'config') return config(); if (command === 'viewer') return viewerCommand(); if (command === 'migrate-schema') { const model=loadStore(); if(model.store?.version === '1') return console.log('PSM_NO_MIGRATION: 当前已是 v1，无可迁移前版'); throw Error('未知或未来结构化版本不能迁移'); } throw Error('未知命令'); } catch (e) { die(e.message); } }
 
   /**
    * 唯一入口：注入参数后运行一次命令。
@@ -4079,13 +3768,67 @@ min_freshness: ${config.min_freshness}
    */
   async function run(argv) {
     raw = Array.isArray(argv) ? argv.slice() : [];
-    args = raw.filter((v, i) => v !== '--project-root' && raw[i - 1] !== '--project-root');
+    args = raw.filter((v, i) => !['--project-root', '--expect-data-root'].includes(v)
+      && !['--project-root', '--expect-data-root'].includes(raw[i - 1]));
     opt = (name) => { const i = raw.indexOf(name); return i < 0 ? null : raw[i + 1]; };
     has = (name) => args.includes(name);
     return main();
   }
 
-  return { run };
+  /**
+   * 内置选址（缺省实现，仅在调用方未注入时使用）：与 scripts/data-root.mjs 同语义。
+   * 正常路径由入口注入统一选址模块，避免两份语义漂移。
+   */
+  function builtinSelectDataRoot(projectRoot) {
+    const root = path.resolve(projectRoot || process.cwd());
+    const legacyDir = path.join(root, '.project-self-memory');
+    const newDir = path.join(root, '.psm');
+    const diagnostics = [];
+    const classify = (dir) => {
+      try {
+        const st = fs.lstatSync(dir);
+        if (st.isSymbolicLink()) return 'symlink';
+        if (st.isDirectory()) return 'dir';
+        return 'unusable';
+      } catch (error) {
+        return error.code === 'ENOENT' ? 'missing' : 'unusable';
+      }
+    };
+    const legacyKind = classify(legacyDir);
+    const newKind = classify(newDir);
+    const coexistence = { used: legacyDir, unused: newDir, note: '两库并存：继续使用旧库，不动 .psm/。不合并、不搬动、不删除数据。' };
+    if (legacyKind === 'dir') {
+      let entries = [];
+      let unreadable = null;
+      try { entries = fs.readdirSync(legacyDir); } catch (error) { unreadable = `${error.code ?? 'EUNKNOWN'}: ${error.message}`; }
+      if (unreadable) {
+        diagnostics.push({ severity: 'unusable', dir: legacyDir, issue: `旧库目录不可读取（${unreadable}）`, handling: '停用记忆、只读诊断；不静默切换到 .psm。' });
+        return { slot: 'legacy', dir: legacyDir, diagnostics, coexistence: null };
+      }
+      if (!entries.length) {
+        // 空旧目录：目录已存在即沿用旧槽；缺库判定交给 libraryState（§2 状态表）。
+        diagnostics.push({ severity: 'info', dir: legacyDir, issue: '旧库目录存在但完全为空', handling: '按 §2 缺库处理（提示接入）；目录已存在即沿用，不改选 .psm。' });
+        return { slot: 'legacy', dir: legacyDir, diagnostics, coexistence: newKind === 'dir' ? coexistence : null };
+      }
+      const required = ['memory.md', 'config.yaml', 'evidence.jsonl'];
+      const missing = required.filter((f) => { try { return !fs.statSync(path.join(legacyDir, f)).isFile(); } catch { return true; } });
+      if (missing.length) {
+        diagnostics.push({ severity: 'half-initialized', dir: legacyDir, issue: `旧库非空但核心文件不全（缺 ${missing.join('、')}）`, handling: '半初始化处理：停用记忆、只读诊断；仅显式接入符合续建条件时补缺，不静默切换到 .psm。' });
+      }
+      return { slot: 'legacy', dir: legacyDir, diagnostics, coexistence: newKind === 'dir' ? coexistence : null };
+    }
+    if (legacyKind === 'symlink' || legacyKind === 'unusable') {
+      diagnostics.push({
+        severity: 'unusable', dir: legacyDir,
+        issue: legacyKind === 'symlink' ? '旧库路径是符号链接，不是普通目录，不能安全当库目录使用' : '旧库路径存在但不是普通目录',
+        handling: '停用记忆、只读诊断；不静默切换到 .psm。',
+      });
+      return { slot: 'legacy', dir: legacyDir, diagnostics, coexistence: null };
+    }
+    return { slot: 'new', slotReason: 'legacy-missing', dir: newDir, diagnostics, coexistence: null };
+  }
+
+  return { run, builtinSelectDataRoot };
 }
 
   return { createCli };
@@ -4096,6 +3839,7 @@ const lock = lockFactory({}, fs, path);
 const ledger = ledgerFactory({}, crypto, fs, path);
 const tags = tagsFactory({}, fs, path);
 const cache = cacheFactory({ TYPES: store.TYPES }, crypto, fs, path);
+const dataroot = datarootFactory({}, fs, path);
 const server = serverFactory({});
 const page = pageFactory({});
 const core = coreFactory({});
@@ -4103,8 +3847,8 @@ const core = coreFactory({});
 // 发行信息随产物内联：消费项目不需要额外的清单文件。
 const release = {
   runtimeVersion: "1.0.0",
-  knownRuntimeHashes: [],
-  knownViewerHashes: ["0ecad1b05ee551947cb909bd37c2483857c639e0c464be298992755c3047816c","92926da30ab989988db85f33ec1d3a985989303fff664fe0097e8afe17b14ac4","6bbf63e788262f8815caa0665afb8ba089edf50986dccd49c58983e4fd228353","e73c089a2fe16d938ae977ab305b41a0d9713a00fbe6ba0c79fe3c3af3fe5485","bf9cfb7b9599cee24ed506ae47f69d955e6d7e3e45425db4dac3eb20ab2938b7","40589187a693e4d2a4328bc563887ebf51df6797e6ff09c1041fbd8f57cacadc","f11f86a6c3a7af76747adb53f75fb4dd84a1acc96dce01f51e6008f4a1f5bc37","79f9a7ab5fe8b7b56258b04a01542a3a91dcaa53ac3e14b6fdf985b6cb065ab8","16d6d8f05783d156fdbca5a38033bd3756aa61c581a1d96788de5a8cbeff08c2","4303683b6d96a35b8c4b76958a3eebf30d76166be63619c97c06f0824e7a0e16","7ad7d0dcdbfc01b7a82b24f7508a7ebb5ebb07ed9052eaae41c06061db9712f7","f95284a950a7cec1b35f1e847bf94ec88fff509f27805c41eda55ff6a59704c3","37394fac5db93becbb3b2b221dcfd260e794c971f372a2b31f4281e8a512207b","6152aa7efe83efe12cff86168e19652d144964767aa2305f3f44faf1b9fcff35","f785748a59931a0edf1b3b80050e0267c28ea92aab08432f83e08aa9ab218d27","92c487d98b8618395c489a3ed26a2236d59f7cea3893251efbb22601ceaa54ba","67ee78bf9f79f7c7fcf22051822e53201bac603d20ad360ae5d2334c43f7434f","9798a7b7c324fa2dde7b03d283075eae51590f9f3627e8b42652d8602b54947c","4baca30ab4532dc9da74480b1d6316055524a5a385af51904330d4e378a87902","88137cb4b053f329d3234b47c9f4ccc12717fd089995d06bdc292f37d9c4ef8f","9c6bec1f3d67bd7a699f77e92cab76e4fbdad648c9dca62b7d3eb91c381c92f9","286679e52510622dbf5e9a363f32b233145a3b0b3016de4cc5d75a255c9e6b4e","d193207e49ef04e700ebaa368f10d0cd2d076867c5a0b052c132e436730f05cc","436cc1c497ff8ec90c8139a0355d884fa27d53952a45885e16571d3048bd49d4","e9379af28d5aabb9061b263e6ff760fd109c1334a6305605202535d05757c267","2f293ef7748e3d0eecc743622181345f8a264c5ebc3792bda4db929d33ef1e87","c4f9467beb7dae37dff55a7f8eb70e2acb94019e6f8c2a1a6782b46caf8ff10e","4fcfc56f9ef032f12c59b6c198ac5add31de69372c77cdb1d2f20cd80c5a7658","cdc43635bbaa01149747f145a0debdf6f0d6e58c3031d07ce6efa8d868a1b7df","0201445aa16e4267179695d28e41467c99eeeb7b5e4ace4740c8c2f9848dcadf","9e2cf0e401e3cfd0c5b9ca445bb3af01d2db6465c7b1ce15380b97c9479a9780"],
+  knownRuntimeHashes: ["402db2f5f3cb5dd05188842991108c432ba80d01ba328972f91280497661ce36"],
+  knownViewerHashes: ["0ecad1b05ee551947cb909bd37c2483857c639e0c464be298992755c3047816c","92926da30ab989988db85f33ec1d3a985989303fff664fe0097e8afe17b14ac4","6bbf63e788262f8815caa0665afb8ba089edf50986dccd49c58983e4fd228353","e73c089a2fe16d938ae977ab305b41a0d9713a00fbe6ba0c79fe3c3af3fe5485","bf9cfb7b9599cee24ed506ae47f69d955e6d7e3e45425db4dac3eb20ab2938b7","40589187a693e4d2a4328bc563887ebf51df6797e6ff09c1041fbd8f57cacadc","f11f86a6c3a7af76747adb53f75fb4dd84a1acc96dce01f51e6008f4a1f5bc37","79f9a7ab5fe8b7b56258b04a01542a3a91dcaa53ac3e14b6fdf985b6cb065ab8","16d6d8f05783d156fdbca5a38033bd3756aa61c581a1d96788de5a8cbeff08c2","4303683b6d96a35b8c4b76958a3eebf30d76166be63619c97c06f0824e7a0e16","7ad7d0dcdbfc01b7a82b24f7508a7ebb5ebb07ed9052eaae41c06061db9712f7","f95284a950a7cec1b35f1e847bf94ec88fff509f27805c41eda55ff6a59704c3","37394fac5db93becbb3b2b221dcfd260e794c971f372a2b31f4281e8a512207b","6152aa7efe83efe12cff86168e19652d144964767aa2305f3f44faf1b9fcff35","f785748a59931a0edf1b3b80050e0267c28ea92aab08432f83e08aa9ab218d27","92c487d98b8618395c489a3ed26a2236d59f7cea3893251efbb22601ceaa54ba","67ee78bf9f79f7c7fcf22051822e53201bac603d20ad360ae5d2334c43f7434f","9798a7b7c324fa2dde7b03d283075eae51590f9f3627e8b42652d8602b54947c","4baca30ab4532dc9da74480b1d6316055524a5a385af51904330d4e378a87902","88137cb4b053f329d3234b47c9f4ccc12717fd089995d06bdc292f37d9c4ef8f","9c6bec1f3d67bd7a699f77e92cab76e4fbdad648c9dca62b7d3eb91c381c92f9","286679e52510622dbf5e9a363f32b233145a3b0b3016de4cc5d75a255c9e6b4e","d193207e49ef04e700ebaa368f10d0cd2d076867c5a0b052c132e436730f05cc","436cc1c497ff8ec90c8139a0355d884fa27d53952a45885e16571d3048bd49d4","e9379af28d5aabb9061b263e6ff760fd109c1334a6305605202535d05757c267","2f293ef7748e3d0eecc743622181345f8a264c5ebc3792bda4db929d33ef1e87","c4f9467beb7dae37dff55a7f8eb70e2acb94019e6f8c2a1a6782b46caf8ff10e","4fcfc56f9ef032f12c59b6c198ac5add31de69372c77cdb1d2f20cd80c5a7658","cdc43635bbaa01149747f145a0debdf6f0d6e58c3031d07ce6efa8d868a1b7df","0201445aa16e4267179695d28e41467c99eeeb7b5e4ace4740c8c2f9848dcadf","9e2cf0e401e3cfd0c5b9ca445bb3af01d2db6465c7b1ce15380b97c9479a9780","c22d59bb6d3d6e9f5567368f2e0ae295b0ac94c80d477bec0daa90ba19e16537","11387c49bc22408c363ee8286957d9163d8947713fc8bdb6ca269ca06301ba5a"],
 };
 
 // 单文件产物自身即当前官方发行物。
@@ -4114,6 +3858,8 @@ core.createCli({
   release,
   bundle: true,
   selfPath: path.resolve(process.argv[1] || '.'),
+  // 统一选址（工单 14）：随包运行时注入同一份选址模块，避免副本漂移。
+  selectDataRoot: dataroot.selectDataRoot, dataRootIdentity: dataroot.dataRootIdentity,
 }).run(process.argv.slice(2));
 })().catch((error) => {
   console.error('PSM_ERROR: ' + (error && error.message ? error.message : String(error)));

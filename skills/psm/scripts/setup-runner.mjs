@@ -1,13 +1,13 @@
-// /psm --setup 的确认后执行与中断恢复模块（spec §3，工单 05）。
+// /psm --setup 的确认后执行与中断恢复模块（spec §3，工单 05；接入范围按 §0.1 修订，工单 13）。
 //
 // 职责边界：
 // - confirmed: false（或未提供批准计划）→ 只读：返回预检计划供宿主展示，零写入。
 // - confirmed: true 必须携带 approvedPlan（用户看到的那份计划，含根规则内容快照）；
-//   执行前重出预检做批准绑定核对：根规则状态与内容、库动作、冲突集合、包含性
+//   执行前重出预检做批准绑定核对：根规则状态与内容、库动作、包含性
 //   任一失配即拒绝——动作分类未变也拒（绑定的是文件内容，不是分类）。
-// - decisions 只能指向展示过的冲突；未决冲突拒绝执行，不静默闯关。
-// - 按「双入口安装验收 → init 建库验证 → 写根规则」顺序执行；建库走 setup 专用
-//   通道（init --no-gitignore），不增删 .gitignore（spec §3.4）；legacy 裸 init 不变。
+// - 按「init 建库验证 → 写根规则」顺序执行（spec §0.1：不存在其他技能安装或
+//   验收步骤）；建库走 setup 专用通道（init --no-gitignore），不增删 .gitignore
+//   （spec §3.4）；legacy 裸 init 不变。
 // - 凭据（.project-self-memory/setup-resume.json，v2）记 targets 与逐文件预期
 //   SHA-256（来自同一确定性初始化器 init --dry-run），不存任务内容或授权；成功清除。
 // - 恢复前核对：凭据版本/阶段、已有文件逐字节摘要、targets 外路径——任一不符
@@ -18,23 +18,26 @@ import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
-import { applyPlan, verifyInstall } from './chief-installer.mjs';
 import {
   planSetup,
   RESUME_CREDENTIAL_FILE,
+  OLD_RULE_TEXT,
   RULE_SENTENCE,
 } from './setup-preflight.mjs';
+import { dataRootIdentity } from './data-root.mjs';
+import { renderLibraryReadme } from './readme-template.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SOURCE_ENTRY = path.join(here, 'memory.mjs');
 
-/** 库目录路径与凭据路径。 */
-function libraryBase(projectRoot) {
-  return path.join(projectRoot, '.project-self-memory');
+function credentialPath(base) {
+  return path.join(base, RESUME_CREDENTIAL_FILE);
 }
 
-function credentialPath(projectRoot) {
-  return path.join(libraryBase(projectRoot), RESUME_CREDENTIAL_FILE);
+function assertLibraryIdentity(projectRoot, expected) {
+  if (!expected || dataRootIdentity(projectRoot) !== expected) {
+    throw new Error('所选库目录已变化或不可用，须重新预览并确认');
+  }
 }
 
 /** 默认 runner：参数数组直调源码入口，无 shell 拼接。 */
@@ -72,8 +75,8 @@ export function planSetupWithSnapshot(options) {
  * 批准绑定核对：重出一次只读预检，逐项与用户看到的计划比对。
  * 任一失配即拒绝——即使动作分类（append/create/skip）仍然成立。
  */
-function checkApprovalBinding(projectRoot, snapshotRoot, approvedPlan, runCli, lockFiles) {
-  const current = planSetupWithSnapshot({ projectRoot, snapshotRoot, lockFiles, runCli });
+function checkApprovalBinding(projectRoot, approvedPlan, runCli, lockFiles) {
+  const current = planSetupWithSnapshot({ projectRoot, lockFiles, runCli });
   const reasons = [];
   if (current.rootRule.state !== approvedPlan.rootRule.state
     || current.rootRule.action !== approvedPlan.rootRule.action) {
@@ -82,15 +85,18 @@ function checkApprovalBinding(projectRoot, snapshotRoot, approvedPlan, runCli, l
   if (current.library.action !== approvedPlan.library.action) {
     reasons.push(`库状态已变化：展示时 ${approvedPlan.library.state}/${approvedPlan.library.action}，现场 ${current.library.state}/${current.library.action}`);
   }
+  // 选址漂移（工单 14）：展示时绑定的库目录与现场不一致即拒绝——授权不转到另一库。
+  if (!approvedPlan.library?.identity || current.library.identity !== approvedPlan.library.identity) {
+    reasons.push(`所选库目录已变化：展示时 ${approvedPlan.library.base}，现场 ${current.library.base}；不把原授权转到另一库`);
+  }
+  // README 计划变化：展示时缺文件、现场已存在（或反之）时按现场重新预览，不静默覆盖。
+  if ((approvedPlan.readme?.action ?? null) !== (current.readme?.action ?? null)) {
+    reasons.push(`库内说明文件计划已变化：展示时 ${approvedPlan.readme?.action ?? '无'}，现场 ${current.readme?.action ?? '无'}`);
+  }
   // 展示与现场的内容逐字节比对：分类相同的 append 也可能落在不同字节上。
   const shownText = approvedPlan.rootRule.contentAtPlan;
   if (typeof shownText === 'string' && ruleTextAt(projectRoot) !== shownText) {
     reasons.push('根规则文件内容与展示差异时不一致（批准绑定的是文件内容）');
-  }
-  const currentConflicts = current.install.conflicts.map((c) => c.id).sort().join(',');
-  const shownConflicts = approvedPlan.install.conflicts.map((c) => c.id).sort().join(',');
-  if (currentConflicts !== shownConflicts) {
-    reasons.push(`安装冲突集合已变化：展示时 [${shownConflicts}]，现场 [${currentConflicts}]`);
   }
   if ((current.containment || []).length > 0) {
     reasons.push(...current.containment.map((e) => `包含性复核失败：${e}`));
@@ -107,28 +113,33 @@ function expectedLibraryDigests(projectRoot, runCli) {
 }
 
 /** 写临时接入凭据：targets + 逐文件预期 SHA-256（不含任务内容或授权）。 */
-function writeCredential(projectRoot, runCli) {
+function writeCredential(projectRoot, base, identity, runCli) {
   const digests = expectedLibraryDigests(projectRoot, runCli);
-  const base = libraryBase(projectRoot);
-  fs.mkdirSync(base, { recursive: true });
-  const file = credentialPath(projectRoot);
-  // 独占写：凭据已存在时不覆盖（保持原中断记录，由恢复核对裁决）。
-  if (fs.existsSync(file)) return;
+  assertLibraryIdentity(projectRoot, identity);
+  if (JSON.parse(identity)[4] === 'missing') fs.mkdirSync(base);
+  const created = dataRootIdentity(projectRoot);
+  const [chosen, physical] = created ? JSON.parse(created) : [];
+  if (chosen !== base || physical !== JSON.parse(identity)[1]) {
+    throw new Error('库目录创建后选址变化，须重新预览并确认');
+  }
+  const file = credentialPath(base);
   fs.writeFileSync(file, JSON.stringify({
     version: 2,
     stage: 'awaiting-library',
     targets: [...EXPECTED_LIBRARY_FILES, 'root-rule'],
     expected: Object.fromEntries(digests),
     rule_sentence: RULE_SENTENCE,
-  }, null, 2));
+    library_identity: created,
+  }, null, 2), { flag: 'wx' });
+  return created;
 }
 
-function clearCredential(projectRoot) {
-  const file = credentialPath(projectRoot);
+function clearCredential(base) {
+  const file = credentialPath(base);
   if (fs.existsSync(file)) fs.unlinkSync(file);
 }
 
-/** 根规则写入：create / append 都走这里；写入前复核差异仍成立。 */
+/** 根规则写入：create / append / replace 都走这里；写入前复核差异仍成立。 */
 function writeRootRule(projectRoot, expectAction) {
   const file = path.join(projectRoot, 'AGENTS.md');
   const current = ruleTextAt(projectRoot) ?? '';
@@ -140,6 +151,15 @@ function writeRootRule(projectRoot, expectAction) {
   if (expectAction === 'append' && current.trim() === '') {
     throw new Error('根规则现场与计划不符：计划为追加但文件已消失，拒绝写入');
   }
+  // 旧名替换（工单10）：只换旧句为标准提示句，其余内容逐字节保留；
+  // 现场已不含旧句时授权不转移（须重新预览）。
+  if (expectAction === 'replace') {
+    if (!current.includes(OLD_RULE_TEXT)) {
+      throw new Error('根规则现场与计划不符：旧名规则已不存在，须重新预览，不沿用替换授权');
+    }
+    fs.writeFileSync(file, current.replace(OLD_RULE_TEXT, RULE_SENTENCE));
+    return 'replace';
+  }
   const next = current.trim()
     ? `${current.replace(/\s*$/, '\n')}${RULE_SENTENCE}\n`
     : `${RULE_SENTENCE}\n`;
@@ -148,18 +168,42 @@ function writeRootRule(projectRoot, expectAction) {
 }
 
 /**
+ * 库内 README 写入（spec §3.5/§3.6，工单 14）：
+ * 只在确认接入时补缺；已有文件原样保留、非常规文件不覆盖；
+ * 写入前复核所选库目录与文件状态（选址漂移或文件已出现则拒绝）。
+ */
+function writeLibraryReadme(base, file) {
+  const expected = path.join(base, 'README.md');
+  if (path.resolve(file) !== path.resolve(expected)) {
+    return { ok: false, reason: `所选库目录已变化，拒绝写入：${file}` };
+  }
+  if (fs.existsSync(file)) {
+    let isFile = false;
+    try { isFile = fs.statSync(file).isFile(); } catch { isFile = false; }
+    if (!isFile) return { ok: false, reason: '目标已存在且不是普通文件，不覆盖' };
+    return { ok: true, skipped: true };
+  }
+  fs.mkdirSync(base, { recursive: true });
+  const content = renderLibraryReadme({
+    slot: path.basename(base) === '.psm' ? 'new' : 'legacy',
+    hasLegacyViewer: fs.existsSync(path.join(base, 'view-memoery.js')),
+  });
+  fs.writeFileSync(file, content, { flag: 'wx' });
+  return { ok: true, file };
+}
+
+/**
  * 恢复核对（执行侧第二道，预检已做名字/路径面）：凭据须为 v2 同一次接入记录，
  * 已有文件的字节摘要必须与凭据预期一致，targets 外不得有路径。
  */
-function verifyResumeCredential(projectRoot, credential) {
-  if (!credential || credential.version !== 2 || credential.stage !== 'awaiting-library') {
+function verifyResumeCredential(base, identity, credential) {
+  if (!credential || credential.version !== 2 || credential.stage !== 'awaiting-library' || credential.library_identity !== identity) {
     return { resumable: false, reason: '凭据缺失、版本或阶段不匹配' };
   }
   const expected = credential.expected || {};
   const targets = Array.isArray(credential.targets) ? credential.targets : [];
-  const declared = new Set([...targets, RESUME_CREDENTIAL_FILE]);
-  const base = libraryBase(projectRoot);
-  const entries = fs.existsSync(base) ? fs.readdirSync(base) : [];
+  const declared = new Set([...targets, RESUME_CREDENTIAL_FILE, 'README.md']);
+  const entries = fs.readdirSync(base);
   const unexpected = entries.filter((name) => !declared.has(name));
   if (unexpected.length > 0) {
     return { resumable: false, reason: `库目录含凭据之外的不明内容：${unexpected.join('、')}` };
@@ -186,25 +230,23 @@ function guard(failAt, stage) {
 }
 
 /**
- * 执行一次 /psm --setup。
- * options: { projectRoot, snapshotRoot, lockFiles?, confirmed, approvedPlan?,
- *            decisions?, failAt?, runCli? }
+ * 执行一次 /psm --setup（原生接入）。
+ * options: { projectRoot, lockFiles?, confirmed, approvedPlan?,
+ *            failAt?, runCli? }
  * - confirmed 非 true：只读返回预检计划（含根规则内容快照），零写入。
  * - confirmed true 须携带 approvedPlan（用户看到的那份计划）；执行前做批准绑定。
- * - decisions 只允许指向 approvedPlan 展示过的冲突。
  * - 中断（注入或真实错误）保留已成功部分与凭据。
  * 返回 { ok, applied, pending, errors, stages, plan? }。
  */
-export function runSetup({ projectRoot, snapshotRoot, lockFiles = [], confirmed = false, approvedPlan = null, decisions = {}, failAt = null, runCli = defaultRunCli } = {}) {
+export function runSetup({ projectRoot, lockFiles = [], confirmed = false, approvedPlan = null, failAt = null, runCli = defaultRunCli } = {}) {
   const applied = [];
   const errors = [];
   const stages = {};
   if (!confirmed) {
     // 只读预检：宿主据此展示差异，等待用户确认。
-    const plan = planSetupWithSnapshot({ projectRoot, snapshotRoot, lockFiles, runCli });
+    const plan = planSetupWithSnapshot({ projectRoot, lockFiles, runCli });
     return {
-      ok: false, applied, pending: plan.install.conflicts.map((c) => c.id),
-      errors: ['未确认：以下为只读预检差异，零写入'], stages, plan,
+      ok: false, applied, pending: [], errors: ['未确认：以下为只读预检差异，零写入'], stages, plan,
     };
   }
   if (!approvedPlan) {
@@ -214,85 +256,84 @@ export function runSetup({ projectRoot, snapshotRoot, lockFiles = [], confirmed 
   }
   try {
     // 批准绑定：现场与展示差异逐项核对，失配即拒（分类未变也拒）。
-    const binding = checkApprovalBinding(projectRoot, snapshotRoot, approvedPlan, runCli, lockFiles);
+    const binding = checkApprovalBinding(projectRoot, approvedPlan, runCli, lockFiles);
     if (!binding.bound) {
       errors.push('现场与展示计划不符，拒绝执行', ...binding.reasons);
       return { ok: false, applied, pending: [], errors, stages };
     }
     const plan = binding.current;
-
-    // 冲突决策：只允许指向展示过的冲突；值合法性由 applyPlan 预检兜底。
-    const shownConflictIds = new Set(approvedPlan.install.conflicts.map((c) => c.id));
-    for (const key of Object.keys(decisions)) {
-      if (!shownConflictIds.has(key)) {
-        errors.push(`决策指向未展示的冲突（${key}），拒绝执行`);
-        return { ok: false, applied, pending: [], errors, stages };
-      }
-    }
-    if (plan.install.conflicts.length > 0
-      && !plan.install.conflicts.every((c) => decisions[c.id])) {
-      errors.push(`冲突未决（${plan.install.conflicts.map((c) => c.id).join('、')}）：需要显式决策，未决不执行`);
-      return { ok: false, applied, pending: plan.install.conflicts.map((c) => c.id), errors, stages };
-    }
+    const { base } = plan.library;
+    let identity = plan.library.identity;
+    const checkLibrary = () => assertLibraryIdentity(projectRoot, identity);
+    checkLibrary();
 
     // 现场是中断恢复时先核对凭据；不匹配或含不明内容只报告，不补写或重置。
     if (plan.resume.credential) {
-      const resume = verifyResumeCredential(projectRoot, plan.resume.credential);
+      const resume = verifyResumeCredential(base, identity, plan.resume.credential);
       if (!resume.resumable) {
         errors.push(`接入中断恢复核对未通过：${resume.reason}；只诊断，不补写或重置`);
         return { ok: false, applied, pending: [], errors, stages };
       }
     }
-    if (plan.blocked) {
-      errors.push('预检判定阻断（快照校验失败、库只诊断、包含性失败或根规则冲突），未执行任何写入');
-      return { ok: false, applied, pending: plan.install.conflicts.map((c) => c.id), errors, stages };
-    }
-
-    // 1) 双入口安装（chief-installer 自带预检零写入与独占写）。
-    guard(failAt, 'install');
-    const installResult = applyPlan(plan.install, { decisions });
-    if (!installResult.ok) {
-      errors.push(...installResult.errors);
-      return { ok: false, applied: installResult.applied, pending: installResult.pending, errors, stages };
-    }
-    for (const action of installResult.applied) applied.push({ stage: 'install', ...action });
-    stages.install = true;
-    const verify = verifyInstall({ projectRoot, manifest: plan.install.manifest });
-    if (!verify.ok) {
-      errors.push(...verify.errors.map((e) => `双入口验收失败：${e}`));
+    // 旧名替换（工单10）：blocked 只豁免旧名根规则自身的等待确认——replace
+    // 是用户看过差异并批准的动作。其余阻断来源（坏库 diagnose-only、不明半成品、
+    // 包含性/路径门禁失败、冲突规则）一律照常拦截，不被 replace 连带放行。
+    const rootRuleConfirmationOnly = plan.blocked
+      && plan.rootRule.action === 'replace'
+      && plan.library.action !== 'diagnose-only'
+      && (plan.containment || []).length === 0
+      && plan.rootRule.state === 'old-name';
+    if (plan.blocked && !rootRuleConfirmationOnly) {
+      errors.push('预检判定阻断（库只诊断、包含性失败或根规则冲突），未执行任何写入');
       return { ok: false, applied, pending: [], errors, stages };
     }
-    stages['install-verified'] = true;
 
-    // 2) 建库（setup 通道：init --no-gitignore；缺库 init，半初始化仅在凭据
+    // 1) 建库（setup 通道：init --no-gitignore；缺库 init，半初始化仅在凭据
     //    核对通过时补缺——预检已把可续建项置为 'resume'）。
     if (plan.library.action === 'init' || plan.library.action === 'resume') {
-      if (!fs.existsSync(credentialPath(projectRoot))) {
-        writeCredential(projectRoot, runCli);
+      if (!fs.existsSync(credentialPath(base))) {
+        identity = writeCredential(projectRoot, base, identity, runCli);
         applied.push({ stage: 'credential', kind: 'write-credential', status: 'done' });
       }
       guard(failAt, 'init');
-      const initResult = runCli({ args: ['init', '--no-gitignore', '--project-root', projectRoot] });
+      checkLibrary();
+      const initResult = runCli({ args: ['init', '--no-gitignore', '--project-root', projectRoot, '--expect-data-root', identity] });
       if (initResult.status !== 0) {
         errors.push(`init 失败（status=${initResult.status}）：${initResult.stderr || initResult.stdout}`);
         return { ok: false, applied, pending: [], errors, stages };
       }
       stages.init = true;
-      const check = runCli({ args: ['library-status', '--project-root', projectRoot] });
-      if (JSON.parse(check.stdout).state !== 'valid') {
+      const check = runCli({ args: ['library-status', '--project-root', projectRoot, '--expect-data-root', identity] });
+      if (check.status !== 0 || JSON.parse(check.stdout).state !== 'valid') {
         errors.push('init 后库验证失败：库未达到有效状态');
         return { ok: false, applied, pending: [], errors, stages };
       }
     }
 
-    // 3) 写根规则（写前复核差异仍成立；失败保留完整库）。
+    // 2) 库内 README：只在确认接入时补缺；已有文件不覆盖。
+    if (plan.readme?.action === 'create') {
+      guard(failAt, 'readme');
+      checkLibrary();
+      const readmeResult = writeLibraryReadme(base, plan.readme.path);
+      if (!readmeResult.ok) {
+        errors.push(`库内说明文件写入失败：${readmeResult.reason}`);
+        return { ok: false, applied, pending: [], errors, stages };
+      }
+      applied.push({ stage: 'readme', kind: 'write-readme', status: 'done' });
+      stages.readme = true;
+    } else if (plan.readme?.action === 'skip') {
+      applied.push({ stage: 'readme', kind: 'readme-kept', status: 'done' });
+    }
+
+    checkLibrary();
     guard(failAt, 'root-rule');
     const ruleAction = writeRootRule(projectRoot, plan.rootRule.action);
     applied.push({ stage: 'root-rule', kind: `rule-${ruleAction}`, status: 'done' });
     stages['root-rule'] = true;
 
-    // 4) 成功清除临时凭据；重跑不重复。
-    clearCredential(projectRoot);
+    // 成功后仅清除本库的临时凭据。
+    checkLibrary();
+    clearCredential(base);
     return { ok: true, applied, pending: [], errors, stages };
   } catch (error) {
     errors.push(`${error.code || 'ERROR'}: ${error.message}`);

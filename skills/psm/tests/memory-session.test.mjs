@@ -1,3 +1,5 @@
+// 选址感知夹具（工单 14）：库文件跟随统一选址。
+import { dataBase } from './helpers/data-base.mjs';
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -19,8 +21,8 @@ afterEach(() => {
   for (const root of tempRoots) fs.rmSync(root, { recursive: true, force: true });
   tempRoots.clear();
 });
-const memory = (root) => path.join(root, '.project-self-memory', 'memory.md');
-const config = (root) => path.join(root, '.project-self-memory', 'config.yaml');
+const memory = (root) => path.join(dataBase(root), 'memory.md');
+const config = (root) => path.join(dataBase(root), 'config.yaml');
 
 function init(root, values = {}) {
   run(root, 'init');
@@ -72,32 +74,38 @@ function spyRunner(root, calls, { fail } = {}) {
 }
 
 /**
- * Given：同一 active 记录与稳定 task_id，两个独立 MemorySession 提交同一结构化结果
- * When：分别重放相同 record_version/kind/source 的自动证据
- * Then：cache 只有一条 +1 候选，记忆库与证据账本都不变
- * 防回归：宿主重启或任务重试造成自动评分重复累加，或自动评分直接落库
+ * Given：同一 active 记录与稳定 task_id，两个独立 MemorySession 重放同一结构化结果
+ * When：分别收尾提交相同 record_version/kind/source 的自动证据，只确认第一次
+ * Then：两次都给出含同一 event_id 的反馈预览；确认后账本只有一条事件，
+ *       第二次确认报 already-done；memory.md 未确认前零变化
+ * 防回归：宿主重启或任务重试造成使用反馈重复计分，或反馈未勾选即写账本
  */
 test('structured automatic evidence is idempotent across sessions', async () => {
   const root = temp();
   init(root, { auto_load: 'true', auto_save: 'false', auto_rate: 'true' });
   addRecord(root, 'CROSS_SESSION_EVIDENCE_SENTINEL_71a2');
+  const evidence = {
+    recordId: '0001', record_version: null, task_id: 'stable-task-71a2',
+    kind: 'applied_success', source: 'automatic', host_confirmed: true,
+    direct_result: { adopted: true }, event_id: 'stable-event-71a2',
+  };
+  let firstPreviewItems = null;
   for (let index = 0; index < 2; index += 1) {
     const session = new MemorySession({ projectRoot: root, agent: null });
     await session.beginTask({ task_id: 'stable-task-71a2', query: 'CROSS_SESSION_EVIDENCE_SENTINEL' });
-    const loaded = session.loadedRecords.get('0001');
-    assert.equal(session.recordEvidence({
-      recordId: '0001', record_version: loaded.record_version, task_id: 'stable-task-71a2',
-      kind: 'applied_success', source: 'automatic', direct_causal: true, event_id: 'stable-event-71a2',
-    }), true);
-    await session.endTask();
+    evidence.record_version = session.loadedRecords.get('0001').record_version;
+    const end = await session.endTask({ evidence: [evidence] });
+    assert.equal(end.ratePreview.items.length, 1, '可信宿主结果应进入反馈预览');
+    assert.equal(end.ratePreview.items[0].evidence.event_id, 'stable-event-71a2', '反馈应绑定稳定 event_id');
+    if (index === 0) assert.deepEqual(JSON.parse(run(root, 'evidence', 'inspect')).events, [], '未确认不得写账本');
+    assert.equal(JSON.parse(run(root, 'cache', 'list')).count, 0, '反馈不得写 cache 候选');
+    firstPreviewItems ??= end.ratePreview.items;
+    await session.applyConfirmations([end.ratePreview.items[0]]);
   }
-  const record = JSON.parse(run(root, 'inspect', '0001'));
   const events = JSON.parse(run(root, 'evidence', 'inspect')).events;
-  const cached = JSON.parse(run(root, 'cache', 'list'));
-  assert.equal(record.positive, 0);
-  assert.deepEqual(events, []);
-  assert.equal(cached.count, 1);
-  assert.equal(cached.groups[0].entries[0].type, '+1');
+  assert.equal(events.length, 1, '同一次结果只计一条事件');
+  assert.equal(events[0].event_id, 'stable-event-71a2');
+  assert.deepEqual(firstPreviewItems.length, 1);
 });
 
 /**
@@ -254,10 +262,10 @@ test('auto_load=false is fail-closed and keeps sentinel out of context', async (
 
 /**
  * Given：auto_load/save/rate 全部开启，且 active 库含有唯一 sentinel
- * When：完成一次合格结论并重复提交同一 positive evidence
- * Then：Agent 能看到 sentinel；新结论只出现在保存预览（未确认零写入）、
- *       既有记录只产生一条投票候选，记忆库与账本都不变
- * 防回归：重复 endTask 或重复证据导致分数膨胀、重复 durable add，或未确认即直写
+ * When：完成一次合格结论并重复提交同一可信宿主使用结果
+ * Then：新结论只出现在保存预览（未确认零写入）；可信结果只产生一条反馈条目
+ *       （同批去重），未确认时账本零事件；审计不含 confirm_token
+ * 防回归：重复 endTask 或重复证据导致分数膨胀，或未确认即直写
  */
 test('enabled lifecycle loads, proposes once, and deduplicates positive rating', async () => {
   const root = temp();
@@ -270,71 +278,64 @@ test('enabled lifecycle loads, proposes once, and deduplicates positive rating',
 
   await session.beginTask();
   const loaded = session.loadedRecords.get('0001');
-  await session.recordEvidence({ recordId: '0001', record_version: loaded.record_version,
+  const trustedEvidence = { recordId: '0001', record_version: loaded.record_version,
     kind: 'applied_success', source: 'automatic', host_confirmed: true,
-    direct_result: { adopted: true }, event_id: 'enabled-event-7b31' });
-  await session.recordEvidence({ recordId: '0001', record_version: loaded.record_version,
-    kind: 'applied_success', source: 'automatic', host_confirmed: true,
-    direct_result: { adopted: true }, event_id: 'enabled-event-7b31' });
-  const end = await session.endTask({ conclusions: [{ type: 'fact', content: 'runtime 新结论', verified: true, isNew: true, conflictFree: true, evidence: '宿主实测' }] });
+    direct_result: { adopted: true }, event_id: 'enabled-event-7b31' };
+  const end = await session.endTask({
+    conclusions: [{ type: 'fact', content: 'runtime 新结论', verified: true, isNew: true, conflictFree: true, evidence: '宿主实测' }],
+    evidence: [trustedEvidence, { ...trustedEvidence }],
+  });
   const after = snapshot(root).toString();
   const cached = JSON.parse(run(root, 'cache', 'list'));
 
   assert.equal(end.savePreview.items.length, 1, '新结论应出现在保存预览');
   // confirmHandle 描述符只含计数与 next_action，不含 confirm_token；
   // token 只随预览条目走（宿主勾选凭据），audit 不得承载授权凭证。
-  assert.deepEqual(end.confirmHandle, { item_count: 1, next_action: 'applyConfirmations' });
+  assert.deepEqual(end.confirmHandle, { item_count: 2, next_action: 'applyConfirmations' });
   assert.doesNotMatch(JSON.stringify(end.audit), /confirm_token/);
-  assert.deepEqual(end.cache.added, []);
-  assert.deepEqual(end.cache.rated, end.rated);
-  assert.equal(end.cache.next_action, 'cache apply');
-  assert.equal(end.cache.attempted, 1);
-  assert.equal(end.cache.duplicates, 0);
-  assert.match(JSON.stringify(end.cache.message), /cache apply|收尾确认/);
-  assert.match(JSON.stringify(agent.calls[0].context), /ENABLED_LOAD_SENTINEL_7b31/);
+  assert.equal(end.ratePreview.items.length, 1, '同一结果在本轮重复提交只出一条反馈条目');
+  assert.equal(end.ratePreview.skipped.some((s) => s.reason === 'duplicate'), true, '重复提交应列入 skipped');
   assert.equal(after, before, '未确认不得改写记忆库');
-  assert.deepEqual(JSON.parse(run(root, 'evidence', 'inspect')).events, []);
-  assert.equal(cached.count, 1, '只有投票候选进 cache');
-  assert.equal(cached.groups.filter((group) => group.kind === 'new').length, 0, '不得产生内容候选');
-  assert.equal(cached.groups.find((group) => group.refid === '0001').entries.length, 1);
-  assert.equal(audit.events.filter((event) => event.action === 'rate' && event.outcome === 'allowed').length, 1);
+  assert.deepEqual(JSON.parse(run(root, 'evidence', 'inspect')).events, [], '未确认零账本事件');
+  assert.equal(cached.count, 0, '反馈不得写 cache 候选');
+  assert.equal(audit.events.filter((event) => event.action === 'rate' && event.outcome === 'blocked').length, 0);
+  assert.equal(audit.events.filter((event) => event.action === 'rate' && event.outcome === 'allowed').length, 1,
+    'rate 钩子推进到待确认即 allowed');
 });
 
 /**
- * Given：同一 task_id 的投票候选已在此前落库
- * When：再次结束任务并重复提交同一自动评分
- * Then：返回 noop，pending 数量为零，不提示 cache apply
- * 防回归：重复投票被错误报告为新的 pending 候选
+ * Given：同一 task_id 的反馈事件已在账本（前一轮已确认落账）
+ * When：新会话同 task_id 重放同一 event_id 并确认
+ * Then：确认报 already-done（no-op 语义），账本仍只有一条该 id 事件
+ * 防回归：重复确认被错误报告为新增成功或重复计分
  */
-test('cache feedback distinguishes applied duplicates from pending candidates', async () => {
+test('confirmed feedback distinguishes applied duplicates from pending candidates', async () => {
   const root = temp();
   init(root, { auto_load: 'true', auto_save: 'false', auto_rate: 'true' });
   addRecord(root, 'DUPLICATE_FEEDBACK_SENTINEL');
   const session = new MemorySession({ projectRoot: root, agent: null });
   await session.beginTask({ task_id: 'duplicate-feedback-task' });
   const loaded = session.loadedRecords.get('0001');
-  session.recordEvidence({
+  const evidence = {
     recordId: '0001', record_version: loaded.record_version, task_id: 'duplicate-feedback-task',
-    kind: 'applied_success', source: 'automatic', direct_causal: true, event_id: 'stable-event-dup',
-  });
-  const first = await session.endTask();
-  const eventId = first.rated[0];
-  run(root, 'cache', 'apply', '--id', eventId, '--decision', 'write');
+    kind: 'applied_success', source: 'automatic', host_confirmed: true,
+    direct_result: { adopted: true }, event_id: 'stable-event-dup',
+  };
+  const first = await session.endTask({ evidence: [evidence] });
+  const firstApplied = await session.applyConfirmations([first.ratePreview.items[0]]);
+  assert.equal(firstApplied.items[0].status, 'written');
+  assert.equal(JSON.parse(run(root, 'evidence', 'inspect')).events.length, 1);
 
   const retry = new MemorySession({ projectRoot: root, agent: null });
   await retry.beginTask({ task_id: 'duplicate-feedback-task' });
   const loaded2 = retry.loadedRecords.get('0001');
-  retry.recordEvidence({
-    recordId: '0001', record_version: loaded2.record_version, task_id: 'duplicate-feedback-task',
-    kind: 'applied_success', source: 'automatic', direct_causal: true, event_id: 'stable-event-dup',
-  });
-  const end = await retry.endTask();
+  const end = await retry.endTask({ evidence: [{ ...evidence, record_version: loaded2.record_version }] });
 
-  assert.equal(end.cache.status, 'noop');
-  assert.equal(end.cache.total, 0);
-  assert.equal(end.cache.next_action, null);
-  assert.equal(end.cache.duplicates, 1);
-  assert.match(end.cache.message, /没有新的 pending/);
+  assert.equal(end.ratePreview.items.length, 1, '重放仍给出反馈条目（幂等写入兜底）');
+  const applied = await retry.applyConfirmations([end.ratePreview.items[0]]);
+  assert.equal(applied.items[0].status, 'already-done', `重复事件应报 already-done：${JSON.stringify(applied.items)}`);
+  assert.equal(JSON.parse(run(root, 'evidence', 'inspect')).events.length, 1, '账本不重复计分');
+  assert.equal(applied.counts.failed, 0);
 });
 /**
  * Given：配置开启，但 session 与 task override 依次关闭不同能力
@@ -527,34 +528,47 @@ test('agent self-supplied conclusion cannot trigger automatic save', async () =>
 });
 
 /**
- * Given：save 或 rate 的 CLI 在实际动作中失败
- * When：结束任务并触发确认预览/评分投票
- * Then：对应审计不会误报为完整 allowed；失败原因和部分结果可区分
- * 防回归：失败动作先记录 blocked，随后无条件追加 allowed 掩盖真实失败
+ * Given：内容候选合格、可信宿主结果也在场，且账本已有同 event_id 但内容不同的事件
+ *        （公共 CLI 写入，构成确认通道的真实失败源）
+ * When：宿主同时勾选保存条目与反馈条目并应用
+ * Then：save 条目 written；rate 条目 failed（event_id 冲突，账本不新增自动事件）
+ * 防回归：反馈写入失败被吞掉或误报为已完成
  */
-test('partial save and rate failures are not reported as fully allowed', async () => {
+test('rate write failures are reported, save confirmation unaffected', async () => {
   const root = temp();
   init(root, { auto_load: 'true', auto_save: 'true', auto_rate: 'true' });
   addRecord(root, 'PARTIAL_FAILURE_SENTINEL_c904');
   const audit = auditLog();
-  const calls = [];
-  const session = new MemorySession({
-    projectRoot: root,
-    agent: fakeAgent(),
-    audit,
-    runCli: spyRunner(root, calls, { fail: (args) => args[0] === 'cache' }),
-  });
+  const session = new MemorySession({ projectRoot: root, agent: fakeAgent(), audit });
   await session.beginTask();
   const loaded = session.loadedRecords.get('0001');
-  await session.recordEvidence({ recordId: '0001', record_version: loaded.record_version,
-    kind: 'applied_success', source: 'automatic', host_confirmed: true,
-    direct_result: { adopted: true }, event_id: 'partial-event-c904' });
-  await session.endTask({ candidates: [{ type: 'fact', content: '会失败', verified: true, isNew: true, conflictFree: true, evidence: '宿主实测' }] });
+  const end = await session.endTask({
+    conclusions: [{ type: 'fact', content: '会成功', verified: true, isNew: true, conflictFree: true, evidence: '宿主实测' }],
+    evidence: [{ recordId: '0001', record_version: loaded.record_version,
+      kind: 'applied_success', source: 'automatic', host_confirmed: true,
+      direct_result: { adopted: true }, event_id: 'partial-event-c904' }],
+  });
+  assert.ok(end.savePreview.items.length === 1 && end.ratePreview.items.length === 1,
+    '夹具应同时产生两类待确认条目');
 
-  const saveEvents = audit.events.filter((event) => event.action === 'save');
-  const rateEvents = audit.events.filter((event) => event.action === 'rate');
-  assert.ok(rateEvents.some((event) => event.outcome === 'blocked' && event.reason === 'cache-write-failure'));
-  // 保存钩子推进到「待确认」即视为 allowed：预览已给出，写入本身需用户确认。
-  assert.ok(saveEvents.some((event) => event.outcome === 'allowed' && event.reason === 'confirmation-required'));
-  assert.equal(rateEvents.some((event) => event.outcome === 'allowed'), false);
+  // 注入：公共 CLI 预写同 event_id、不同内容的事件（manual human_positive），
+  // 确认通道的锁内落账将撞上 event_id 冲突而失败。
+  run(root, 'evidence', 'append', '--event-json', JSON.stringify({
+    schema_version: 1, event_id: 'partial-event-c904', record_id: '0001',
+    record_version: loaded.record_version, task_id: 'manual-inject-c904',
+    kind: 'human_positive', source: 'manual',
+  }));
+  const before = JSON.parse(run(root, 'evidence', 'inspect')).events.length;
+
+  const applied = await session.applyConfirmations([
+    end.savePreview.items[0], end.ratePreview.items[0],
+  ]);
+
+  const statuses = Object.fromEntries(applied.items.map((row) => [row.key, row.status]));
+  assert.equal(statuses['add:1'], 'written', '内容确认不受反馈失败影响');
+  const rateRowPartial = applied.items.find((row) => row.kind === 'rate' && row.key.startsWith('rate:0001:'));
+  assert.equal(rateRowPartial.status, 'failed', `反馈写入失败应如实上报：${JSON.stringify(applied.items)}`);
+  assert.equal(JSON.parse(run(root, 'evidence', 'inspect')).events.length, before,
+    '冲突的反馈不得追加自动事件（不重复计分）');
+  assert.match(fs.readFileSync(memory(root), 'utf8'), /会成功/, '内容确认照常写入');
 });

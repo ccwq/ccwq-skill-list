@@ -4,7 +4,7 @@
 
 验收至少包括：
 
-1. source Skill 与 `subject/project-self-memory` Junction 两个入口都能运行同一个 adapter。
+1. 从源码入口和测试自建的目录链接（Windows Junction 或 Unix 符号链接）启动同一个 adapter。
 2. 启动前后 source Skill 和项目根的运行时条目集合不增加（已有污染保留，不删除）。
 3. disposable copy 能独立解析 `scripts/memory-session.mjs`，不依赖启动时 `cwd`。
 
