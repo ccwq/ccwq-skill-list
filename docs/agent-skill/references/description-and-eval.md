@@ -190,7 +190,7 @@ done | jq -s '.'
 - `node scripts/validate-skill.mjs` 会校验该文件的 JSON 合法性，并要求正例、负例都存在。
 - 已建立触发用例的 skill（各 12 条，正负各 6）：
 
-  `advise-motion-effects`、`chatgpt-web-skill`、`deep-investigation`、`engineering-method-selector`、`gemin-mirror`、`joint-debugging`、`npm-license-declaration`、`pro-grilling`、`skill-to-prompt`、`tool-evaluator`、`tutor-man`
+  `advise-motion-effects`、`chatgpt-web-skill`、`deep-investigation`、`engineering-method-selector`、`gemin-mirror`、`npm-license-declaration`、`pro-grilling`、`skill-to-prompt`、`tool-evaluator`、`tutor-man`
 
   这批 skill 的 `description` 都只描述了「做什么」、缺少「何时用」的触发语境。建立用例的目的正是**先有基线，再改描述**：改写后用同一批用例对比触发率，避免凭感觉调整。
 - 官方建议规模为约 20 条（8–10 正 + 8–10 负）。当前 12 条是首批基线，后续按需扩充，重点补两类：

@@ -24,11 +24,11 @@ npx -y skills add https://github.com/ccwq/ccwq-skill-list --agent claude-code --
 
 核心能力：
 
-- 环境优先：识别 OS、Shell、执行位置、权限、工具与剪切板能力后才选 probe
+- 环境适配：用当前 Shell 和已知事实直接取证；切换执行端时只刷新受影响的事实
 - 最小 probe：environment、filesystem、process、network、application、configuration、logs、security 八类证据采集
 - 统一 `debug_report`：`SUMMARY`、`EVIDENCE`、`NEXT` 三段，便于直接回传和继续分析
-- 自动脱敏与 clipboard-first 回传；剪切板失败时降级为控制台 + 系统临时文件
-- Node.js / Python / Bash / CMD / PowerShell 等已存在运行时的适配
+- 脱敏后优先用剪切板回传；不可用时走终端，必要时写入临时报告
+- 平时直接粘贴命令；只有长脚本粘贴不可靠时，才先保存并校验，再独立执行
 - 动态主线/支线轮次管理
 - 截图补充证据
 - 修改风险分级和授权
