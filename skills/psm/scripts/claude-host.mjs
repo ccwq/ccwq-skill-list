@@ -61,7 +61,19 @@ async function finish(task, args, ask) {
   });
   if (reply?.action !== 'accept' || !reply.content || Array.isArray(reply.content) || typeof reply.content !== 'object') return { status: 'declined' };
   const selected = (option) => Object.hasOwn(reply.content, option.label) && reply.content[option.label] === true;
-  const wikiResult = await task.session.applyWikiConfirmations(wiki.filter(selected).map(({ item }) => item));
+  const approvedWiki = wiki.filter(selected).map(({ item }) => item);
+  const firstWiki = await task.session.applyWikiConfirmations(approvedWiki);
+  const partialKeys = new Set(firstWiki.items.filter(({ status }) => status === 'partial-failure').map(({ key }) => key));
+  let wikiResult = firstWiki;
+  if (partialKeys.size) {
+    // 只在同一工具调用中重试一次原先获准的索引，句柄不离开当前轮次。
+    const retry = await task.session.applyWikiConfirmations(approvedWiki.filter(({ key }) => partialKeys.has(key)));
+    const retried = new Map(retry.items.filter(({ key }) => partialKeys.has(key)).map((item) => [item.key, item]));
+    const items = firstWiki.items.map((item) => retried.get(item.key) ?? item);
+    const counts = Object.fromEntries(Object.keys(firstWiki.counts).map((status) => [status, 0]));
+    for (const { status } of items) counts[status] = (counts[status] ?? 0) + 1;
+    wikiResult = { ...firstWiki, items, counts };
+  }
   const incomplete = new Set(wikiResult.items.filter(({ status }) => !['written', 'already-done'].includes(status)).map(({ key }) => key));
   const blockedLinks = [];
   const confirmed = [];

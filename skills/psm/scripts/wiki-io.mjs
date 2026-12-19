@@ -84,8 +84,13 @@ function applyIndexUpdates(wikiRootAbs, updates) {
     if (fs.existsSync(real)) before = fs.readFileSync(real, 'utf8');
     if (before.includes(snippet)) { results.push({ path: u.path, already: true }); continue; }
     const tmp = `${real}.${Math.random().toString(36).slice(2, 8)}.tmp`;
-    fs.writeFileSync(tmp, before.endsWith('\n') || before === '' ? before + snippet + '\n' : before + '\n' + snippet + '\n', 'utf8');
-    fs.renameSync(tmp, real);
+    fs.writeFileSync(tmp, before.endsWith('\n') || before === '' ? before + snippet + '\n' : before + '\n' + snippet + '\n', { encoding: 'utf8', flag: 'wx' });
+    try {
+      fs.renameSync(tmp, real);
+    } catch (error) {
+      try { fs.unlinkSync(tmp); } catch { /* 保留实际提交错误 */ }
+      throw error;
+    }
     const after = fs.readFileSync(real, 'utf8');
     if (!after.includes(snippet)) refuse(`索引更新写入后回读未命中: ${u.path}`);
     results.push({ path: u.path, applied: true });
@@ -131,6 +136,8 @@ export function defaultWikiIo(projectRoot, { expectedRoot } = {}) {
       }
       if (page.retryIndexOnly === true) {
         // 重试轮：只补授权索引，正文保持已写（绝不整页重写、不建目录）。
+        const before = fs.readFileSync(resolveInsideWikiRoot(wikiRootAbs, page.path, { mustBeFile: true }).real, 'utf8');
+        if (before !== String(page.content)) refuse('重试前正文与批准内容不符；不补索引，须重新预览');
         const applied = applyIndexUpdates(wikiRootAbs, page.indexUpdates);
         return { ok: true, indexOnly: true, applied };
       }
@@ -139,8 +146,13 @@ export function defaultWikiIo(projectRoot, { expectedRoot } = {}) {
       const tmp = `${resolvedPage.abs}.${Math.random().toString(36).slice(2, 8)}.tmp`;
       fs.writeFileSync(tmp, String(page.content), 'utf8');
       fs.renameSync(tmp, resolvedPage.abs);
-      const applied = applyIndexUpdates(wikiRootAbs, page.indexUpdates);
-      return { ok: true, path: resolvedPage.abs, applied };
+      try {
+        const applied = applyIndexUpdates(wikiRootAbs, page.indexUpdates);
+        return { ok: true, path: resolvedPage.abs, applied };
+      } catch (error) {
+        // 正文已经提交，交给本轮句柄记录部分失败；不要重新走正文写入。
+        return { ok: false, indexError: error.message };
+      }
     },
     async verifyWikiPage(page) {
       checkRoot();
@@ -157,11 +169,6 @@ export function defaultWikiIo(projectRoot, { expectedRoot } = {}) {
       } catch { exists = false; current = null; bodyOk = false; }
       const updates = page.indexUpdates || [];
       const indexOk = checkIndexUpdates(wikiRootAbs, updates);
-      if (page.retryIndexOnly === true && !bodyOk && exists) {
-        // 重试轮正文保持已写：正文已存在即视为 body 通过（内容以现场为准，
-        // 重试轮预览正文仅用于页面不存在时的意外检测）。
-        bodyOk = true;
-      }
       return { ok: true, body: bodyOk, index: indexOk, exists, current };
     },
   };

@@ -169,6 +169,11 @@ export async function applyConfirmedWikiWrites(handle, io, { confirmed = [] } = 
     if (handle.partialKeys.has(item.key)) {
       handle.attemptedKeys.add(item.key);
       try {
+        const scene = await verified(item, { ...item, indexUpdates: [] });
+        if (scene?.body !== true) {
+          row(item.key, 'wiki', 'paused-conflict', '重试前正文与批准内容不符；不补索引，须重新预览');
+          continue;
+        }
         await io.applyWikiPage({ ...item, retryIndexOnly: true });
         const verify = await io.verifyWikiPage(item);
         const bodyOk = verify && verify.ok === true && verify.body === true;
@@ -189,7 +194,12 @@ export async function applyConfirmedWikiWrites(handle, io, { confirmed = [] } = 
     }
     handle.attemptedKeys.add(item.key);
     try {
-      await io.applyWikiPage(item);
+      const applied = await io.applyWikiPage(item);
+      if (typeof applied?.indexError === 'string') {
+        handle.partialKeys.add(item.key);
+        row(item.key, 'wiki', 'partial-failure', `正文已写入但索引提交失败：${applied.indexError}`);
+        continue;
+      }
       const verify = await io.verifyWikiPage(item);
       const bodyOk = verify && verify.ok === true && verify.body === true;
       const indexOk = verify && verify.index === true;

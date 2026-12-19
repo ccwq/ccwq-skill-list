@@ -140,7 +140,7 @@ test('retryIndexOnly rewrites only the authorized index, never the page body', a
   await io.applyWikiPage({ path: 'net.md', content: body, indexUpdates: [] });
 
   const retry = {
-    path: 'net.md', content: '# 被篡改的新正文（不得写入）', retryIndexOnly: true,
+    path: 'net.md', content: body, retryIndexOnly: true,
     indexUpdates: [{ path: 'index.md', snippet: '- [网络](net.md)' }],
   };
   await io.applyWikiPage(retry);
@@ -148,8 +148,25 @@ test('retryIndexOnly rewrites only the authorized index, never the page body', a
   assert.ok(fs.readFileSync(pageIndex(root), 'utf8').includes('- [网络](net.md)'), '索引应实际补入');
 
   const v = await io.verifyWikiPage(retry);
-  assert.equal(v.body, true, '重试轮 body 以已存在正文为准');
+  assert.equal(v.body, true, '重试轮正文仍须吻合已批准内容');
   assert.equal(v.index, true, '重试轮索引回读通过');
+});
+
+// Given：首次写入后，另一任务更改了正文，该版本未获本轮确认。
+// When：用原正文和原索引条目请求只补索引。
+// Then：停止并要求重新预览，既不覆盖新正文，也不追加索引。
+test('index retry refuses to link a page changed after approval', async () => {
+  const root = temp();
+  const io = defaultWikiIo(root);
+  const bodyPath = path.join(wikiRoot(root), 'net.md');
+  await io.applyWikiPage({ path: 'net.md', content: '# 已批准', indexUpdates: [] });
+  fs.writeFileSync(bodyPath, '# 未批准的新正文');
+  await assert.rejects(() => io.applyWikiPage({
+    path: 'net.md', content: '# 已批准', retryIndexOnly: true,
+    indexUpdates: [{ path: 'index.md', snippet: '- [网络](net.md)' }],
+  }), /正文与批准内容不符/);
+  assert.equal(fs.readFileSync(bodyPath, 'utf8'), '# 未批准的新正文');
+  assert.equal(fs.existsSync(pageIndex(root)), false);
 });
 
 /**
