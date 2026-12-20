@@ -56,7 +56,7 @@ npx -y skills add https://github.com/ccwq/ccwq-skill-list --agent claude-code --
 |-------|------|------|
 | `advise-motion-effects` | 动效与视觉特效工程顾问，把目标效果拆解到 20 项工具的能力与功能入口 | [速查](#advise-motion-effects) · [SKILL](skills/advise-motion-effects/SKILL.md) |
 | `agent-human-debug` | Agent 主导、人类执行的跨平台故障诊断；最小只读 probe、脱敏回传 | [速查](#agent-human-debug) · [README](skills/agent-human-debug/README.md) |
-| `aria-filedown` | 手动授权的 aria2 稳定下载，支持代理优先级与项目 `.env` | [速查](#aria-filedown) · [SKILL](skills/aria-filedown/SKILL.md) |
+| `aria-filedown` | 手动授权的 aria2 下载，支持代理配置与 JSONL 下载事件 | [速查](#aria-filedown) · [SKILL](skills/aria-filedown/SKILL.md) |
 | `bash-completion` | 配置与排查 Bash 补全：Tab、fzf、ble.sh、zoxide 及启动顺序冲突 | [速查](#bash-completion) · [SKILL](skills/bash-completion/SKILL.md) |
 | `chatgpt-web-skill` | 在指定 ChatGPT Project 中受授权地调查、生成/编辑图片与结构化审查，核验归属和完整发送 | [速查](#chatgpt-web-skill) · [README](skills/chatgpt-web-skill/README.md) |
 | `claude-proj-skill-linker` | 把 `.agents/skills` 通过目录链接接入 `.claude/skills`，并整理链接入口 | [速查](#claude-proj-skill-linker) · [SKILL](skills/claude-proj-skill-linker/SKILL.md) |
@@ -164,7 +164,7 @@ $agent-human-debug 联调容器中的前后端问题，要求每轮只执行一�
 
 ```text
 $aria-filedown 使用代理下载 https://example.com/model.zip 到 ./downloads
-python skills/aria-filedown/scripts/aria2-wrapper.py -p http://localhost:7897 -- https://example.com/file.zip
+python skills/aria-filedown/scripts/aria2-wrapper.py --progress jsonl -- --dir "./downloads" "https://example.com/file.zip"
 ```
 
 脚本示例按仓库根目录给出；安装后使用时换成实际的 `<skill-dir>/scripts/aria2-wrapper.py`。
@@ -174,16 +174,18 @@ python skills/aria-filedown/scripts/aria2-wrapper.py -p http://localhost:7897 --
 
 | 参数 | 说明 | 默认值 |
 |------|------|--------|
+| `--check` | 只检查 aria2c，不读取代理、不联网 | `false` |
 | `--proxy <URL>` / `-p <URL>` | 本次下载或 aria2 安装使用的代理，优先级最高 | 无 |
 | `--install` | 缺少 `aria2c` 时安装；必须先确认安装目录 | `false` |
-| `--install-dir <目录>` | aria2 安装目录 | `ARIA2C` 或无 |
-| `--progress <模式>` | `auto`、`tty`、`jsonl`、`off` | `auto` |
-
-代理优先级为命令行 > 进程环境 > 项目 `.env`；每层内 `ARIA2_PROXY` > `PROXY`。项目 `.env` 位于 Git 根目录，代理凭据不会回显。`--` 之后的参数原样透传给 aria2。
+| `--install-dir <目录>` | aria2 安装目录；检查和下载复用同一路径 | `ARIA2C` 或无 |
+| `--progress <模式>` | `auto`、`tty`、`jsonl`、`off`；`jsonl` 只输出下载生命周期事件 | `auto` |
+| `--` | 分隔包装器选项和 aria2c 选项；也可用 `-d` 或 `--dir` 开始透传 | 无 |
+| `-d` / `--dir`（aria2c） | 显式指定下载目录，覆盖系统默认目录 | 系统 Downloads |
+| `-U` / `--user-agent`（aria2c） | 覆盖目标文件下载的默认 UA，放在透传参数中 | 固定 Chromium 桌面 UA |
 
 </details>
 
-详情见 [SKILL.md](skills/aria-filedown/SKILL.md)。
+代理查找顺序、授权边界与日志约定见 [SKILL.md](skills/aria-filedown/SKILL.md)。
 
 ---
 

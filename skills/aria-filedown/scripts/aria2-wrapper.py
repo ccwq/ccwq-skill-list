@@ -21,6 +21,10 @@ from pathlib import Path
 ARIA2_VERSION = "1.37.0"
 RELEASE_BASE = f"https://github.com/aria2/aria2/releases/download/release-{ARIA2_VERSION}"
 PROGRESS_MODES = {"auto", "tty", "jsonl", "off"}
+BROWSER_USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"
+)
 RETRY_ROUNDS = 2
 RETRIES_PER_ROUND = 2
 RETRY_WAIT_SECONDS = 10
@@ -130,27 +134,6 @@ def resolve_proxy(explicit_proxy=None, environ=None, root=None):
     return None, "未配置"
 
 
-def redact_proxy(proxy):
-    if not proxy:
-        return ""
-    parsed = urllib.parse.urlsplit(proxy)
-    if parsed.username or parsed.password:
-        host = parsed.hostname or ""
-        if parsed.port:
-            host = f"{host}:{parsed.port}"
-        return f"{parsed.scheme}://***@{host}"
-    return proxy
-
-
-def redact_command(command):
-    protected = ("--all-proxy=", "--http-proxy=", "--https-proxy=")
-    return " ".join(
-        f"{item.split('=', 1)[0]}={redact_proxy(item.split('=', 1)[1])}"
-        if item.startswith(protected) else item
-        for item in command
-    )
-
-
 def proxy_opener(proxy):
     if not proxy:
         return urllib.request.build_opener()
@@ -234,29 +217,110 @@ def emit_json(event_type, returncode=None):
     payload = {"type": event_type, "timestamp": int(time.time())}
     if returncode is not None:
         payload["returncode"] = returncode
-    print(json.dumps(payload, ensure_ascii=False))
+    print(json.dumps(payload, ensure_ascii=False), flush=True)
+
+
+def has_user_agent(download_args):
+    for index, arg in enumerate(download_args):
+        if arg == "--user-agent" or arg.startswith(("-U", "--user-agent=")):
+            return True
+        if arg.startswith("--header="):
+            header = arg.split("=", 1)[1]
+        elif arg == "--header" and index + 1 < len(download_args):
+            header = download_args[index + 1]
+        else:
+            continue
+        name, colon, _ = header.partition(":")
+        if colon and name.strip().lower() == "user-agent":
+            return True
+    return False
+
+
+def windows_downloads_dir():
+    import ctypes
+    from ctypes import wintypes
+    from uuid import UUID
+
+    get_folder = ctypes.windll.shell32.SHGetKnownFolderPath
+    get_folder.argtypes = (ctypes.c_void_p, wintypes.DWORD, wintypes.HANDLE, ctypes.POINTER(ctypes.c_wchar_p))
+    get_folder.restype = ctypes.c_long
+    free = ctypes.windll.ole32.CoTaskMemFree
+    free.argtypes = (ctypes.c_void_p,)
+    free.restype = None
+    folder_id = ctypes.create_string_buffer(UUID("374DE290-123F-4565-9164-39C4925E467B").bytes_le)
+    result = ctypes.c_wchar_p()
+    try:
+        # FOLDERID_Downloads；DONT_VERIFY 只查配置路径，不创建目录。
+        status = get_folder(ctypes.byref(folder_id), 0x4000, None, ctypes.byref(result))
+        if status < 0 or not result.value:
+            raise OSError("Downloads Known Folder 不可用")
+        return Path(result.value)
+    finally:
+        free(ctypes.cast(result, ctypes.c_void_p))
+
+
+def system_downloads_dir():
+    system = platform.system()
+    if system == "Windows":
+        return windows_downloads_dir()
+    if system == "Darwin":
+        return Path.home() / "Downloads"
+    if system == "Linux":
+        result = subprocess.run(
+            ["xdg-user-dir", "DOWNLOAD"], capture_output=True, text=True, timeout=5, check=True,
+        )
+        directory = Path(result.stdout.rstrip("\r\n"))
+        if directory.is_absolute() and directory != Path.home():
+            return directory
+    raise OSError("系统未提供独立的下载目录")
 
 
 def run_download(binary, download_args, proxy, proxy_source, progress):
     command = [str(binary), *download_args]
+    if not any(arg == "--dir" or arg.startswith(("--dir=", "-d")) for arg in download_args):
+        try:
+            directory = system_downloads_dir()
+        except (OSError, UnicodeError, subprocess.SubprocessError):
+            print("无法确定系统下载目录；请在 -- 后用 --dir 指定目录。", file=sys.stderr)
+            return 2
+        command.append(f"--dir={directory}")
+    if not has_user_agent(download_args):
+        command.append(f"--user-agent={BROWSER_USER_AGENT}")
     if proxy:
         command.append(f"--all-proxy={proxy}")
     append_defaults(command)
-    print(f"代理来源: {proxy_source}")
-    if progress == "jsonl":
+    jsonl = progress == "jsonl"
+    print(f"代理来源: {proxy_source}", file=sys.stderr if jsonl else sys.stdout)
+    if jsonl:
         emit_json("started")
-    elif progress != "off":
-        print(f"执行命令: {redact_command(command)}")
-    result = subprocess.run(command)
-    if progress == "jsonl":
-        emit_json("completed" if result.returncode == 0 else "error", result.returncode)
-    elif result.returncode != 0:
-        print(f"aria2 执行失败(exit={result.returncode})", file=sys.stderr)
-    return result.returncode
+    # 原生日志可能包含签名 URL 或凭据，JSONL 模式不转发到任一流。
+    streams = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL} if jsonl else {}
+    try:
+        returncode = subprocess.run(command, **streams).returncode
+    except OSError:
+        returncode = 2
+        print("无法启动 aria2c；请检查可执行文件。", file=sys.stderr)
+    else:
+        if returncode != 0:
+            print(f"aria2 执行失败(exit={returncode})", file=sys.stderr)
+    if jsonl:
+        emit_json("completed" if returncode == 0 else "error", returncode)
+    return returncode
 
 
 def build_parser():
-    parser = argparse.ArgumentParser(description="发现、安装并调用 aria2c 的包装脚本。")
+    parser = argparse.ArgumentParser(
+        description="发现、安装并调用 aria2c 的包装脚本。",
+        allow_abbrev=False,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "包装器选项放在 -- 前，aria2c 选项与 URL 放在 -- 后。\n"
+            "也可在包装器选项后，直接用 -d 或 --dir 开始下载参数。\n"
+            "目标下载默认使用系统 Downloads 和 Chromium 桌面 UA；可用 --dir 和 --user-agent 覆盖。\n"
+            "示例（在 Skill 目录执行）：\n"
+            '  python scripts/aria2-wrapper.py --progress jsonl -- --dir "download dir" "https://example.com/file.zip"'
+        ),
+    )
     parser.add_argument("--check", action="store_true", help="仅检查 aria2c，不下载。")
     parser.add_argument("--install", action="store_true", help="缺少 aria2c 时安装。")
     parser.add_argument("--install-dir", help="aria2 安装目录；默认读取 ARIA2C。")
@@ -266,28 +330,43 @@ def build_parser():
     return parser
 
 
+def split_arguments(argv):
+    if "--" in argv:
+        boundary = argv.index("--")
+        return argv[:boundary], argv[boundary + 1:]
+    # 只识别明确的目录选项，不把拼错的包装器选项默认为透传参数。
+    for boundary, token in enumerate(argv):
+        if token in ("-d", "--dir") or token.startswith("--dir="):
+            return argv[:boundary], argv[boundary:]
+    return argv, []
+
+
 def main(argv=None):
-    args = build_parser().parse_args(argv)
-    download_args = list(args.download_args)
-    if download_args[:1] == ["--"]:
-        download_args.pop(0)
-    proxy, proxy_source = resolve_proxy(args.proxy)
+    parser = build_parser()
+    wrapper_args, aria2_args = split_arguments(list(sys.argv[1:] if argv is None else argv))
+    args, unknown = parser.parse_known_args(wrapper_args)
+    if unknown:
+        parser.error("无法识别包装器参数；请把 aria2c 选项放在 -- 后（见 --help 示例）。")
+    download_args = [*args.download_args, *aria2_args]
     binary, source = find_aria2(args.install_dir)
     if args.check:
         print(f"aria2c: {binary}" if binary else "未找到可用 aria2c")
         return 0 if binary else 1
+    proxy_config = None
     if not binary and args.install:
         target_dir = args.install_dir or os.environ.get("ARIA2C")
         if not target_dir:
             print("未设置安装目录；请先获得用户对 ./bin/aria 或 --install-dir 的明确确认。", file=sys.stderr)
             return 2
-        binary = install_aria2(target_dir, proxy=proxy)
+        proxy_config = resolve_proxy(args.proxy)
+        binary = install_aria2(target_dir, proxy=proxy_config[0])
     if not binary:
         print("aria2 不可用，无法执行下载。", file=sys.stderr)
         return 2
     if not download_args:
         print(f"最终使用的 aria2c: {binary} (source={source or 'download'})")
         return 0
+    proxy, proxy_source = proxy_config or resolve_proxy(args.proxy)
     return run_download(binary, download_args, proxy, proxy_source, args.progress)
 
 

@@ -148,8 +148,8 @@
     {
       "name": "aria-filedown",
       "source": "./skills/aria-filedown",
-      "description": "手动授权的 aria2 稳定下载工具：网络异常后提示，支持 --proxy/-p、ARIA2_PROXY/PROXY 与项目 .env 代理配置",
-      "version": "1.1.0",
+      "description": "手动授权的 aria2 下载工具，默认使用系统 Downloads 和 Chromium 桌面 UA，支持代理与 JSONL 事件",
+      "version": "1.2.0",
       "category": "automation"
     },
     {
