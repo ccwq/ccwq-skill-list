@@ -1,5 +1,6 @@
 ---
 name: skill-to-prompt
+argument-hint: "<待转换技能> [正文上限]"
 description: 技能转提示词。将技能源文提炼为文言式执行提示词，保留主流程与核心行文要求，删除低频分支；正文上限可调，默认700字，以成对 agent-skill 标签封装。
 ---
 

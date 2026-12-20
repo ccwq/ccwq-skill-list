@@ -150,7 +150,7 @@ export function inspectPlan(repo, planFile) {
 
 export function inspect(repo, maxFiles, planFile = null, ezFast = false) {
   const statusArgs = ['status', '--porcelain=v1', '-uall', '-z'];
-  const statusResult = runGit(statusArgs, repo);
+  const statusResult = runGit(statusArgs, repo, { GIT_OPTIONAL_LOCKS: '0' });
   if (statusResult.status !== 0) {
     return fail(statusArgs, statusResult);
   }

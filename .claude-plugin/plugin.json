@@ -7,13 +7,12 @@
   },
   "skills": [
     "./skills/chatgpt-web-skill",
-    "./skills/debug-instrumentation",
+    "./skills/debug-by-trace-piont",
     "./skills/dockerhub-mirror",
     "./skills/git-up",
-    "./skills/joint-debugging",
     "./skills/ntl-script-descriptions",
     "./skills/pro-grilling",
-    "./skills/project-self-memory",
+    "./skills/psm",
     "./skills/subagent-router",
     "./skills/aria-filedown",
     "./skills/deep-investigation",
@@ -26,6 +25,9 @@
     "./skills/claude-proj-skill-linker",
     "./skills/handoff-portable",
     "./skills/skill-to-prompt",
-    "./skills/advise-motion-effects"
+    "./skills/advise-motion-effects",
+    "./skills/reptlite",
+    "./skills/txsum",
+    "./skills/prompt-refine"
   ]
 }

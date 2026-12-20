@@ -2,14 +2,17 @@
 """发现、按需安装并调用 aria2c；代理配置始终保持脱敏。"""
 
 import argparse
+from contextlib import contextmanager
+import errno
+import hashlib
+from http.client import IncompleteRead
 import json
 import os
 import platform
 import shutil
-import stat
 import subprocess
 import sys
-import tarfile
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -38,7 +41,16 @@ DEFAULT_PROXY_HINTS = (
 
 
 def system_type():
-    return {"windows": "windows", "linux": "linux"}.get(platform.system().lower(), "unknown")
+    return platform.system().lower() or "unknown"
+
+
+def architecture():
+    machine = platform.machine().lower()
+    if machine in {"amd64", "x86_64", "x64"}:
+        return "x64"
+    if machine in {"arm64", "aarch64"}:
+        return "arm64"
+    return "unknown"
 
 
 def binary_name():
@@ -46,40 +58,83 @@ def binary_name():
 
 
 def release_filename():
-    if system_type() == "windows":
+    if system_type() == "windows" and architecture() == "x64":
         return f"aria2-{ARIA2_VERSION}-win-64bit-build1.zip"
-    if system_type() == "linux":
-        return f"aria2-{ARIA2_VERSION}.tar.xz"
     return None
+
+
+def managed_install_dir():
+    home = Path.home()
+    system = system_type()
+    if system == "windows":
+        setting, fallback = "LOCALAPPDATA", home / "AppData" / "Local"
+    elif system == "darwin":
+        setting, fallback = None, home / "Library" / "Application Support"
+    else:
+        setting, fallback = "XDG_DATA_HOME", home / ".local" / "share"
+    configured = Path(os.environ[setting]) if setting and os.environ.get(setting) else fallback
+    root = configured if configured.is_absolute() else fallback
+    return root / "aria-filedown" / "aria2" / ARIA2_VERSION / f"{system}-{architecture()}"
+
+
+def configured_install_dir(explicit_dir):
+    directory = explicit_dir or os.environ.get("ARIA2C")
+    return Path(directory).expanduser().resolve() if directory else None
 
 
 def is_executable(path):
     return path is not None and path.is_file() and os.access(path, os.X_OK)
 
 
-def make_executable(path):
-    if system_type() != "windows":
-        path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+def binary_receipt(path):
+    return path.with_name(f".aria-filedown-{path.name}.sha256")
 
 
-def find_aria2(explicit_dir=None):
+def sha256_file(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def usable_binary(path, *, managed=False):
+    if not is_executable(path):
+        return False
+    try:
+        expected = binary_receipt(path).read_text(encoding="ascii").strip()
+    except FileNotFoundError:
+        # 用户自己安装的二进制没有包装器生成的校验记录。
+        return not managed
+    except (OSError, UnicodeError):
+        return False
+    try:
+        return len(expected) == 64 and sha256_file(path) == expected
+    except OSError:
+        return False
+
+
+def find_aria2(configured_dir, managed_dir):
+    def usable(candidate):
+        return usable_binary(candidate, managed=candidate.parent == managed_dir)
+
     env_bin = os.environ.get("ARIA2C_BIN")
     if env_bin:
         candidate = Path(env_bin).expanduser().resolve()
-        if is_executable(candidate):
+        if usable(candidate):
             return candidate, "ARIA2C_BIN"
 
     from_path = shutil.which(binary_name())
     if from_path:
         candidate = Path(from_path).expanduser().resolve()
-        if is_executable(candidate):
+        if usable(candidate):
             return candidate, "PATH"
 
-    install_dir = explicit_dir or os.environ.get("ARIA2C")
-    if install_dir:
-        candidate = Path(install_dir).expanduser().resolve() / binary_name()
-        if is_executable(candidate):
-            return candidate, "ARIA2C"
+    for directory, source in ((configured_dir, "安装目录"), (managed_dir, "用户级共享目录")):
+        if directory:
+            candidate = directory / binary_name()
+            if usable(candidate):
+                return candidate, source
     return None, None
 
 
@@ -146,10 +201,10 @@ def download_file(url, destination, proxy=None, sleep=time.sleep):
     for round_index in range(RETRY_ROUNDS):
         for attempt in range(RETRIES_PER_ROUND):
             try:
-                with proxy_opener(proxy).open(url) as response, open(destination, "wb") as output:
+                with proxy_opener(proxy).open(url, timeout=30) as response, open(destination, "wb") as output:
                     shutil.copyfileobj(response, output)
                 return
-            except (urllib.error.URLError, OSError) as error:
+            except (urllib.error.URLError, OSError, IncompleteRead) as error:
                 last_error = error
                 is_last = round_index == RETRY_ROUNDS - 1 and attempt == RETRIES_PER_ROUND - 1
                 if is_last:
@@ -159,49 +214,76 @@ def download_file(url, destination, proxy=None, sleep=time.sleep):
     raise last_error
 
 
-def extract_archive(archive_path, install_dir):
-    install_dir.mkdir(parents=True, exist_ok=True)
-    target = install_dir / binary_name()
-    if system_type() == "windows":
-        with zipfile.ZipFile(archive_path) as archive:
-            for member in archive.namelist():
-                if member.endswith(binary_name()):
-                    with archive.open(member) as source, target.open("wb") as output:
-                        shutil.copyfileobj(source, output)
-                    break
-    elif system_type() == "linux":
-        with tarfile.open(archive_path, "r:xz") as archive:
-            for member in archive.getmembers():
-                if member.name.endswith(binary_name()):
-                    source = archive.extractfile(member)
-                    if source:
-                        with source, target.open("wb") as output:
-                            shutil.copyfileobj(source, output)
-                    break
-    if not target.is_file():
-        raise FileNotFoundError(f"解压后未找到 {binary_name()}")
-    make_executable(target)
-    return target
+def extract_binary(archive_path, target):
+    with zipfile.ZipFile(archive_path) as archive:
+        candidates = [
+            entry for entry in archive.infolist()
+            if not entry.is_dir() and entry.filename.replace("\\", "/").rsplit("/", 1)[-1] == target.name
+        ]
+        if len(candidates) != 1:
+            raise ValueError(f"安装包应包含唯一的 {target.name}")
+        with archive.open(candidates[0]) as source, target.open("wb") as output:
+            shutil.copyfileobj(source, output)
+
+    # ZIP 成员读完时校验 CRC；再确认产物是 Windows x64 PE，不执行下载文件。
+    with target.open("rb") as stream:
+        header = stream.read(64)
+        if len(header) == 64 and header[:2] == b"MZ":
+            stream.seek(int.from_bytes(header[60:64], "little"))
+            if stream.read(6) == b"PE\x00\x00\x64\x86":
+                return
+    raise ValueError(f"安装包中的 {target.name} 不是 Windows x64 可执行文件")
 
 
-def install_aria2(install_dir, proxy=None, sleep=time.sleep):
+@contextmanager
+def installation_lock(install_dir):
+    """由 Windows 释放进程锁；保留锁文件，避免等待者锁住不同的文件。"""
+    import msvcrt
+
+    deadline = time.monotonic() + 300
+    with (install_dir / ".aria2-install.lock").open("a+b") as lock:
+        while True:
+            lock.seek(0)
+            try:
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                break
+            except OSError as error:
+                if error.errno not in {errno.EACCES, errno.EAGAIN, errno.EDEADLK}:
+                    raise
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("等待另一个 aria2 安装进程超时") from error
+                time.sleep(0.1)
+        try:
+            yield
+        finally:
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+
+
+def install_aria2(install_dir, *, managed, proxy=None):
     filename = release_filename()
-    if not filename:
-        print(f"当前系统不支持自动安装 aria2: {system_type()}", file=sys.stderr)
-        return None
-    install_dir = Path(install_dir).expanduser().resolve()
-    install_dir.mkdir(parents=True, exist_ok=True)
-    archive = install_dir / filename
     try:
-        download_file(f"{RELEASE_BASE}/{filename}", archive, proxy=proxy, sleep=sleep)
-        return extract_archive(archive, install_dir)
-    except (urllib.error.URLError, OSError, tarfile.TarError, zipfile.BadZipFile, FileNotFoundError) as error:
+        install_dir.mkdir(parents=True, exist_ok=True)
+        with installation_lock(install_dir):
+            target = install_dir / binary_name()
+            if usable_binary(target, managed=managed):
+                return target
+            with tempfile.TemporaryDirectory(prefix=".aria2-stage-", dir=install_dir) as directory:
+                staging = Path(directory)
+                archive = staging / filename
+                staged_binary = staging / target.name
+                download_file(f"{RELEASE_BASE}/{filename}", archive, proxy=proxy)
+                extract_binary(archive, staged_binary)
+                receipt = binary_receipt(staged_binary)
+                receipt.write_text(sha256_file(staged_binary) + "\n", encoding="ascii")
+                # 先发布校验记录，再原子替换二进制。任一步中断都不会接受不匹配的文件。
+                os.replace(receipt, binary_receipt(target))
+                os.replace(staged_binary, target)
+                return target
+    except (urllib.error.URLError, OSError, IncompleteRead, ValueError, zipfile.BadZipFile) as error:
         print(f"aria2 安装失败: {error}", file=sys.stderr)
         print("可提供 --proxy/-p 后重试；例如 http://localhost:7897。", file=sys.stderr)
         return None
-    finally:
-        if archive.exists():
-            archive.unlink()
 
 
 def append_defaults(command):
@@ -323,7 +405,7 @@ def build_parser():
     )
     parser.add_argument("--check", action="store_true", help="仅检查 aria2c，不下载。")
     parser.add_argument("--install", action="store_true", help="缺少 aria2c 时安装。")
-    parser.add_argument("--install-dir", help="aria2 安装目录；默认读取 ARIA2C。")
+    parser.add_argument("--install-dir", help="aria2 安装目录；默认读取 ARIA2C 或使用用户级共享目录。")
     parser.add_argument("--proxy", "-p", help="代理地址；优先级最高。")
     parser.add_argument("--progress", choices=sorted(PROGRESS_MODES), default="auto")
     parser.add_argument("download_args", nargs=argparse.REMAINDER, help="透传给 aria2c 的参数。")
@@ -348,23 +430,32 @@ def main(argv=None):
     if unknown:
         parser.error("无法识别包装器参数；请把 aria2c 选项放在 -- 后（见 --help 示例）。")
     download_args = [*args.download_args, *aria2_args]
-    binary, source = find_aria2(args.install_dir)
+    managed_dir = managed_install_dir().resolve()
+    configured_dir = configured_install_dir(args.install_dir)
+    target_dir = configured_dir or managed_dir
+    binary, source = find_aria2(configured_dir, managed_dir)
     if args.check:
         print(f"aria2c: {binary}" if binary else "未找到可用 aria2c")
+        if not binary:
+            if release_filename():
+                print(f"候选安装目录: {target_dir}", file=sys.stderr)
+            else:
+                print("请使用系统包管理器安装 aria2，或配置 ARIA2C_BIN。", file=sys.stderr)
         return 0 if binary else 1
     proxy_config = None
     if not binary and args.install:
-        target_dir = args.install_dir or os.environ.get("ARIA2C")
-        if not target_dir:
-            print("未设置安装目录；请先获得用户对 ./bin/aria 或 --install-dir 的明确确认。", file=sys.stderr)
+        if not release_filename():
+            print("当前平台无可用的自动安装包；请使用系统包管理器安装 aria2，或配置 ARIA2C_BIN。", file=sys.stderr)
             return 2
         proxy_config = resolve_proxy(args.proxy)
-        binary = install_aria2(target_dir, proxy=proxy_config[0])
+        managed = target_dir == managed_dir
+        binary = install_aria2(target_dir, managed=managed, proxy=proxy_config[0])
+        source = "用户级共享目录" if managed else "安装目录"
     if not binary:
         print("aria2 不可用，无法执行下载。", file=sys.stderr)
         return 2
     if not download_args:
-        print(f"最终使用的 aria2c: {binary} (source={source or 'download'})")
+        print(f"最终使用的 aria2c: {binary} (source={source})")
         return 0
     proxy, proxy_source = proxy_config or resolve_proxy(args.proxy)
     return run_download(binary, download_args, proxy, proxy_source, args.progress)

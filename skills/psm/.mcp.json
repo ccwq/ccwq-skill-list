@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "psm-local": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/claude-host.mjs", "${CLAUDE_PROJECT_DIR}"]
+    }
+  }
+}

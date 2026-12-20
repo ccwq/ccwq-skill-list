@@ -1,6 +1,7 @@
 ---
 name: aria-filedown
 description: 手动使用 aria2 执行稳定下载。仅当用户明确调用，或普通下载已出现网络错误且用户同意切换时使用；支持大文件、SDK、模型、压缩包、安装器和断点续传。
+argument-hint: "<url> [output-dir]"
 disable-model-invocation: true
 ---
 
@@ -19,9 +20,11 @@ disable-model-invocation: true
 ## 执行边界
 
 1. 确认目标 URL 和本次下载的授权。用户未指定目录时，使用系统 Downloads：Windows 读取 Downloads Known Folder，Linux 读取 `xdg-user-dir DOWNLOAD`，macOS 使用 `~/Downloads`。无法确定时请用户指定目录，不回退到当前工作目录。
-2. 运行包装器的 `--check`。此步骤只找 aria2c，不读取代理、不联网。若未找到，先说明候选安装目录，单独取得安装授权后再执行 `--install`。
-3. 执行下方下载示例。`--` 前是包装器参数，`--` 后是 aria2c 参数和 URL。用 `--help` 核对当前安装版本的示例；旧版本可能不支持直接以 `-d` 开头。
-4. 只在已获允许时读取代理配置。回报代理来源，不回显代理值、签名 URL 或认证头。
+2. 运行 `python <skill-dir>/scripts/aria2-wrapper.py --check`。此步骤只找 aria2c，不读取代理、不联网。退出码为 `0` 时复用回显的路径；已指定安装目录时，检查和下载都传入同一个绝对路径。
+3. 检查未找到二进制时，按输出分支处置：
+   - **给出候选安装目录**：告知用户该目录并单独征得安装同意，再执行 `--install`。未指定目录时使用用户级共享目录；同一用户换项目后也能复用。
+   - **提示系统安装**：用系统包管理器安装后再检查，或请用户通过 `ARIA2C_BIN` 指定可信二进制的绝对路径。
+4. 执行下方下载示例。`--` 前是包装器参数，`--` 后是 aria2c 参数和 URL。用 `--help` 核对安装版本；旧版本可能不支持直接以 `-d` 开头。只在已获允许时读取代理配置。回报代理来源，不回显代理值、签名 URL 或认证头。
 5. 回报下载结果时，分开说明文件是否已落盘、字节数是否已核对、是否与发布方的校验值匹配。已知 HTTP 403 时报告服务端拒绝，不把它归入瞬时网络故障，不自动换 UA、镜像或代理重试。
 
 目标文件下载默认使用固定的 Chromium 桌面 UA。显式传入 aria2c 的 `-U`、`--user-agent` 或 `User-Agent` HTTP 头时，保留用户指定值。不读取本机浏览器的 UA 或会话。
@@ -34,19 +37,25 @@ disable-model-invocation: true
 - 只支持 `ARIA2_PROXY` 和 `PROXY`，不支持拼写错误的 `AIRA2_PROXY`。
 - `.env` 仅作本次读取，不写入、不导出、不显示其中的值。
 
+## 安装边界
+
+包装器只在 Windows x64 自动安装固定版本 `1.37.0`。成功安装后保留本地完整性记录；校验失败时，重新安装仍须单独获准。普通检查不读取代理，也不检查在线更新。不自动扫描或迁移旧项目的 `bin`；复用旧副本时显式指定其绝对路径。
+
+安装包下载发生网络错误时，由包装器按两轮、每轮最多两次尝试；轮内等待 10 秒，轮间等待 25 秒。这套安装重试不用于目标文件下载。
+
 ## 常用调用
 
 ```bash
-# 仅检查 aria2c
+# 仅检查本地 aria2c
 python scripts/aria2-wrapper.py --check
 
-# 指定代理下载；-p 与 --proxy 等价
+# 缺少 aria2c 时，取得安装授权后使用共享目录安装
+python scripts/aria2-wrapper.py --install
+
+# 指定代理下载到系统 Downloads
 python scripts/aria2-wrapper.py -p http://localhost:7897 -- https://example.com/file.zip
 
-# 缺少 aria2c 时，先经用户确认再安装并下载
-python scripts/aria2-wrapper.py --install --install-dir ./bin/aria -- https://example.com/file.zip
-
-# 人工查看 aria2 原生进度
+# 指定下载目录并查看 aria2 原生进度
 python scripts/aria2-wrapper.py --progress tty -- --dir "download dir" "https://example.com/file.zip"
 
 # 自动化读取下载生命周期
@@ -54,5 +63,3 @@ python scripts/aria2-wrapper.py --progress jsonl -- "https://example.com/file.zi
 ```
 
 JSONL 下载的 stdout 每行只有一个事件：`started`，随后是 `completed` 或 `error`。终止事件带退出码，不提供百分比。stderr 只提供包装器的诊断摘要；JSONL 不转发 aria2 原生日志。人工模式的原生日志可能显示 URL，不要将它原样贴入交接或对话。
-
-包装器保留 aria2 `1.37.0` 的固定版本。安装包的下载重试由包装器负责，两轮、每轮最多两次；轮内等待 10 秒，轮间等待 25 秒。这套安装重试不用于目标文件下载。

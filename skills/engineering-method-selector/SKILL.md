@@ -1,5 +1,6 @@
 ---
 name: engineering-method-selector
+argument-hint: "[工程问题]"
 description: 显式调用的工程方法论选择器：根据目标、上下文、阶段、产物、质量属性与风险，诊断问题并组合推荐可验证的工程方法。
 disable-model-invocation: true
 ---

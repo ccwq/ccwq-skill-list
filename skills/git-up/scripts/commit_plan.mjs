@@ -39,6 +39,7 @@ import {
   validateSemanticPlan,
   verifyTarget,
 } from './gitup_semantic.mjs';
+import { REUSE_REJECTED, captureScopeCredential, verifyScopeCredential } from './scope_reuse.mjs';
 
 /** 读取 stdin 的全部内容。 */
 async function readStdin() {
@@ -103,9 +104,12 @@ function ezFastResultFields(steps, ezFast) {
 }
 
 /** 执行兼容的文件级计划。每个步骤只暂存计划显式列出的路径。 */
-export function executeFilePlan(steps, cwd, fastPathUsed = false, ezFast = false) {
-  const preflight = ensureCleanIndex(cwd);
-  if (preflight !== null) return preflight;
+export function executeFilePlan(steps, cwd, fastPathUsed = false, ezFast = false, scopeCredential = undefined) {
+  const scoped = scopeCredential !== undefined;
+  if (!scoped) {
+    const preflight = ensureCleanIndex(cwd);
+    if (preflight !== null) return preflight;
+  }
 
   let ordered;
   let scope;
@@ -114,9 +118,14 @@ export function executeFilePlan(steps, cwd, fastPathUsed = false, ezFast = false
     // depends_on 是计划模型的共享字段。文件级模式同样按依赖排序并校验。
     ordered = topologicalOrder(steps);
     scope = [...new Set(steps.flatMap((item) => item.files))].sort();
+    const verifiedHead = scoped ? verifyScopeCredential(steps, cwd, scopeCredential) : null;
     snapshot = captureTargetSnapshot(cwd, scope);
+    if (scoped && (snapshot.base_head !== verifiedHead || verifyScopeCredential(steps, cwd, scopeCredential) !== verifiedHead)) {
+      throw new PlanError(REUSE_REJECTED, 'HEAD changed while checking the reviewed plan');
+    }
   } catch (error) {
     if (error instanceof PlanError) return error.toDict();
+    if (scoped) return { ok: false, code: REUSE_REJECTED, message: error.message };
     throw error;
   }
 
@@ -254,7 +263,7 @@ function printJson(payload) {
 }
 
 function parseArgs(argv) {
-  const options = { mode: null, cwd: '.', planFile: null, fastPath: false, ezFast: false };
+  const options = { mode: null, cwd: '.', planFile: null, scopeCredentialFile: null, fastPath: false, ezFast: false };
   const takeValue = (name, index) => {
     const value = argv[index];
     if (value === undefined) {
@@ -264,13 +273,16 @@ function parseArgs(argv) {
   };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
-    if (arg === 'parse' || arg === 'commit') {
+    if (arg === 'parse' || arg === 'commit' || arg === 'capture') {
       options.mode = arg;
     } else if (arg === '--cwd') {
       options.cwd = takeValue('--cwd', i + 1);
       i += 1;
     } else if (arg === '--plan-file') {
       options.planFile = takeValue('--plan-file', i + 1);
+      i += 1;
+    } else if (arg === '--scope-credential') {
+      options.scopeCredentialFile = takeValue('--scope-credential', i + 1);
       i += 1;
     } else if (arg === '--fast-path') {
       options.fastPath = true;
@@ -285,12 +297,14 @@ function parseArgs(argv) {
   return options;
 }
 
-const USAGE = `usage: commit_plan.mjs {parse|commit} [--cwd DIR] [--plan-file FILE] [--fast-path] [--ez-fast]
+const USAGE = `usage: commit_plan.mjs {parse|commit|capture} [--cwd DIR] [--plan-file FILE] [--fast-path] [--ez-fast] [--scope-credential FILE]
 
 Parse or execute a git-up YAML-lite commit plan.
 
   parse            解析计划并输出结构化结果，不做任何 Git 写操作
   commit           按计划执行提交
+  capture          为限定范围的轻量文件计划生成只读凭据
+  --scope-credential FILE  复用限定计划时提供规划凭据（JSON，仅 commit）
   --cwd DIR        Git 仓库工作目录，默认当前目录
   --plan-file FILE 从 UTF-8 文件读取计划（Windows PowerShell 推荐）
   --fast-path      标记本次执行是已校验的 -pc/-pcP 快车道
@@ -339,6 +353,31 @@ async function main(argv) {
   }
 
   const mode = planMode(steps);
+
+  if (options.mode === 'capture' || options.scopeCredentialFile !== null) {
+    let credential;
+    try {
+      if (!options.ezFast || options.fastPath || mode !== 'file' ||
+          (options.scopeCredentialFile !== null && options.mode !== 'commit')) {
+        throw new PlanError(REUSE_REJECTED, 'scoped reuse requires a lightweight file plan without fast path');
+      }
+      if (options.mode === 'capture') {
+        printJson({ ok: true, credential: captureScopeCredential(steps, cwd) });
+        return 0;
+      }
+      try {
+        credential = JSON.parse(fs.readFileSync(options.scopeCredentialFile, 'utf8').replace(/^﻿/, ''));
+      } catch {
+        throw new PlanError(REUSE_REJECTED, 'the original planning credential could not be read');
+      }
+    } catch (error) {
+      printJson({ ok: false, code: REUSE_REJECTED, message: error.message });
+      return 1;
+    }
+    const result = executeFilePlan(steps, cwd, false, true, credential);
+    printJson(result);
+    return result.ok ? 0 : 1;
+  }
 
   if (options.mode === 'parse') {
     // ez-fast 上下文里语义计划本身就是无效计划，parse 与 commit 用同一条消息拒绝。

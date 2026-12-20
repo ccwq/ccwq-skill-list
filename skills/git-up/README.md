@@ -33,6 +33,8 @@ $git-up -p                         # 只生成 YAML 提交计划
 $git-up -pc                        # 规划后立即提交
 $git-up -s 仅提交 skills/git-up    # 完全委派一个子智能体规划并提交
 $git-up -i                         # 增量维护 .gitignore
+$git-up -iv                        # 校验并取消跟踪被 .gitignore 命中的已跟踪路径
+$git-up -b                         # 回到本地主分支，并合入当前功能分支的提交
 ```
 
 [查看参数与模式](../../README.md#git-up)。
@@ -41,7 +43,9 @@ $git-up -i                         # 增量维护 .gitignore
 
 每个计划步骤都列出明确路径。文件级计划仅暂存所列路径；语义计划按补丁和路径边界执行。
 
-相关文件按模块和依赖关系拆分。每次提交都可以独立回滚。
+相关文件按模块和依赖关系拆分。每次提交都可以独立回滚。限定范围时，混合文件不整份纳入；仅提交归属明确且不依赖被排除改动的整文件。
+
+限定计划及规划凭据只留在当前会话。单独执行该计划时，先校验原提交信息、文件状态和分支历史，再按原分组提交。同一分支上的无关提交不会使计划失效；计划路径被后续提交触及（即便后来恢复）、计划内容变化或凭据缺失时，须重新规划并审阅。
 
 暂存区已有内容时，快速执行器会停止。此保护防止计划外改动混入提交。
 
@@ -65,6 +69,12 @@ Grilling 的审查范围、提问轮次与停止条件见 [references/grilling.m
 
 规划加提交可在符合条件时使用快车道。默认轻量规划放宽文件数与跨模块的规划质量检查，但保留 Git 安全检查；deep 不放宽。具体路由、兼容性与执行约束见 [SKILL.md](SKILL.md)，参数速查见[根 README](../../README.md#git-up)。
 
+## 回到主分支
+
+Back 会保留原功能分支。能快进时直接快进，两边各有提交时保留 merge commit；已合入时只切回主分支。工作区有改动时，先按组确认：提交到功能分支、保留并带到主分支，或另存 stash。遇合并冲突会停下，不自动选边。
+
+需要指定非标准的主分支名时，例如 `trunk`，可运行 `git config --local git-up.mainBranch trunk`。识别顺序、恢复方法和安全停止条件见 [Back 流程](references/back.md)；调用方式见[根 README](../../README.md#git-up)。
+
 ## 安全与失败语义
 
 `--push` 必须与提交模式组合。工具不自动创建 upstream。
@@ -80,6 +90,8 @@ Grilling 的审查范围、提问轮次与停止条件见 [references/grilling.m
 
 `.gitignore` 默认不会添加 `.env`；清理 Git-up 管理区块需要先预览，再以 `--clean --apply` 明确确认。
 
+`-iv` / `--ignore-verify` 找出被仓库内各级 `.gitignore` 命中、但仍被 Git 跟踪的路径。候选排除 `.git/info/exclude` 与全局 `core.excludesFile`。普通候选一次批量确认，风险候选逐文件确认，submodule 只提示不取消跟踪。执行只改索引，工作区文件内容与存在性不变，不提交、不 push。规则来源、确认粒度与结果契约见 [references/ignore.md](references/ignore.md)。
+
 ## 脚本入口
 
 ```powershell
@@ -88,6 +100,7 @@ node skills/git-up/scripts/commit_plan.mjs --help
 node skills/git-up/scripts/inspect_fast_path.mjs --cwd . --ez-fast
 node skills/git-up/scripts/split_patch.mjs --diff .scratch/git-up/full.patch --out .scratch/git-up/patches
 node skills/git-up/scripts/gitignore_manager.mjs --cwd . --dry-run
+node skills/git-up/scripts/ignore_verify.mjs scan --cwd .
 ```
 
 `plan_context.mjs` 一次返回规划所需的全部输入：改动文件清单（已跟踪与未跟踪分组）、工作区与暂存区的 diff 统计、当前分支、以及最近若干条提交标题。提交信息惯例从 `recent_subjects` 推断，不必再单独翻 `git log`。

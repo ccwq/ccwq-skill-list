@@ -15,8 +15,8 @@
     {
       "name": "git-up",
       "source": "./skills/git-up",
-      "description": "Git 提交与 .gitignore 维护工具：-p 默认按文件规划（等价旧 -zp）；-d/--deep 启用增强语义规划；-g/--grilling 逐问审查计划且不提交（兼容旧 --discuss）；--modify 按反馈调整；-pc 对简单安全任务走快车道，支持中文删除路径，保留受控 push、子智能体委派与旧 -z 兼容。",
-      "version": "3.0.0",
+      "description": "Git 提交与 .gitignore 维护工具：-p 默认按文件规划；-r/--session-relative 或明确自然语言限定轻量范围，支持同会话 -c 校验并提交原计划，不纳入混合文件；-d/--deep 启用增强语义规划；-g/--grilling 逐问审查计划；-iv/--ignore-verify 校验并取消跟踪已被仓库 .gitignore 命中的路径；-b/--back 回到主分支并合入当前分支提交；支持受控提交、push 与子智能体委派。",
+      "version": "3.2.0",
       "category": "git"
     },
     {
@@ -69,8 +69,8 @@
       "category": "compliance"
     },
     {
-      "name": "debug-instrumentation",
-      "source": "./skills/debug-instrumentation",
+      "name": "debug-by-trace-piont",
+      "source": "./skills/debug-by-trace-piont",
       "description": "为调试新增和分析带统一 token 的日志埋点，按埋点、采集、假设归因与询问式清理闭环执行",
       "version": "1.0.0",
       "category": "devtools"
@@ -78,15 +78,8 @@
     {
       "name": "agent-human-debug",
       "source": "./skills/agent-human-debug",
-      "description": "跨平台人机协作故障诊断：先识别环境，再以最小 probe 采集证据；统一脱敏 debug_report，clipboard-first 回传并支持安全降级、风险授权与验证",
-      "version": "2.0.0",
-      "category": "devtools"
-    },
-    {
-      "name": "joint-debugging",
-      "source": "./skills/joint-debugging",
-      "description": "手动协调技术联调、故障诊断、验证与修复：以单主线轮次、环境基线、证据边界和最小授权推进",
-      "version": "1.0.0",
+      "description": "Agent 设计最小只读探测，用户在目标环境执行并回传脱敏 debug_report；支持执行端切换、长脚本校验、针对当前对象授权及修改后验证",
+      "version": "2.1.0",
       "category": "devtools"
     },
     {
@@ -125,10 +118,10 @@
       "category": "automation"
     },
     {
-      "name": "project-self-memory",
-      "source": "./skills/project-self-memory",
-      "description": "项目级结论记忆：Codex 用 $project-self-memory 调用（-g 盘点 / -r 评分 / -t 清理 / -c 候选入库 / -a 暂存候选 / -l 显式读取），另有逐问策展、评分、项目化可选派生多标签与 legacy 迁移，保留旧 group 兼容；新正文按内置 STE 表达契约单行存储，首次召回超 37k 估算 token 发非阻断提醒；标签只读派生、不参与检索 rank 排序，分类标准显式授权写入；自动流程只写跨会话 cache 暂存区，候选经 -c 逐条确认入库；附自包含单文件运行时 CLI（无第三方依赖）与统一本机 Web 预览（标签筛选、令牌保护、备份与乐观并发，可查看、编辑并入、丢弃与清理暂存区）；项目独立运行时只部署一个 psm-cli.js；附紧凑离线 HTML 使用手册",
-      "version": "2.8.0",
+      "name": "psm",
+      "source": "./skills/psm",
+      "description": "项目级结论记忆：显式接入、逐问策展、固定根原生 Wiki 与独立逐项收尾确认；Claude Code 插件内置本机确认通道，只写选中的短判断或 Wiki，不跨会话暂存。新项目使用 .psm，既有旧库优先。附 Node 单文件 CLI、统一 Web 预览与离线手册。",
+      "version": "3.0.0",
       "category": "devtools"
     },
     {
@@ -148,8 +141,8 @@
     {
       "name": "aria-filedown",
       "source": "./skills/aria-filedown",
-      "description": "手动授权的 aria2 下载工具，默认使用系统 Downloads 和 Chromium 桌面 UA，支持代理与 JSONL 事件",
-      "version": "1.2.0",
+      "description": "手动授权的 aria2 下载工具，支持 Windows x64 用户级安装与复用、系统 Downloads、Chromium 桌面 UA、项目代理和 JSONL 事件",
+      "version": "1.3.0",
       "category": "automation"
     },
     {
@@ -209,7 +202,7 @@
       "category": "devtools"
     },
     {
-      "name": "proj-skill-linker",
+      "name": "claude-proj-skill-linker",
       "source": "./skills/claude-proj-skill-linker",
       "description": "项目级 skill 接入与链接整理：把 .agents/skills 通过目录链接接入 .claude/skills、迁移实体 skill 到 .agents；默认只读预览，确认摘要后执行，CLI 提供稳定 JSON/退出码契约，并独立验证 Windows junction 或 POSIX 符号链接指向 canonical source 且可读 SKILL.md，绝不写入全局配置",
       "version": "1.0.1",
@@ -230,6 +223,13 @@
       "category": "writing"
     },
     {
+      "name": "whoami",
+      "source": "./skills/whoami",
+      "description": "只读查询任务进展，判断该等、追问还是介入：泛问用固定图标标出七行并报告交付完成度，窄问直答，区分已核验与自报，不改文件",
+      "version": "1.0.0",
+      "category": "productivity"
+    },
+    {
       "name": "skill-to-prompt",
       "source": "./skills/skill-to-prompt",
       "description": "把技能源文提炼为文言式执行提示词：保留主流程与核心行文要求、删除低频分支，正文上限可调（默认700字），以成对 agent-skill 标签封装",
@@ -242,6 +242,27 @@
       "description": "动效与视觉特效工程顾问：把目标效果或参考视频拆解到 20 项工具的具体能力与功能入口，覆盖网页动画、Three.js/Blender、粒子/物理/后期、代码视频、生成素材、声音同步、录制导出，并诊断渲染、性能、时序与交付问题",
       "version": "1.0.0",
       "category": "media"
+    },
+    {
+      "name": "txsum",
+      "source": "./skills/txsum",
+      "description": "对用户提供的中文或其他语言原文做专业、分层、保真的总结：输出候选标题、精炼摘要、扩展摘要、观点与结构化总结五个模块，不联网、不补造事实、保留来源与数据口径",
+      "version": "1.0.0",
+      "category": "writing"
+    },
+    {
+      "name": "reptlite",
+      "source": "./skills/reptlite",
+      "description": "仅用户显式调用的轻量任务简报工具：无参数显示功能、参数、实例和当前状态；以 -u 启动周期简报，支持立即简报、状态查询与所属调度停止，含耗时、预计剩余时间和子 Agent 模型信息",
+      "version": "2.1.0",
+      "category": "productivity"
+    },
+    {
+      "name": "prompt-refine",
+      "source": "./skills/prompt-refine",
+      "description": "仅用户显式调用的提示词优化器：对提示词与 Agent 规则做语义去重、分层归并与结构重构，并以深度文言凝练；默认保义，不擅自增补要求，文件覆盖须获明确授权",
+      "version": "1.1.0",
+      "category": "writing"
     }
   ]
 }

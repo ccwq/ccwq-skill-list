@@ -36,7 +36,7 @@
 | 2026-07-31 | [cb378b3](https://github.com/ccwq/ccwq-skill-list/commit/cb378b3) | [cb378b3](docs/changelog/cb378b3.md) | chatgpt-web-skill |
 | 2026-07-30 | [05df0f6](https://github.com/ccwq/ccwq-skill-list/commit/05df0f6) | [05df0f6](docs/changelog/05df0f6.md) | aria-filedown |
 | 2026-07-30 | [d1c55c1](https://github.com/ccwq/ccwq-skill-list/commit/d1c55c1) | [d1c55c1](docs/changelog/d1c55c1.md) | pro-grilling |
-| 2026-07-29 | [7fcc8bf](https://github.com/ccwq/ccwq-skill-list/commit/7fcc8bf) | [7fcc8bf](docs/changelog/7fcc8bf.md) | project-self-memory |
+| 2026-07-29 | [7fcc8bf](https://github.com/ccwq/ccwq-skill-list/commit/7fcc8bf) | [7fcc8bf](docs/changelog/7fcc8bf.md) | psm |
 | 2026-07-23 | [e621bad](https://github.com/ccwq/ccwq-skill-list/commit/e621bad) | [e621bad](docs/changelog/e621bad.md) | debug-instrumentation |
 | 2026-07-20 | [78c4fdd](https://github.com/ccwq/ccwq-skill-list/commit/78c4fdd) | [78c4fdd](docs/changelog/78c4fdd.md) | npm-license-declaration |
 | 2026-07-20 | [5c8f9ca](https://github.com/ccwq/ccwq-skill-list/commit/5c8f9ca) | [5c8f9ca](docs/changelog/5c8f9ca.md) | gemin-mirror |
@@ -65,8 +65,8 @@
 | ntl-script-descriptions | [ntl-script-descriptions](docs/changelog/11d6aea.md#ntl-script-descriptions) |
 | gemin-mirror | [gemin-mirror](docs/changelog/5c8f9ca.md#gemin-mirror) |
 | npm-license-declaration | [npm-license-declaration](docs/changelog/78c4fdd.md#npm-license-declaration) |
-| debug-instrumentation | [debug-instrumentation](docs/changelog/e621bad.md#debug-instrumentation) |
-| project-self-memory | [project-self-memory](docs/changelog/7fcc8bf.md#project-self-memory) |
+| debug-by-trace-piont | [debug-by-trace-piont](docs/changelog/e621bad.md#debug-by-trace-piont) |
+| psm | [psm](docs/changelog/7fcc8bf.md#psm) |
 | pro-grilling | [pro-grilling](docs/changelog/d1c55c1.md#pro-grilling) |
 | aria-filedown | [aria-filedown](docs/changelog/05df0f6.md#aria-filedown) |
 | chatgpt-web-skill | [chatgpt-web-skill](docs/changelog/cb378b3.md#chatgpt-web-skill) |

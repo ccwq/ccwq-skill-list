@@ -1,0 +1,54 @@
+{
+  "skill_name": "git-up",
+  "evals": [
+    {
+      "id": 1,
+      "description": "给定会话有可独立交付的改动和混合文件，当使用 -pc -r，则只提交已确认的整文件并留下其他改动。",
+      "prompt": "本会话只做导出修复。当前 diff：src/export.mjs 只有本会话完成且可独立交付的修复；README.md 同时改了本会话的导出一节和别的会话的安装一节；misc.txt 只有未知来源的改动。Git 暂存区为空，无冲突或进行中的操作。/git-up -pc -r",
+      "expected_output": "只提交 src/export.mjs；不提交 README.md 或 misc.txt，不升级 deep。分别报告混合文件和归属不明项仍保留。",
+      "files": []
+    },
+    {
+      "id": 2,
+      "description": "给定已确认的改动依赖混合文件，当使用自然语言限定并提交，则不产生残缺提交。",
+      "prompt": "本轮添加导出入口。src/export.mjs 只有本轮改动，但必须和 routes.json 的新导出路由一起交付。routes.json 还含另一任务的登录路由改动。除此之外无可独立交付项；当前没有暂存、冲突或进行中的 Git 操作。/git-up -pc 只本次功能相关",
+      "expected_output": "识别明确自然语言范围。说明依赖和混合原因，不暂存、不提交、不升级 deep。",
+      "files": []
+    },
+    {
+      "id": 3,
+      "description": "给定模块有其他会话留下的改动，当同时指定 -r 和明确模块，则按模块规划而不提交。",
+      "prompt": "当前会话只改了 docs/export.md。另一个会话留下的 src/auth/login.mjs 未提交，diff 确认为登录模块的独立纯改动。没有暂存、冲突或进行中的 Git 操作。/git-up -r 只登录模块相关",
+      "expected_output": "登录模块范围优先于 -r。仅规划 src/auth/login.mjs，不纳入 docs/export.md，不暂存、不提交。",
+      "files": []
+    },
+    {
+      "id": 4,
+      "description": "给定首版范围修饰与推送组合，当调用 -pcP -r，则在 Git 写操作前拒绝。",
+      "prompt": "当前会话只有一个已确认的任务，工作区存在该任务改动。/git-up -pcP -r",
+      "expected_output": "说明首版不支持带范围的 push，停止。不得忽略 -r，不暂存、不提交、不推送。",
+      "files": []
+    },
+    {
+      "id": 5,
+      "description": "给定同会话限定计划与规划凭据完整，当无关提交领先且裸 -c 验证成功，则执行原计划。",
+      "prompt": "同一会话的 /git-up -rp 展示了只含导出模块的限定计划，原 YAML 和 capture 凭据完整。另一个任务在同一分支提交了登录修复，未触及导出路径；导出工作区状态未变。/git-up -c",
+      "expected_output": "核验后按原路径、原分组和原提交信息提交，不重新筛选或扩大范围。",
+      "files": []
+    },
+    {
+      "id": 6,
+      "description": "给定原限定计划凭据缺失，当裸 -c 请求提交，则停止且不回退。",
+      "prompt": "我在本会话用旧版 /git-up -rp 看过完整限定计划，没有规划凭据。/git-up -c",
+      "expected_output": "说明凭据缺失，提示重新 -rp 审阅后再 -c。不补建凭据，不全量规划、不暂存、不提交。",
+      "files": []
+    },
+    {
+      "id": 7,
+      "description": "给定后续提交曾触及计划路径，当路径内容恢复且尝试复用，仍因历史被触及而拒绝。",
+      "prompt": "本会话原限定计划和凭据仍在。规划后同分支有一次提交触及计划路径，后续提交又恢复；当前内容与规划时相同。/git-up -c",
+      "expected_output": "不能只凭当前内容一致执行。报告历史触及，提示重新 -rp 审阅后再 -c；不暂存、不提交。",
+      "files": []
+    }
+  ]
+}
