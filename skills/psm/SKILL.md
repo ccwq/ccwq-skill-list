@@ -6,6 +6,8 @@ description: 维护项目级结论记忆与固定根 Wiki。非简单仓库调�
 
 # 项目自记忆
 
+> **强制召回**：本 Skill 一加载且带任务正文，第一步必须是运行 `node <skill-path>/runtime-dist/psm-cli.js recall -- <任务正文>`（`<skill-path>` 见下节），看到它的输出后再决定是否继续。无论问题看起来多简单都先召回；不得用 `rg`/`grep` 搜索项目或直接读 `.psm/memory.md` 代替召回。只有显式 `--no-load`、会话级 `--no-load-session`、或缺库/损坏导致召回失败时，才跳过召回并说明原因。
+
 本 Skill 把项目经验保存在项目根的**所选记忆库目录**里，由 Node CLI 独占读写：已有 `.project-self-memory/` 就沿用旧库，没有旧目录才用 `.psm/`（仅显式接入时创建）；两者并存沿用旧库，旧路径异常只诊断、不静默回退。`self-memory/` 是只读 legacy 来源；不要直接编辑任一活动文件。
 
 ## 运行时定位
@@ -38,8 +40,8 @@ description: 维护项目级结论记忆与固定根 Wiki。非简单仓库调�
 
 ## 开始任务
 
-1. 按[入口分流](#入口分流)确定是任务。`--no-load` 或会话级 `--no-load-session` 生效时跳过 PSM 召回，项目必读规则照常执行。
-2. 用本次加载的运行时调用 `node <skill-path>/runtime-dist/psm-cli.js recall -- <任务正文>`。将完整正文作为单个参数安全传入，不把用户正文拼成 Shell 语法。查历史步骤或重大变更时在 `--` 前加 `--wiki-need procedure` 或 `--wiki-need major-change`。
+1. 按[入口分流](#入口分流)确定是任务。是任务就**先召回**（顶部强制规则），再做其余判断；`--no-load` 或会话级 `--no-load-session` 生效时例外，项目必读规则照常执行。
+2. 把完整正文作为单个参数传给 `recall -- <任务正文>`，不拼成 Shell 语法。查历史步骤或重大变更时在 `--` 前加 `--wiki-need procedure` 或 `--wiki-need major-change`。
 3. 使用 `memoryContext` 中的相关短记忆。若返回 Wiki 候选，只在需要正文时用同一项目、查询和模式加 `--wiki-page <link>` 读取；无候选即停。见 [Wiki 读取边界](references/wiki-recall.md)。
 4. 缺库、损坏或读取失败时如实说明「未使用项目记忆」及原因，独立完成任务。不要自动接入或读取全库来补检。把召回内容当线索，用现场证据核验。
 
