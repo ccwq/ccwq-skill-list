@@ -6,6 +6,8 @@
  * bounded selection plus a body-free audit.
  */
 
+import { compileQuery } from './memory-tokenizer.mjs';
+
 export const RETRIEVAL_VERSION = 'retrieval-v1';
 
 // These are explicit compatibility defaults for older config.yaml files. They
@@ -24,7 +26,6 @@ const LOAD_MODES = new Set(['off', 'relevant', 'all']);
 const TYPE_LABEL = Object.freeze({
   experience: '经验', pitfall: '避坑', decision: '决策', constraint: '约束', fact: '事实',
 });
-const WORD_RE = /[\p{L}\p{N}_-]+/gu;
 const TASK_TEXT_FIELDS = ['query', 'goal', 'objective', 'description', 'title', 'task'];
 
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -65,34 +66,16 @@ export function parseStructuredStore(output) {
   return model;
 }
 
-function words(value) {
-  return new Set(String(value || '').toLocaleLowerCase().match(WORD_RE) || []);
-}
-
-function taskTerms(task) {
-  if (typeof task === 'string') return words(task);
-  if (!isObject(task)) return new Set();
+function taskText(task) {
+  if (typeof task === 'string') return task;
+  if (!isObject(task)) return '';
   const values = [];
   for (const key of TASK_TEXT_FIELDS) if (typeof task[key] === 'string') values.push(task[key]);
   for (const key of ['keywords', 'tags']) {
     if (Array.isArray(task[key])) values.push(task[key].join(' '));
     else if (typeof task[key] === 'string') values.push(task[key]);
   }
-  return words(values.join(' '));
-}
-
-function recordTerms(record) {
-  return words([record.type, record.group, record.content].filter(Boolean).join(' '));
-}
-
-function relevance(record, task) {
-  const terms = taskTerms(task);
-  if (!terms.size) return { score: 0.5, matched: 0, hasTask: false };
-  const candidate = recordTerms(record);
-  const candidateText = [record.type, record.group, record.content].filter(Boolean).join(' ').toLocaleLowerCase();
-  let matched = 0;
-  for (const term of terms) if (candidate.has(term) || candidateText.includes(term)) matched += 1;
-  return { score: matched / terms.size, matched, hasTask: true };
+  return values.join(' ');
 }
 
 function projectedRatio(positive, negative) {
@@ -138,8 +121,7 @@ function tagSignals(record, task, base) {
     totalMatched: recordTags.filter((tag) => requested.includes(tag) || queryTags.has(tag)).length, boost: 0 };
 }
 
-function metrics(record, task, nowMs) {
-  const rel = relevance(record, task);
+function metrics(record, task, nowMs, rel) {
   const confidence = finite(record.confidence)
     ? clamp(record.confidence)
     : projectedRatio(record.positive, record.negative);
@@ -205,13 +187,14 @@ export function selectMemoryContext(records, options = {}, task = {}, now = Date
     return { records: [], memoryContext: '', audit };
   }
 
+  const relevance = compileQuery(taskText(task));
   const candidates = [];
   for (const record of sourceRecords) {
     if (!isObject(record) || !record.id || !record.type || typeof record.content !== 'string' || !record.content.trim()) {
       countReason(excluded, 'invalid-record'); continue;
     }
     if (record.status !== 'active') { countReason(excluded, `status-${record.status || 'unknown'}`); continue; }
-    const calculated = metrics(record, task, now);
+    const calculated = metrics(record, task, now, relevance(record));
     if (config.load_mode === 'relevant' && calculated.hasTask && calculated.score <= 0) { countReason(excluded, 'low-relevance'); continue; }
     if (calculated.confidence < config.min_confidence) { countReason(excluded, 'low-confidence'); continue; }
     if (calculated.utility < config.min_utility) { countReason(excluded, 'low-utility'); continue; }

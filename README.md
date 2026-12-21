@@ -79,7 +79,7 @@ npx -y skills add https://github.com/ccwq/ccwq-skill-list --agent claude-code --
 | `pro-grilling` | 手动逐层厘清复杂决策，在共同理解前保持只读 | [速查](#pro-grilling) · [SKILL](skills/pro-grilling/SKILL.md) |
 | `progressive-doc` | 用渐进式披露结构创建、改写或审查中文技术文章 | [速查](#progressive-doc) · [SKILL](skills/progressive-doc/SKILL.md) |
 | `prompt-refine` | 仅显式调用的提示词优化器：语义去重、分层归并、结构重构与深度文言凝练，默认保义，支持 `--l1/--l2/--l3/--l-full` 分级输出 | [速查](#prompt-refine) · [SKILL](skills/prompt-refine/SKILL.md) |
-| `psm` | 维护项目结论与固定根 Wiki，支持显式接入 `--setup`、逐项收尾确认和可选标签；附单文件 CLI、Web 预览与离线手册 | [速查](#psm) · [README](skills/psm/README.md) · [手册](skills/psm/manual.html) |
+| `psm` | 用单文件 CLI 维护项目结论与固定根 Wiki，支持中英连写召回和短记忆零命中回退 Wiki；附 Web 预览与离线手册 | [速查](#psm) · [README](skills/psm/README.md) · [手册](skills/psm/manual.html) |
 | `rd-mode` | 远程开发模式规则，统一通过 `abc` 命令操作 host 浏览器 | [速查](#rd-mode) · [README](skills/rd-mode/README.md) |
 | `reptlite` | 显式调用的轻量任务简报：周期简报、立即简报与状态查询，含耗时与子 Agent 状态 | [速查](#reptlite) · [SKILL](skills/reptlite/SKILL.md) |
 | `skill-to-prompt` | 把技能源文提炼为文言式执行提示词，删除低频分支并以 `agent-skill` 标签封装 | [速查](#skill-to-prompt) · [SKILL](skills/skill-to-prompt/SKILL.md) |
@@ -958,7 +958,7 @@ $progressive-doc 审查这篇事故复盘，标出证据缺口和未核验论断
 
 非简单项目任务开始时，读取相关项目记忆。
 
-任务结束后，只保存经过验证且可以复用的结论。记录范围包括事实、长期决策和避坑经验。
+普通任务只读，不在收尾主动提议保存或评分。用户明确要求并授权具体内容后，才保存经过验证、可复用的结论。
 
 ```text
 $psm --setup
@@ -971,25 +971,39 @@ $psm --no-load <正文>
 $psm -- -x 报错
 ```
 
-Codex 用 `$` 前缀显式调用；Claude Code 用 `/` 前缀（`/psm --setup`）。自然语言请求同样生效。Claude Code 的自动收尾保存需要 PSM 本机确认通道；插件已内置，单装提示词的配置和降级见 [PSM 安装说明](skills/psm/README.md#claude-code-收尾确认)。
+Codex 用 `$` 前缀显式调用；Claude Code 用 `/` 前缀（`/psm --setup`）；Pi 用 `/skill:psm`。自然语言请求同样生效。所有入口都使用 CLI；升级不会自动修改[旧 PSM MCP 配置](skills/psm/README.md#清理旧-mcp-配置)。
+
+另有独立的 [PSM npm 客户端](clients/psm/README.md)，包名 `@ccwq/psm`。不装 Skill 也能用：
+
+```text
+npx @ccwq/psm --view-memory
+npx @ccwq/psm read
+```
+
+装到本机后命令名为 `psm`：`npm install -g @ccwq/psm`。npm 客户端提供本机 Memory 查看器和全部 CLI 命令。
 
 `/psm`（或只有空白）显示帮助，可只读检查库，不召回、不启动任务。只解析任务正文之前的开关：首个普通词起均为任务正文（`/psm 解释 --setup` 是任务）；独立 `--` 后必须有非空正文（`/psm -- -x 报错`）。未知开关、非法组合与旧暂存开关在选项位置整次报停，不执行附带任务、不写入。项目规则触发的非简单任务走同一任务路径，不因没有斜杠参数进入帮助。
 
 普通任务不自动接入记忆库：项目还没有记忆库时，任务说明「未使用项目记忆」并给出接入方法（显式 `init`），本次任务独立继续，不猜测历史结论；库损坏时整库停读停写，只报告失败点。
 
+CLI 按任务正文排序，支持中文与技术标识符连写（如 `zgo-proxy-hy的证书怎么续签`）。短记忆零命中时，按[回退规则](skills/psm/references/wiki-recall.md#零命中回退)从固定 Wiki 索引返回最多三个候选，不自动读取正文。
+
 | 参数 | 说明 | 默认值 |
 |------|------|--------|
 | `/psm`（无参数或只有空白） | 精炼介绍能力、参数和用法；可只读检查库；缺库提示 `/psm --setup` | 不召回、不启动任务 |
-| `--setup` | 显式接入：只读预检，确认后建库验证、补缺库内 README、写根规则；不安装其他技能、不创建 Wiki | 必须单用，不带正文；带其他开关或正文时整次拒绝 |
+| `--setup` | 显式接入：只读预检，确认后建库验证、补缺库内 README、写根规则 | 必须单用，不带正文；带其他开关或正文时整次拒绝 |
 | `-g` / `--grilling` | 逐问盘点新增、修订、合并、冲突和迁移候选 | 单用，不带正文 |
 | `-r` / `--rate` | 讨论本会话实际使用、有结果且尚未评分的记录 | 单用，不带正文；每条每会话最多评分一次 |
 | `-t` / `--trim` | 清理负分占优的记录；可保留、修订、设为 review/disabled 或删除 | 单用，不带正文；只处理 `positive - negative < 0` 或 `negative >= 3 && negative >= positive` |
 | `-g -r` / `-r -g` | 组合策展与评分，共享讨论进度 | 唯一允许的维护组合，顺序不限 |
 | `-l` / `--load` | 显式读取：小库直接读，大库先查目录再按分组精读 | 单用，不带正文 |
-| `--no-load` / `--no-save` / `--no-rate` | 仅本次任务关掉自动读、自动存或自动评分 | 可叠加，必须接任务正文；`--no-load` 跳过启动库探测、缺库提示和自动 Wiki 召回，不跳过项目必读规则，收尾需要库时再查 |
-| `--no-load-session` / `--no-save-session` / `--no-rate-session` | 本次会话内持续关掉对应自动行为 | 可叠加，不带正文，持续至会话结束；任务级与会话级作用期不混用 |
+| `--no-load` | 跳过本次任务的库探测和自动召回，不跳过项目必读规则 | 必须接任务正文 |
+| `--no-load-session` | 本会话持续跳过自动召回 | 不带正文 |
+| `--no-save` / `--no-rate` 及 `-session` 写法 | 保留兼容；本 Skill 本来就不主动提议保存或评分 | 任务级接正文，会话级不带正文，两种作用期不混用 |
 
-已退役的暂存入口：`-a` / `--stage-candidate`、`-c` / `--cache-write`（含旧组合 `-a -c`）在选项位置出现即整次报停，不转换成任务或直接写入；CLI 的 `cache add`/`cache apply`/`cache discard`/`cache prune` 一并退役（退出 1 并给新版用法）。收尾内容与反馈走收尾预览勾选直写；旧项目遗留的 `cache.jsonl` 候选保持原状，用户点名才用 `cache list`/`cache show` 只读复核，确认走新版收尾流程。
+npm 客户端的 `--view-memory` 等同 `preview`。其他命令与下方单文件 CLI 一致。
+
+已退役的暂存入口：`-a` / `--stage-candidate`、`-c` / `--cache-write`（含旧组合 `-a -c`）在选项位置出现即整次报停；CLI 的 `cache add`/`cache apply`/`cache discard`/`cache prune` 一并退役。旧项目遗留的 `cache.jsonl` 保持原状，用户点名才用 `cache list`/`cache show` 只读复核。
 
 讨论量默认预计约 3 轮、复杂时可展开；以结论和具体操作授权为准，详见 [讨论轮次与结束条件](skills/psm/SKILL.md#讨论轮次与结束条件)。
 
@@ -997,10 +1011,11 @@ Codex 用 `$` 前缀显式调用；Claude Code 用 `/` 前缀（`/psm --setup`�
 
 CLI 随 skill 安装，路径与当前工作目录无关：Codex 装在 `.agents/skills/psm/`，Claude Code 装在 `.claude/skills/psm/`。下面的示例用 `<skill-path>` 表示该目录。
 
-入口是随 skill 安装的自包含单文件 `runtime-dist/psm-cli.js`（Node 22+，无第三方依赖）：
+npm 客户端提供同一套命令，入口是包内 `bin/psm.mjs`，运行时文件从 Skill 复制到包内 `vendor/`。两条路径行为一致：
 
 ```text
 node <skill-path>/runtime-dist/psm-cli.js <command> [options]
+npx @ccwq/psm <command> [options]
 ```
 
 记忆库位置按 `--project-root` → 运行时所在项目的库目录（`.psm/` 或旧库 `.project-self-memory/`）绑定 → 启动工作目录依次判定。skill 安装位置与项目记忆库位置互相独立：读取或维护某个项目的记忆，不需要在那个项目里再装一份 skill。
@@ -1034,6 +1049,8 @@ node <skill-path>/runtime-dist/psm-cli.js tags set 0001 --add component:api --re
 |------|------|--------|
 | `init` / `validate` / `diagnose` | 初始化、严格校验、输出库健康摘要 | 当前项目根目录 |
 | `library-status` | 只读输出库状态：缺库 / 有效库 / 半初始化 / 核心损坏，含失败点与接入方法 | 缺库或空目录时只说明未使用项目记忆，不建库 |
+| `recall [--wiki-need <mode>] [--wiki-page <link>] -- <query>` | 按任务召回；有需要时，以相同查询和模式读取候选页 | 默认 `short`；`procedure` 查步骤，`major-change` 核对重大变更；只读 |
+| `wiki save --proposal-file <file> [--apply <revision>]` | 预览显式 Wiki 写入；用户授权后以同份提案和预览版本写页及索引 | 默认只读预览，不覆盖不同正文 |
 | `read` / `catalog` / `inspect` | 人读的 active 经验、分类目录、维护 JSON | `read` 仅 active；`catalog` 默认返回旧分组数组；无 group 时向 stderr 提示 `catalog --by tag` |
 | `tags show` / `tags suggest` / `tags stats` | 只读查看分类标准、生成前缀与词频提案、统计覆盖率 | 不联网、不自动采纳提案 |
 | `tags apply --plan-file <file>` | 显式应用完整 taxonomy JSON（取提案的 `taxonomy` 对象，不是整个提案） | 用户授权后加锁、备份旧文件、原子替换 |

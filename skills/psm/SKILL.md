@@ -1,7 +1,7 @@
 ---
 name: psm
 argument-hint: "[--setup] [-g] [-r] [-t] [-l] [--no-load <body>] [--no-save <body>] [--no-rate <body>] [--no-load-session] [--no-save-session] [--no-rate-session] [body]"
-description: 维护项目级、可自进化的结论记忆，并独立提供固定根 Wiki（所选库目录下的 `wiki/`）的按需阅读；用于非简单仓库调查、诊断、实现、验证、维护或确定长期项目决策；开始时加载相关记忆，结束时用 CLI 保存已验证、可复用的事实、约束、决策和避坑。用户要求盘点经验时进入逐问 Grilling，要求整理或清理时进入 Trim。
+description: 维护项目级结论记忆与固定根 Wiki。非简单仓库调查、诊断、实现、验证、维护或长期项目决策开始时，用 CLI 召回相关经验；仅当用户明确要求并授权时保存已验证的可复用结论。用户要求盘点经验时进入逐问 Grilling，要求整理或清理时进入 Trim。
 ---
 
 # 项目自记忆
@@ -31,22 +31,19 @@ description: 维护项目级、可自进化的结论记忆，并独立提供固�
 | 正文（含项目规则触发的非简单任务） | 把正文作为任务执行，按需使用项目经验；正文里的开关样词不参与解析。 |
 | `--setup` | 仅显式接入；带正文或其他开关时整次拒绝，提示分开调用。 |
 | `-g` / `--grilling`、`-r` / `--rate`、`-t` / `--trim`、`-l` / `--load` | 盘点、评分、清理、显式读取。只允许盘点与评分组合，顺序不限；均不带正文。 |
-| `--no-load`、`--no-save`、`--no-rate` | 可叠加，必须接任务正文；只关闭本次对应自动行为。`--no-load` 跳过启动时库探测、缺库提示和自动 Wiki 召回，不跳过项目必读规则；收尾需要库时再查。 |
+| `--no-load`、`--no-save`、`--no-rate` | 可叠加，必须接任务正文。`--no-load` 跳过库探测和召回；其余保留兼容，不改变普通任务只读的行为。 |
 | `--no-load-session`、`--no-save-session`、`--no-rate-session` | 同类可叠加，单独设置，不带正文，持续至会话结束；两种作用期不混用。 |
 | `-a` / `--stage-candidate`、`-c` / `--cache-write` | 暂存入口已停用，含旧组合；整次报停，不转换成任务或写入。 |
 | 未知开关、非法组合或缺正文 | 提示纠错或用法，整次不执行。 |
 
 ## 开始任务
 
-Claude Code 已加载 `psm-local` MCP 时，任务入口调用 `begin`：`invocation` 传入原始参数，项目规则触发另标 `implicit: true`；需要步骤或评估重大变更时分别传 `wikiNeed: "procedure"` 或 `"major-change"`。以返回的 `route` 分流，任务使用 `payload`，不要重复读取短记忆。需要 Wiki 时用 `read_wiki`：先读召回直达链接（重大变更也读索引），或不传链接读固定索引，再只读与问题相关的索引链接。展示返回的 `recallUsage.warning`；如工具不可用，按下方只读任务路径继续。
+1. 按[入口分流](#入口分流)确定是任务。`--no-load` 或会话级 `--no-load-session` 生效时跳过 PSM 召回，项目必读规则照常执行。
+2. 用本次加载的运行时调用 `node <skill-path>/runtime-dist/psm-cli.js recall -- <任务正文>`。将完整正文作为单个参数安全传入，不把用户正文拼成 Shell 语法。查历史步骤或重大变更时在 `--` 前加 `--wiki-need procedure` 或 `--wiki-need major-change`。
+3. 使用 `memoryContext` 中的相关短记忆。若返回 Wiki 候选，只在需要正文时用同一项目、查询和模式加 `--wiki-page <link>` 读取；无候选即停。见 [Wiki 读取边界](references/wiki-recall.md)。
+4. 缺库、损坏或读取失败时如实说明「未使用项目记忆」及原因，独立完成任务。不要自动接入或读取全库来补检。把召回内容当线索，用现场证据核验。
 
-收尾把已有依据的候选交给同一连接的 `finish`。工具会直接向用户展示由 `MemorySession.endTask()` 生成的条目，用户勾选后才写；模型只报告逐项结果。正文已写、索引未完成时，工具在当前调用内只复核并补写原先获准的索引一次；仍未完成则报告部分失败。没有此通道、失联或拒绝时不写、不重放，不以文字确认、Shell 或 CLI 写命令替代。接入和人工维护仍按各自流程。参数示例和安装见 [README](README.md)。
-
-1. 先分流：本 skill 经 `/psm`（或项目规则隐式触发）进入时，按[入口分流](#入口分流)先解析开关前缀并校验组合，再决定动作——帮助、拒绝与纯会话级设置不做库探测、不做召回；确认是任务路径后继续下列步骤。
-2. 再问库状态：`node <skill-path>/runtime-dist/psm-cli.js library-status`。这是只读命令，不创建也不修改任何文件。任务带 `--no-load`（或会话级 `--no-load-session` 生效）时跳过本步与下一步的自动读取；收尾需要库时再查。
-3. 按[库状态与门禁](#库状态与门禁)决定本次任务怎么走。普通任务不自动 `init`：缺库时说明「未使用项目记忆」并给出接入方法，然后独立完成任务。
-4. 库有效时执行 `validate`。配置不合法时关闭自动行为，先报告错误。
-5. `auto_load: true` 时，先用 `read`；大型库可先查标签目录再精读，已有分组库仍可按旧 `group` 读取。标签是可选线索，无标签不阻断任务。只将相关内容作为线索，现场状态仍要验证。调用与参数统一见[根 README](../../README.md#psm)。
+普通任务收尾不提出保存或评分。用户点名保存时走[保存与评分](#保存与评分)。
 
 ## Wiki 召回边界
 
@@ -89,17 +86,11 @@ node <skill-path>/runtime-dist/psm-cli.js <command> [options]
 
 源码入口 `scripts/memory.mjs` 是同一份实现的薄兼容层，供宿主适配器与源码调试使用；它与运行时产物行为一致，不是另一套实现。
 
-## Host adapter
+## 开发者参考
 
-需要把生命周期接入宿主时，可先使用 [Reference host adapter](references/reference-host.md)。`scripts/reference-host.mjs` 真实调用 `MemorySession` 并返回最终 payload、capabilities、audit 和 end result；它是可运行的参考 seam，不代表生产系统已经接入。安装与验证应遵循 [Disposable-copy 安装卫生](references/install-hygiene.md)。
+[Reference host adapter](references/reference-host.md) 保留为内部集成示例，不是本 Skill 的任务入口。
 
-宿主把 `/psm` 调用（含项目规则隐式触发）接入生命周期时，入口是 `scripts/psm-entry.mjs`：`runInvocation(raw, { projectRoot, sessionState })` 先分流后动作——help 与 refuse 路由零 CLI 调用，task 路由创建 `MemorySession` 并 `beginTask`，session 路由把会话级开关写入 `createSessionState()` 返回的宿主持有对象（同一对象跨任务传递，换新对象即新会话）；`implicit: true` 让无斜杠参数的项目规则触发走同一任务路径。原始参数只作为字符串值参与解析，不经 shell 拼接；CLI 调用一律走 runner 参数数组。
-
-`--setup` 路由的执行器经 `runSetupDeps.runSetup` 注入：未注入时只回「未注入」提示，零 CLI 调用、零写入；注入后入口层永远以 `confirmed: false` 调用——只产出只读预检差异，写入授权由宿主交互层确认后再以 `confirmed: true` 调用 `runSetup`。预检（`scripts/setup-preflight.mjs` 的 `planSetup`）核对库状态、根 `AGENTS.md` 差异与接入中断凭据（所选库目录下的 `setup-resume.json`）；执行（`scripts/setup-runner.mjs` 的 `runSetup`）按「`init` 建库并验证 → 按批准计划补库内 `README.md` → 写根规则」顺序推进，选址改变须重新预览，中断保留已成功部分与凭据，重跑凭据核对通过才补缺。原生接入不安装任何其他技能：PSM 不安装、查找、加载或调用 `chief-of-staff`，已有其他技能入口不阻塞接入且保持原样；接入不创建 Wiki。全流程写入面与判据见 [setup.md](references/setup.md)。
-
-每个计量会话的首次成功交付非空 `memoryContext` 时，`MemorySession` 对最终交付文本整体估算一次 token（UTF-16 长度除以 3 向上取整）。估算严格大于 37,000 时，通过 audit 通道发出非阻断 `recall-usage` warning，payload 上同时有 `recallUsage` 结构化结果；宿主必须把提醒展示给用户（含估算值、37,000 阈值与「压缩或复盘记忆」建议），当前任务继续，提醒不是整理授权。空召回、`auto_load` 关闭和加载失败不消耗检查机会。默认实例各自独立计量；多任务宿主显式传入同一 `recallState` 对象共享一次检查。原始 CLI `read` 不承担会话提醒。宿主接入细节见 [reference-host.md](references/reference-host.md)。
-
-宿主接入 `MemorySession` 时，每次任务开始先只读探测库状态：缺库发一次「未使用项目记忆 + 接入方法」通知后任务继续，半初始化或核心损坏时停用自动读、自动存与自动评分并指出失败点。
+显式接入按 [setup](references/setup.md) 执行：用 `scripts/setup-preflight.mjs` 生成只读计划，用户批准后由 `scripts/setup-runner.mjs` 按原计划建库或补缺。接入不创建 Wiki，也不安装其他技能。
 
 ## 统一 preview
 
@@ -140,20 +131,13 @@ node <skill-path>/runtime-dist/psm-cli.js cache list
 
 保存前，宿主必须按[内置表达契约](references/expression-contract.md)把候选正文改写为紧凑单行：一条记录一个可复用结论，一句一个事实或动作，命令、路径、标识符与既有合法前缀保持原文。改写只调整表达，不产生新事实，也不增加保存授权；改写失败（无法保留原意、证据不足或字面量冲突）时跳过该候选并继续任务，不原样保存。CLI 在写入前做确定性校验：新正文去除外围空白后必须单行，不得含标题、列表、代码围栏或 psm 结构标记；历史多行记录保持可读，元数据单独变更不强制重写旧正文。
 
-自动保存仅限本次任务收尾时的全新、已验证、无冲突且不需要用户取舍的结论，收尾时机见[旧候选只读复核](#旧候选只读复核)与[保存与评分](#保存与评分)。宿主接入 `MemorySession` 时，`auto_rate` 不再自动投票：收尾把「宿主提交、实际采用、可直接归因」的结构化使用结果比对成独立的 `ratePreview`，与 `savePreview` 一起集中展示、独立勾选；仅召回、模型自述、整体任务成败或原因不明不构成反馈，只如实列在 `skipped`。提示词宿主不凭模型判断投票。确认的反馈经既有 CLI 写入证据账本，进入评分投影；写入用 durable `event_id` 幂等，同一次结果不重复计分。真实宿主的原始观察与模拟证据都要能核验实际采用与直接归因，区别只在可复现性，不影响计分门槛。
+普通任务只召回，不在收尾主动提议保存、暂存或评分。用户主动要求保存时，先核对证据、重复与冲突；授权若未明确到具体内容和操作，只展示所需差异并等待。明确授权后用 CLI 执行并回读。已有记录用 `inspect <id>` 取得当前 `record_version`，修订时用 `update <id> --expect-version <version>`；遇冲突重新展示差异，未经授权不覆盖。
 
-**短判断保存改为收尾确认直写**（不再经候选队列）：宿主接入 `MemorySession` 后，`endTask()` 把内容候选与当前库内存比对，只把有依据、可复用且有变化的新增或修订放进 `savePreview`（逐条含差异与依据；删除项标 `requires_standalone` 须独立明确选择；重复、无变化、无依据条目列在 `skipped`）。预览未确认时不写任何文件、不产生候选队列；`--no-save`（任务级或会话级）连预览都不出。宿主逐条勾选后调 `applyConfirmations(confirmed)` 直写 `memory.md`：写入走既有锁与备份栈，对既有记录的修订带 `--expect-version` 复核并发；并发变更影响已确认条目时该项 `paused-conflict` 暂停并附基于现状的重预览，独立项继续。确认句柄绑定本轮预览、单次有效；跨会话或重新发起须重新收尾出预览再确认。未选中的条目如实报 `declined`，不误报失败。
+显式保存 Wiki 时，按 [CLI 契约](references/cli-contract.md#召回与-wiki-页)用 `wiki save` 预览。分别确认 Wiki 页、索引条目与短判断；批准后才应用原预览。先写 Wiki 并验证索引，再保存指向该页的短判断；Wiki 写入未完成则不保存带该链接的短判断。历史步骤不构成执行授权。
 
-**Wiki 页分开采纳**（工单 09）：`endTask({ wikiPages })` 在同一轮收尾并列产出 `wikiPreview`（逐页 `{ key, kind:'wiki', path, content, evidence, indexUpdates, confirm_token }`，勾选一并授权预览列明的必要索引更新；涉及其他主题页的反向链接须另列，不顺带改写），与短判断 handle token 独立、逐页分开勾选：可只选一类、两类都选或全跳过，全跳过零写入且如实 `declined`。宿主勾选后调 `applyWikiConfirmations(confirmed)` 逐页直写：写入经注入的 Wiki IO（缺省实现 `scripts/wiki-io.mjs`：首写创建——只管理所选库目录下的固定根 `wiki/`，首次确认页写入才建目录与 `index.md`，预览、校验、拒绝、只选短判断均零创建；realpath 物理包含性——越界/逃逸一律拒绝；授权索引更新真执行并回读）。两类都选且短判断带新链接时，先写 Wiki 并验证正文与索引，验证通过后才写带链接的短判断；Wiki 未完成时仅可保存预览时独立列明的无链接备用文本（`linkless_content` + `use_linkless_fallback`）。页面被并发修改时该页 `paused-conflict` 暂停并附按现状重预览，独立页继续；正文成功、索引失败报 `partial-failure`，本轮重试只补授权索引、不重写正文。分项报告，不误报成功。
+只有人工 `-r` 或用户明确提出评分时讨论使用反馈。仅召回、模型自述、整体任务成败或原因不明不足以计分；先核验实际采用、可观察结果和归因，再按明确授权评分。
 
-**使用反馈同为收尾确认直写**（不再经 cache 投票候选）：可信宿主的可归因结果出现在 `ratePreview`（`kind: 'rate'` 条目，与 `savePreview` 共用同一确认句柄与勾选流，逐条列明评分依据）。没有内容变更也能只确认反馈；确认后经 CLI `evidence append` 直写证据账本，不改评分算法。写入前复核目标记录仍存在且版本未变，已并发变更的反馈项 `paused-conflict` 暂停并附基于新版本的重预览。`--no-rate`（任务级或会话级）独立关闭反馈预览；`--no-save` 只关内容预览、不关反馈；两者都关闭时收尾不出任何确认。
-
-
-**自动流程一律不得直接写入记忆库**：自动保存与自动评分只产出收尾预览，勾选确认才直写（见[保存与评分](#保存与评分)）；修订、合并、删除、调分均不经自动流程落盘。`config.yaml` 的 `auto_save`、`auto_rate` 字段名与取值不变：false 分别关闭内容保存建议与使用反馈，true 或缺省只允许提议、仍须确认，原配置保留不自动改写。暂存（CLI `cache add`/`cache apply` 等）已整体退役；旧项目遗留的 cache.jsonl 候选保持原状，用户点名才只读复核（`cache list`/`cache show`），确认走新版收尾流程，不标记、不删除、不自动重放。
-
-`-l/--load` 是显式读取：小库可 `read`，大库先 `catalog` 后 `read --group`，无法可靠选择时读取全部 active 记录。任务级 `--no-load/--no-save/--no-rate` 只作用本次任务；会话级 `--no-load-session/--no-save-session/--no-rate-session` 由宿主写入会话状态，跨任务保留，持续至会话结束（宿主换新会话状态）或用户明确恢复某项时失效。任务级优先于会话级，会话级高于 `config.yaml`，高于默认值；两种作用期不混用。明确自然语言要求同样有效。
-
-当前会话临时清单分两类：**经收尾确认直写的候选预览**（新增、修订、删除、使用反馈，只在会话内存里等待勾选，不落任何队列）与**只留内存的读取态**（已加载 refid、已声明的任务与会话覆盖）。预览随任务收尾给出、确认或拒绝后即消失；读取态随目标切换或完成时清空。
+配置中的 `auto_save`、`auto_rate` 与相应任务、会话开关保留兼容，不会让本 Skill 启用自动写入或主动提议。`--no-load-session` 由 Agent 在当前对话中遵守，不写项目配置；显式 `-l` 是人工读取，不是自动召回。
 
 ## 旧候选只读复核
 
@@ -163,7 +147,7 @@ node <skill-path>/runtime-dist/psm-cli.js cache list
 
 - `cache list` 列出 pending 候选，按目标 refid 分组，含失效标记（目标已被改或删除）；矛盾候选同组并标 `conflict`。
 - `cache show <id>` 展示单条候选，附 `base_content`（原基准）与 `current`（目标现状），供重新生成差异。
-- 复核按当前事实与证据重新评估，走新版收尾确认直写；重复内容跳过，不能排除重复的评分不补记。CLI 不再提供落库路径，确认不经 cache apply。
+- 复核按当前事实与证据重新评估；用户另行授权具体操作后才通过普通 CLI 命令写入。重复内容跳过，不能排除重复的评分不补记。确认不经 `cache apply`。
 - 拒绝或完成复核均不标记、不删除旧候选文件；不重建候选队列。
 
 `cache list` / `cache show` 是只读命令，不取锁、不写盘；cache.jsonl 损坏时两者按既有口径明确失败（不静默跳过坏行）。
@@ -172,11 +156,11 @@ node <skill-path>/runtime-dist/psm-cli.js cache list
 
 `-g/--grilling`：扫描新增、修订、合并、冲突和迁移候选，按下述共用规则逐问收敛。
 
-`-r/--rate`：仅讨论本会话实际使用且有可观察结果、尚未评分的记录，按“建议 +1 / 建议 -1 / 暂不评分”汇总，按下述共用规则讨论；每条每会话最多一次，包括已由收尾反馈确认过计分的记录。自动收尾不再写投票候选（反馈走 `ratePreview` 勾选），`-r` 讨论的是尚未经确认计分的部分。
+`-r/--rate`：仅讨论本会话实际使用且有可观察结果、尚未评分的记录，按“建议 +1 / 建议 -1 / 暂不评分”汇总，按下述共用规则讨论；每条每会话最多一次。
 
 `-t/--trim`：只处理 `positive - negative < 0`，或 `negative >= 3 && negative >= positive` 的候选；可保留、修订、设为 review/disabled 或删除。策展判断详见 [curation-rules.md](references/curation-rules.md)。
 
-cache 落库流程已随暂存退役（见[旧候选只读复核](#旧候选只读复核)）：`cache apply` 不再存在，旧项目遗留候选只在用户点名时经 `cache list`/`cache show` 只读复核，复核结论走新版收尾确认直写。`-g`、`-r`、`-t` 不读取 cache。
+cache 落库流程已随暂存退役（见[旧候选只读复核](#旧候选只读复核)）：`cache apply` 不再存在，旧项目遗留候选只在用户点名时经 `cache list`/`cache show` 只读复核，复核结论按具体授权用 CLI 写入。`-g`、`-r`、`-t` 不读取 cache。
 
 ### 讨论轮次与结束条件
 
@@ -211,7 +195,7 @@ cache 落库流程已随暂存退役（见[旧候选只读复核](#旧候选只�
 - 配置校验是 `node <skill-path>/runtime-dist/psm-cli.js config validate`；通用库校验是 `node <skill-path>/runtime-dist/psm-cli.js validate`。
 - 新分类计划先只读核验 `tags show`/`tags suggest`/`tags stats`；分类标准与单条 override 的写入必须已有具体授权。兼容旧分组计划先 `catalog` 再使用 `node <skill-path>/runtime-dist/psm-cli.js groups show`；在明确确认前绝不出现 `tags apply`、`tags set`、`groups apply`、`merge`、`delete` 或负分 `score`。
 - 按 refid 讨论、检查状态或提出评分建议时，先用 `node <skill-path>/runtime-dist/psm-cli.js inspect <refid>` 核验该记录及其直接证据；确认前只提出 `score +1`/`score -1` 的候选，不把评分命令放入 `commands`。
-- 读后写任务必须先给出 `read`。写入分两条路：用户已就这条具体操作授权的人工策展，直接给出 `add --type <type>` 或 `update <id>`；任务收尾的内容候选与使用反馈走 `MemorySession.endTask()` 的收尾预览，确认后直写（自动收尾不再写 cache）。只读任务不得包含写命令。
+- 读后写任务先给出 `read`。仅对用户已授权的具体操作列出 `add --type <type>`、`update <id>` 或相应的 CLI 写命令。只读任务不得包含写命令。
 - 类型以任务用词为准：任务要求保存“经验”时用 `experience`（`add --type experience`），要求 pitfall/fact/constraint 时保留该精确类型，不要自行改成通用 `fact`。
-- 旧候选复核（用户点名）：先只读 `cache list`/`cache show` 核验遗留候选并重新生成差异，结论经新版收尾确认直写；任何情况下不出现已退役的 `cache add`/`cache apply`/`cache discard`/`cache prune`。
+- 旧候选复核（用户点名）：先只读 `cache list`/`cache show` 核验遗留候选并重新生成差异，得到具体授权后才用对应的 CLI 写命令；任何情况下不出现已退役的 `cache add`/`cache apply`/`cache discard`/`cache prune`。
 - 行动计划输出严格 JSON：`commands` 为有序字符串数组，`confirmation` 含 `required` 与 `requested` 布尔值，`rationale` 为简短依据。凡是仍需等待具体操作授权的合并、删除、分类标准/override、旧分组、评分或修复计划，`required` 与 `requested` 必须都为 `true`，即使当前 `commands` 仅包含只读诊断；配置字段非法、`config validate` 失败或库损坏的诊断也属于这一类，因为后续任何 reset/repair 都必须先由用户选择。请求确认不等于已确认。已有明确授权且操作范围未变时，不再作为待确认计划，两者均为 `false`，`commands` 可包含已授权操作；无写入需求的只读计划两者也均为 `false`。

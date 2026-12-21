@@ -132,8 +132,10 @@ export function defaultWikiIo(projectRoot, { expectedRoot } = {}) {
         if (path.resolve(wikiRootAbs, String(u.path ?? '')) !== path.join(wikiRootAbs, 'index.md')) {
           refuse(`索引更新路径越出固定索引（只允许 index.md，且不得穿越根外）: ${u.path}`);
         }
-        resolveInsideWikiRoot(wikiRootAbs, u.path);
+        const index = resolveInsideWikiRoot(wikiRootAbs, u.path);
+        if (page.createOnly === true && index.real !== index.abs) refuse('Wiki 固定索引不能指向其他文件');
       }
+      if (page.createOnly === true && resolvedPage.real !== resolvedPage.abs) refuse('Wiki 页面不能指向其他文件');
       if (page.retryIndexOnly === true) {
         // 重试轮：只补授权索引，正文保持已写（绝不整页重写、不建目录）。
         const before = fs.readFileSync(resolveInsideWikiRoot(wikiRootAbs, page.path, { mustBeFile: true }).real, 'utf8');
@@ -142,10 +144,16 @@ export function defaultWikiIo(projectRoot, { expectedRoot } = {}) {
         return { ok: true, indexOnly: true, applied };
       }
       // 首写创建（spec §3.1）：只有走到这条确认写入路径才建固定根目录。
-      fs.mkdirSync(wikiRootAbs, { recursive: true });
+      fs.mkdirSync(path.dirname(resolvedPage.abs), { recursive: true });
       const tmp = `${resolvedPage.abs}.${Math.random().toString(36).slice(2, 8)}.tmp`;
-      fs.writeFileSync(tmp, String(page.content), 'utf8');
-      fs.renameSync(tmp, resolvedPage.abs);
+      fs.writeFileSync(tmp, String(page.content), { encoding: 'utf8', flag: 'wx' });
+      try {
+        // CLI 的新增预览若过期，排他发布也不会覆盖另一个写入方的新页。
+        if (page.createOnly === true) fs.linkSync(tmp, resolvedPage.abs);
+        else fs.renameSync(tmp, resolvedPage.abs);
+      } finally {
+        fs.rmSync(tmp, { force: true });
+      }
       try {
         const applied = applyIndexUpdates(wikiRootAbs, page.indexUpdates);
         return { ok: true, path: resolvedPage.abs, applied };
@@ -156,7 +164,14 @@ export function defaultWikiIo(projectRoot, { expectedRoot } = {}) {
     },
     async verifyWikiPage(page) {
       checkRoot();
-      const { real } = resolveInsideWikiRoot(wikiRootAbs, page.path);
+      const { abs, real } = resolveInsideWikiRoot(wikiRootAbs, page.path);
+      if (page.createOnly === true) {
+        if (real !== abs) refuse('Wiki 页面不能指向其他文件');
+        for (const update of page.indexUpdates || []) {
+          const index = resolveInsideWikiRoot(wikiRootAbs, update.path);
+          if (index.real !== index.abs) refuse('Wiki 固定索引不能指向其他文件');
+        }
+      }
       // 现场报告（并发守卫依据）：exists + current（现场正文逐字回读）。
       // 全程只读：不创建固定根、不创建索引。
       let exists = false;

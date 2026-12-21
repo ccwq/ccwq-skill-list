@@ -14,6 +14,8 @@
 | 2. 说明 | 补缺所选库的 `README.md` | 已有文件原样保留 | 不覆盖非普通文件，不创建 Wiki |
 | 3. 规则 | 写根 `AGENTS.md` 提示句 | 文件含且仅含一次标准句 | 库和说明保持原样 |
 
+以上三段完成并验证库有效后，接入结束；使用随 Skill 安装的 CLI 即可召回。
+
 ## 预检 `planSetup`（只读，零写入）
 
 `scripts/setup-preflight.mjs`。核对三项并返回 `{ install, library, rootRule, resume, blocked }`（`install` 恒为 `null`，字段保留供宿主展示层兼容）：

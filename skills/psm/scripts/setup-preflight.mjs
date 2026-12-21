@@ -28,8 +28,9 @@ function libraryBase(projectRoot) {
   return selectDataRoot(projectRoot).dir;
 }
 
-/** 拟写入根规则的标准提示句（spec §1 定稿文案，一字不改）。 */
-export const RULE_SENTENCE = '开始非简单任务时，使用 `psm` 读取相关项目经验，按需查阅关联 Wiki；任务结束时，检查是否有值得保留的新结论。';
+/** 新接入只提示召回；已部署的上一版提示保留原样。 */
+export const RULE_SENTENCE = '开始非简单任务时，使用 `psm` 读取相关项目经验，按需查阅关联 Wiki；仅当用户明确要求并授权具体操作时保存或评分。';
+const PREVIOUS_RULE_SENTENCE = '开始非简单任务时，使用 `psm` 读取相关项目经验，按需查阅关联 Wiki；任务结束时，检查是否有值得保留的新结论。';
 
 /**
  * 旧名时代的根规则句（工单10，spec §6.2）：基线 4325aa4 根 README 同文，
@@ -154,7 +155,7 @@ function inspectRootRule(projectRoot) {
     return { path: file, state: 'missing', action: 'create', equivalent: false, conflict: false };
   }
   const text = fs.readFileSync(file, 'utf8');
-  const hasSentence = text.split(/\r?\n/).some((line) => line.trim() === RULE_SENTENCE);
+  const hasSentence = text.split(/\r?\n/).some((line) => [RULE_SENTENCE, PREVIOUS_RULE_SENTENCE].includes(line.trim()));
   if (hasSentence) {
     return { path: file, state: 'has-rule', action: 'skip', equivalent: true, conflict: false };
   }

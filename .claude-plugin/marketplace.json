@@ -120,7 +120,7 @@
     {
       "name": "psm",
       "source": "./skills/psm",
-      "description": "项目级结论记忆：显式接入、逐问策展、固定根原生 Wiki 与独立逐项收尾确认；Claude Code 插件内置本机确认通道，只写选中的短判断或 Wiki，不跨会话暂存。新项目使用 .psm，既有旧库优先。附 Node 单文件 CLI、统一 Web 预览与离线手册。",
+      "description": "项目级结论记忆与固定根 Wiki；Node 单文件 CLI 支持中英连写召回和短记忆零命中回退 Wiki。普通任务只读，明确授权后才保存。附 Web 预览与离线手册；npm 包 @ccwq/psm 提供同一 CLI，无需安装 Skill。",
       "version": "3.0.0",
       "category": "devtools"
     },

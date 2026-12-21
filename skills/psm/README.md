@@ -2,12 +2,14 @@
 
 `psm` 把经过筛选的项目结论保存到项目选中的库：新项目用 `.psm/`，已有 `.project-self-memory/` 优先沿用。
 
-任务通过 `MemorySession` 加载相关记忆。它也负责保存结论和记录记忆的使用结果。
+任务通过单文件 CLI 召回相关短记忆。确定零命中时，CLI 从固定 Wiki 索引返回至多三个候选；需要正文时另行读取。普通任务不会主动提议保存或评分。
 
 面向日常使用者的[离线 HTML 使用手册](manual.html)：自然语言请求、候选审核、概念边界与折叠维护说明；参数速查仍以根 README 为准。
 
 
 ## 安装
+
+如只需终端 CLI 或 Memory 查看器，另见 [PSM npm 客户端](../../clients/psm/README.md)。包名 `@ccwq/psm`，无需为 npm 客户端另装 Skill。
 
 从插件市场安装（需先把本仓库加为 marketplace）：
 
@@ -21,24 +23,21 @@
 npx -y skills add https://github.com/ccwq/ccwq-skill-list --agent claude-code --skill psm
 ```
 
-### Claude Code 收尾确认
+### 清理旧 MCP 配置
 
-插件自带本机 `psm-local` MCP，无需安装其他技能。不使用插件而只复制 Skill 时，若要启用收尾写入，在目标项目根启动 Claude Code，并指向该安装中的 `scripts/claude-host.mjs`。可以用 `--mcp-config` 仅向本次进程提供配置，例如文件内容如下（用实际绝对路径替换占位符）：
+新版不再启动 PSM MCP。升级不会修改已有宿主配置或记忆库。仅在曾单独配置项目级 `psm-local` 时，确认条目确实指向旧 PSM 后再手动移除：
 
-```json
-{
-  "mcpServers": {
-    "psm-local": {
-      "command": "node",
-      "args": ["<skill-path>/scripts/claude-host.mjs", "<project-root>"]
-    }
-  }
-}
-```
+| 客户端 | 清理方式 |
+| --- | --- |
+| Claude Code | 在项目根执行 `claude mcp remove --scope project psm-local`，只移除项目级条目。 |
+| Pi | 在项目根执行 `pi mcp remove psm-local -l`，只移除项目级条目。 |
+| Codex | 若还在用 `.codex/psm-mcp.ps1` 或 `.codex/psm-mcp.sh`，改用常规 `codex` 启动；核对旧脚本只服务于 PSM 后可移除。 |
 
-交互确认需要支持 MCP 表单的 Claude Code（建议 v2.1.287 或更新）。表单里的勾选是收尾写入授权；点击取消、没有确认通道、或进程关闭，都不会凭对话记录续写。只装提示词且未接入该通道时，普通任务可读、可继续，但不自动保存。不配置代答表单的 `Elicitation` hook；该 hook 只用于隔离验收夹具。已明确授权的人工维护不走此收尾表单。
+使用新版插件不再注册内置 PSM 服务。其他 MCP 条目无需改动。
 
 ## 升级说明
+
+本 Skill、npm 包和运行时产物共用一个版本号，来源是 `skills/psm/scripts/version.mjs`。升级只改这一处。npm 包打包时核对 `clients/psm/package.json` 的 `version` 与它一致，不一致则中止打包；用 `node clients/psm/scripts/stage.mjs --sync-version` 同步。
 
 2026-12-17 起，本 Skill 的名称、安装入口与调用名统一为 `psm`：技能目录是 `skills/psm/`，插件市场条目名是 `psm`，Codex 用 `$psm`、Claude Code 用 `/psm` 调用。
 
@@ -46,6 +45,14 @@ npx -y skills add https://github.com/ccwq/ccwq-skill-list --agent claude-code --
 
 
 ## 快速开始
+
+按任务召回（在目标项目根运行）：
+
+```sh
+node <skill-path>/runtime-dist/psm-cli.js recall -- "zgo的证书怎么续签"
+```
+
+如果返回 Wiki 候选，只在需要正文时加 `--wiki-page <link>`，并使用同一个查询和模式。CLI 只读核验当前候选；运行参数见[速查](../../README.md#psm)。
 
 从目标项目根目录调用 Skill 随附的运行时。`<skill-path>` 是本 Skill 自身目录（`SKILL.md` 所在处）：Codex 装在 `.agents/skills/psm/`，Claude Code 装在 `.claude/skills/psm/`。
 
@@ -123,12 +130,12 @@ MemorySession
 - `memory.md` 保存人可读的记忆正文和稳定记录 ID。
 - `evidence.jsonl` 是只追加的审计账本。它保存评分和使用结果，不保存记忆正文或自由文本证据。
 - `cache.jsonl` 是旧版暂存流程的遗留文件（已退役，该文件由 Git 忽略）。新版不再写入或清理它；旧项目遗留候选由用户点名后经 `cache list`/`cache show` 只读复核，确认走新版收尾流程。
-- `MemorySession` 是自动记忆操作的唯一入口。该入口不向 Agent 暴露原始存储、CLI、shell 或文件系统能力。
+- `recall` 是普通任务的只读召回入口，按相关性和预算选择短记忆及按需 Wiki 线索。
 - 可选 `tags.json` 提供项目自己的分类标准；读取时从正文派生多标签，不修改正文、记录版本或评分证据。
 
 ## 旧候选只读复核（cache）
 
-暂存流程已退役：新版不提供暂存或批量落库，`cache add`/`cache apply`/`cache discard`/`cache prune` 与 `-a`/`-c` 及其长写法全部停用（见 [SKILL.md](SKILL.md#入口分流)）。收尾内容与使用反馈走收尾预览勾选直写（见 [SKILL.md](SKILL.md#保存与评分)）。
+暂存流程已退役：新版不提供暂存或批量落库，`cache add`/`cache apply`/`cache discard`/`cache prune` 与 `-a`/`-c` 及其长写法全部停用（见 [SKILL.md](SKILL.md#入口分流)）。用户主动要求并授权具体内容后才用 CLI 写入；不会在普通任务收尾主动提议。
 
 旧项目遗留的 `cache.jsonl` 保持原状：接入只报告未审数量和位置，不以清空为接入条件。用户点名时用 `cache list`/`cache show` 只读复核（含失效标记与「原正文 vs 现状」对照），按当前证据重新评估并走新版收尾确认；重复内容跳过，不能排除重复的评分不补记。复核或拒绝都不标记、不删除旧候选，不重建队列。详见 [SKILL.md](SKILL.md#旧候选只读复核)。
 
@@ -195,17 +202,9 @@ MemorySession
 
 配置缺失、非法或损坏时，不得静默回退到 `all`。
 
-## 接入宿主
+## 参考宿主接口（开发者）
 
-每个 Agent 任务创建一个 `MemorySession`，以 `beginTask()` 开始、以 `endTask()` 结束。宿主负责：
-
-- 传入任务上下文和显式保存候选；保存前按[内置表达契约](references/expression-contract.md)把候选正文改写为紧凑单行；
-- 捕获最终 payload、capabilities、selection audit 和任务结果；首次非空召回超过 37,000 估算 token 时把 `recallUsage` 提醒展示给用户；
-- 多任务宿主显式共享 `recallState` 对象以界定同一计量会话（详见 [Reference host adapter](references/reference-host.md)）；
-- 仅在存在直接、可归因的宿主结果时提交自动 evidence；
-- 不向 Agent 暴露 shell、filesystem 或 raw memory CLI。
-
-可运行示例见 [Reference host adapter](references/reference-host.md)。它是参考接入，不代表任何生产宿主已经采用该 Skill。
+`MemorySession` 是供自定义集成使用的参考接口，不是 Skill 或 npm 的执行入口。自定义宿主可以为任务调用 `beginTask()` 与 `endTask()`；使用反馈仍需可信的直接采用和可归因证据，候选预览不等于写入授权。细节与可运行示例见 [Reference host adapter](references/reference-host.md)。
 
 ## 安装与验证
 

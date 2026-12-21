@@ -1,6 +1,10 @@
 # CLI contract
 
-入口：`node <skill-path>/runtime-dist/psm-cli.js <command> [options]`。`<skill-path>` 是本 Skill 自身目录（`SKILL.md` 所在处），与当前工作目录无关；操作哪个项目的记忆库由 `--project-root`、运行时绑定（运行时落在某项目的 `.project-self-memory/` 内）或当前工作目录决定，优先级依次递减。源码入口 `scripts/memory.mjs` 是同一份实现的薄兼容层，行为一致。
+入口：`node <skill-path>/runtime-dist/psm-cli.js <command> [options]`，或 npm 包的 `npx @ccwq/psm <command> [options]`。npm 包内的运行时是本 Skill 的同一份产物，打包时从 Skill 复制，因此两者行为一致。
+
+`<skill-path>` 是本 Skill 自身目录（`SKILL.md` 所在处），与当前工作目录无关；操作哪个项目的记忆库由 `--project-root`、运行时绑定（运行时落在某项目的 `.project-self-memory/` 内）或当前工作目录决定，优先级依次递减。源码入口 `scripts/memory.mjs` 是同一份实现的薄兼容层，行为一致。
+
+npm 客户端的 `--view-memory` 等同 `preview`。其参数见[根 README](../../../README.md#psm)。
 
 成功退出 0；参数、格式或安全拒绝退出 1 并输出 `PSM_ERROR:`。维护读取输出稳定 JSON；普通 `read` 输出人读 Markdown。调用示例与参数的唯一维护处是[根 README](../../../README.md#psm)，本页定义命令行为与输出。
 
@@ -8,7 +12,8 @@
 |---|---|
 | 初始化 | `init`, `validate`, `diagnose` |
 | 库状态 | `library-status` |
-| 读取 | `read`, `catalog`, `inspect` |
+| 读取 | `recall`, `read`, `catalog`, `inspect` |
+| Wiki 写入 | `wiki save`（先预览，再显式应用） |
 | 主题标签 | `tags show`, `tags suggest`, `tags apply`, `tags set`, `tags stats` |
 | CRUD | `add`, `update`, `status`, `delete` |
 | 评分 | `score`, `score-reset`, `score-repair` |
@@ -18,6 +23,12 @@
 | 预览 | `preview` |
 | 项目运行时 | `runtime install`, `runtime status`, `runtime update` |
 | 旧查看器（已弃用） | `viewer status`（只读兼容）, `viewer install`, `viewer update`（退出 1，未执行） |
+
+## 召回与 Wiki 页
+
+`recall` 不建库、不写入。用 `memoryContext` 获取经过相关性与预算筛选的短记忆，用 `selectionAudit` 查看筛选结果；CLI 每次独立运行，不累计会话级 token 提醒。Wiki 的候选页、正文跟读和读取边界见 [Wiki 召回](wiki-recall.md)。`read` 仍是显式读取，不受任务的相关性筛选限制。
+
+`wiki save` 接受 UTF-8 JSON 提案：`{"path":"procedure.md","content":"# 已验证步骤\n…","evidence":"可核验的来源","indexUpdates":[{"path":"index.md","snippet":"- [步骤](procedure.md) — 适用环境"}]}`。页路径相对固定 Wiki 根，索引只允许追加到 `index.md`。预览零写入；`ready` 返回提案和 `revision`，`already-done` 无需再写，`conflict` 不覆盖不同正文。获得具体授权后，以同份提案和 `revision` 显式应用；失配拒绝，正文已写但索引未完成时报告 `partial-failure`，不得当作保存成功。写入不改变短记忆或证据账本。
 
 ## 库状态与门禁
 
@@ -60,7 +71,7 @@
 
 失效判定是读时派生：目标记录的 `record_version` 与条目暂存时的 `target_record_version` 不一致（或目标已被删除）即视为失效，`cache list` 归入 stale 组并附现状对照。解析失败（坏行、重复 id）整体拒绝：退出 1 并给出行号，不静默跳过、不丢证据。
 
-复核结论走新版收尾确认直写；CLI 不再提供从候选落库的路径。复核或拒绝都不标记、不删除旧候选文件；`cache.jsonl` 损坏不阻断记忆库其他功能。
+经复核的结论如需写入，由用户另行授权具体内容及操作，再走普通 CLI 写命令；`cache` 不提供落库入口。复核或拒绝都不标记、不删除旧候选文件；`cache.jsonl` 损坏不阻断记忆库其他功能。
 
 ## 标签读取与输出
 

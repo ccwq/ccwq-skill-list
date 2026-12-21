@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>PSM 使用手册</title>
-<meta name="description" content="面向日常使用者的项目记忆手册。用自然语言让 Agent 读取、暂存、审核和维护记忆。">
+<meta name="description" content="面向日常使用者的项目记忆手册。用自然语言让 Agent 召回和维护记忆，明确授权后保存。">
 <style>
 /* 紧凑手册：窄目录、双栏场景、内联示例、按需展开维护；固定白底大白风。 */
 :root{--bg:#f7f8fa;--paper:#fff;--ink:#0b0d12;--muted:#566171;--line:#e3e7ed;--blue:#001a72;--display:"Microsoft YaHei","PingFang SC",system-ui,sans-serif;--body:"Segoe UI","Microsoft YaHei","PingFang SC",sans-serif;--mono:Consolas,"SFMono-Regular",monospace;color-scheme:light}
@@ -17,7 +17,7 @@
 <body>
 <div class="sheet">
 <header>
-<div><h1>PSM 使用手册</h1><p class="sub">让 Agent 复用项目结论。先读取，后暂存，确认后入库。</p></div>
+<div><h1>PSM 使用手册</h1><p class="sub">让 Agent 复用项目结论。按需召回，明确授权后保存。</p></div>
 <div class="meta"><span>适用：PSM 3.0.0 · 2026-12-17</span><br><a href="../../README.md#psm">调用与参数速查 ↗</a></div>
 </header>
 <div class="layout">
@@ -29,23 +29,23 @@
 <main>
 <section id="start">
 <h2>快速上手</h2>
-<div class="strip"><strong>只记结论，不记聊天流水。</strong> 新结论先进入暂存区。用户确认后，候选才进入记忆库。</div>
+<div class="strip"><strong>只记结论，不记聊天流水。</strong> 普通任务只召回。你主动要求并明确授权后，Agent 才通过 CLI 保存。</div>
 <ol>
 <li><strong>确认入口。</strong> 在目标项目中，让 Agent 使用已安装的 <code>psm</code>。安装方法见<a href="../../README.md">根 README</a>。已有用户级安装时，不必在每个项目重复安装。</li>
+<li><strong>只用终端。</strong> 不装 Skill 也能用 npm 包 <code>@ccwq/psm</code>。用 <code>npx @ccwq/psm recall -- "任务正文"</code> 召回，或用 <code>npx @ccwq/psm --view-memory</code> 打开本机查看器。</li>
 <li><strong>读取记忆。</strong> 请求「检查本项目的 PSM，读取与当前任务相关的记忆」。缺库时确认初始化；库损坏时只诊断。</li>
 <li><strong>完成业务任务。</strong> 把记忆当线索，核验当前代码与环境。</li>
-<li><strong>暂存结论。</strong> 请求「把本次已验证的新结论先暂存，不入库」。检查暂存条数与候选编号。</li>
-<li><strong>审核入库。</strong> 请求「逐条展示暂存候选，由我决定写入、丢弃或暂缓」。写入后回读结果。</li>
+<li><strong>需要时保存。</strong> 请求「保存本次已验证的结论」。先核对要写入的内容、记录类型和操作；明确授权后写入并回读。</li>
 </ol>
-<p class="hint">自然语言请求必须发给能加载此 Skill 的 Agent。自动行为还取决于配置与宿主接入，安装 Skill 不等于后台服务。</p>
+<p class="hint">自然语言请求必须发给能加载此 Skill 的 Agent。Skill 调用本机 CLI，不启动后台服务。</p>
 </section>
 <section id="scenes">
 <h2>日常场景</h2>
 <p class="note">以下为请求示例。编号与业务内容必须换成当前项目的真实内容。</p>
 <div class="grid">
 <article class="scene"><h3>读取与任务相关的记忆</h3><div class="ask"><p>使用 PSM，读取与本次部署任务相关的记忆。说明哪些结论仍需现场验证。</p></div><p class="result"><strong>结果：</strong>Agent 读取相关记录。读取不表示结论仍然有效，也不产生评分。</p></article>
-<article class="scene"><h3>把结论先攒起来</h3><div class="ask"><p>把本次任务中已验证、可复用的新结论暂存进 PSM。不要直接入库。报告候选编号。</p></div><p class="result"><strong>结果：</strong>候选进入暂存区，跨会话保留。记忆库与评分账本不变。</p></article>
-<article class="scene"><h3>审核已有候选</h3><div class="ask"><p>逐条展示 PSM 暂存候选。修改类先展示原文与新文，等我选择后再执行。</p></div><p class="result"><strong>结果：</strong>Agent 进入候选审核。没有候选时直接结束，不制造问题。</p></article>
+<article class="scene"><h3>保存已验证结论</h3><div class="ask"><p>核对本次已验证的新结论。展示要写入的内容，等我明确授权再保存。</p></div><p class="result"><strong>结果：</strong>确认前只讨论，不暂存、不入库。确认后通过 CLI 写入。</p></article>
+<article class="scene"><h3>只读复核旧候选</h3><div class="ask"><p>逐条展示旧 PSM 候选，核对原文与现状，不改候选文件。</p></div><p class="result"><strong>结果：</strong>Agent 只读复核遗留数据，不删除、不标记、不从旧队列落库。</p></article>
 <article class="scene"><h3>盘点本次经验</h3><div class="ask"><p>用 PSM 盘点本次经验，检查重复与冲突。先讨论，不保存。</p></div><p class="result"><strong>结果：</strong>Agent 逐问核对结论与适用范围。认可结论不等于授权写入。</p></article>
 <article class="scene"><h3>修订一条已知记忆</h3><div class="ask"><p>检查 PSM 记录 0001。先核验现状，展示修订前后内容，等我确认再修改。</p></div><p class="result"><strong>结果：</strong>先读后写。具体修改获得授权后，可以直接修订；不必先放入暂存区。</p></article>
 <article class="scene"><h3>评价实际用过的记忆</h3><div class="ask"><p>评价本次实际采用的 PSM 记忆。区分有效、在适用范围内失效、无法归因。先给建议。</p></div><p class="result"><strong>结果：</strong>只讨论有实际结果的记录。任务失败或场景不匹配，不自动等于负分。</p></article>
@@ -63,15 +63,16 @@
 <tr><td>目标记录已变更或删除</td><td>丢弃 / 基于现状重新评估</td><td>旧候选不能直接覆盖当前记录。</td></tr>
 <tr><td>同一目标存在冲突</td><td>核对证据后逐条决定</td><td>不得把互相矛盾的候选直接合并入库。</td></tr>
 </tbody></table></div>
-<p class="hint">中途中断时，已执行的变更保留，未处理候选留在暂存区。待处理候选不会因时间自动过期。清理会移除已处理与已失效条目，必须先核对范围。</p>
+<p class="hint">中途中断时，已明确授权并执行的变更保留，未执行的内容不会排队。项目中原有的旧候选只可按需复核。</p>
 </section>
 <section id="concepts">
 <h2>概念与 scope</h2>
 <div class="table-wrap"><table class="terms"><thead><tr><th>术语</th><th>含义</th><th>不要混淆</th></tr></thead><tbody>
 <tr><td>技能安装</td><td>让宿主发现 Skill 指令与配套工具。</td><td>不决定记忆存在哪个项目。</td></tr>
+<tr><td>npm 包</td><td>提供终端 CLI、按需 Wiki 读取和 Memory 查看器。</td><td>不含 Skill 提示词；与 Skill 共用一套代码。</td></tr>
 <tr><td>运行时部署</td><td>向项目放入独立可运行的 <code>psm-cli.js</code>。</td><td>不是整套 Skill 安装；普通使用不要求部署。</td></tr>
 <tr><td>记忆库</td><td><code>memory.md</code> 保存正文与稳定编号。</td><td>只暂存的候选还不是记忆记录。</td></tr>
-<tr><td>暂存区</td><td><code>cache.jsonl</code> 保存待审核候选。</td><td>自动保存表示暂存，不表示入库。该文件由 Git 忽略。</td></tr>
+<tr><td>旧候选</td><td>遗留 <code>cache.jsonl</code> 可按需只读复核。</td><td>新版不再写入或消费暂存队列。</td></tr>
 <tr><td>评分账本</td><td><code>evidence.jsonl</code> 保存评分与使用结果收据。</td><td>不保存记忆正文或自由文本证据。</td></tr>
 <tr><td>分类标准</td><td><code>tags.json</code> 定义标签规则与单条修正。</td><td>标签是派生结果，不是记录的固定属性。</td></tr>
 <tr><td>记录类型</td><td>经验、避坑、决策、约束、事实。</td><td>类型说明结论性质，不表示环境或访问权限。</td></tr>
@@ -96,7 +97,7 @@
 <section id="faq">
 <h2>常见问题</h2>
 <div class="faq">
-<details><summary>为什么记忆库没有本次的新结论？</summary><p>先检查暂存区。自动收尾只暂存合格候选，不直接入库。读取、保存开关关闭或验证不足时，也不会生成候选。让 Agent 报告具体原因。</p></details>
+<details><summary>为什么记忆库没有本次的新结论？</summary><p>普通任务不会主动保存或暂存。需要保留已验证结论时，明确指出内容和操作，由 Agent 调用 CLI 保存。</p></details>
 <details><summary>为什么没有加载某条记忆？</summary><p>检查项目根、配置、记录状态和诊断。接入自动选择的宿主还会检查相关性、评分、新鲜度与上下文预算。显式读取与宿主自动选择不是同一行为。</p></details>
 <details><summary>找不到 CLI，是否把整个 Skill 装进项目？</summary><p>不必。让 Agent 从本次加载的 Skill 基目录找发行运行时。已加载安装缺少产物时，报告安装不完整；不得切到另一版本掩盖错误。定位失败时，报告记忆未读取或未暂存，业务任务继续。</p></details>
 <details><summary>为什么保存显示冲突？</summary><p>另一个写入方改变了记录或库版本。刷新并重读当前内容，比较差异，再决定重提。不得强制覆盖；失效候选必须重新评估。</p></details>
@@ -110,14 +111,14 @@
 </section>
 <section id="advanced">
 <h2>高级维护 <span class="note" style="font-size:12px;font-weight:400">按需展开</span></h2>
-<details><summary>初始化与配置：先检查，再写入</summary><div class="detail-body"><p>普通任务不自动建库。用 <code>library-status</code> 查库状态：目录不存在或为空时报「未使用项目记忆」，本次任务独立继续；库不完整时报出缺失项并停用维护；配置、正文或证据账本损坏时报出失败点并整库停读停写。写入前还会复核状态，库被替换或损坏时拒绝写入。</p><p>仅在确认缺库或为空时初始化。<code>init</code> 创建缺失的数据配置与记忆文件，初始化账本，并补充暂存区的 Git 忽略规则；不部署可执行文件。</p><p>自动行为分别控制读取、候选暂存和评分候选。覆盖优先级为任务级、会话级、项目配置、默认值。会话级覆盖在本次任务收尾后或明确恢复时失效。</p><p>配置损坏时关闭自动行为。让 Agent 先校验，再展示修复计划；没有授权时不得重置。</p><p><strong>请求：</strong>「检查本项目的 PSM 配置与库健康。先解释诊断，不重置、不修复。」</p></div></details>
-<details><summary>评分、版本与证据：先归因，再评价</summary><div class="detail-body"><p><code>record_id</code> 是稳定编号。<code>record_version</code> 是记录内容与元数据的指纹。<code>task_id</code> 区分任务，<code>event_id</code> 区分证据收据。同一事件重试不重复计分。</p><p>有效性必须来自实际采用后的可观察结果。仅加载不算使用。环境故障、场景不匹配和原因不明不直接构成负面证据。</p><p>可信宿主的自动证据还必须匹配当前任务、已加载记录及版本。提示词宿主收尾只暂存新增结论，不自行生成评分候选。</p><p><strong>请求：</strong>「检查记录 0001 的当前版本与证据。说明评分依据，先不调整。」</p></div></details>
+<details><summary>初始化与配置：先检查，再写入</summary><div class="detail-body"><p>普通任务不自动建库。用 <code>library-status</code> 查库状态：目录不存在或为空时报「未使用项目记忆」，本次任务独立继续；库不完整时报出缺失项并停用维护；配置、正文或证据账本损坏时报出失败点并整库停读停写。写入前还会复核状态，库被替换或损坏时拒绝写入。</p><p>仅在确认缺库或为空时初始化。<code>init</code> 创建缺失的数据配置与记忆文件，初始化账本，并补充暂存区的 Git 忽略规则；不部署可执行文件。</p><p>召回按项目配置与本次任务、会话开关决定；普通任务不主动保存或评分。会话级关闭持续到会话结束或明确恢复。</p><p>配置损坏时关闭自动行为。让 Agent 先校验，再展示修复计划；没有授权时不得重置。</p><p><strong>请求：</strong>「检查本项目的 PSM 配置与库健康。先解释诊断，不重置、不修复。」</p></div></details>
+<details><summary>评分、版本与证据：先归因，再评价</summary><div class="detail-body"><p><code>record_id</code> 是稳定编号。<code>record_version</code> 是记录内容与元数据的指纹。<code>task_id</code> 区分任务，<code>event_id</code> 区分证据收据。同一事件重试不重复计分。</p><p>有效性必须来自实际采用后的可观察结果。仅加载不算使用。环境故障、场景不匹配和原因不明不直接构成负面证据。</p><p>只讨论已直接采用且结果可归因的记录。普通任务收尾不生成评分建议。</p><p><strong>请求：</strong>「检查记录 0001 的当前版本与证据。说明评分依据，先不调整。」</p></div></details>
 <details><summary>标签与旧分组：分类不等于适用性判断</summary><div class="detail-body"><p>标签来自正文前缀、关键词规则与单条修正。<code>[host_scope=qbox,tgate]</code> 派生两个标签。一条记录最多显示 8 个标签。</p><p>关键词规则使用不区分大小写的字面量子串。建议命令只统计前缀与重复词，不联网，也不自动采纳。标签损坏时关闭全部标签并给出 warning，普通记忆功能继续。</p><p>维护时先看建议与统计，再授权应用分类计划。查看器标签只读。旧分组保持兼容，分组变更会改变记录版本。</p><p><strong>请求：</strong>「只读检查 PSM 标签覆盖率，提出分类建议。不要应用规则，也不要迁移旧分组。」</p></div></details>
 <details><summary>清理与合并：先核对候选，不做全库扫除</summary><div class="detail-body"><p>清理入口只讨论负分占优或达到既定负分条件的记录。具体条件见根 README。可以保留、修订、待复核、停用或删除。</p><p>合并必须保留较早的稳定编号，并核对新正文。盘点、评分、清理不代替暂存区审核；暂存候选单独走候选入库流程。</p><p><strong>请求：</strong>「检查 PSM 的清理候选。按条说明保留或修改理由。不要删除或合并。」</p></div></details>
-<details><summary>查看器：人工浏览、编辑与审核</summary><div class="detail-body"><p>统一 <code>preview</code> 前台运行，只监听 <code>127.0.0.1</code>。默认打开浏览器；退出前台进程后，服务结束。</p><p>查看器支持标签筛选、正文/类型/状态编辑，以及暂存候选的查看、编辑并入、丢弃、清理。它不提供标签规则编辑。</p><p>写入前检查版本并创建备份。发生冲突时重读后再决定，不覆盖其他写入方的内容。不得把带令牌的启动地址发给他人。</p><p>这份离线手册只是文档，不是查看器，不会连接你的项目。</p></div></details>
+<details><summary>查看器：人工浏览、编辑与审核</summary><div class="detail-body"><p>统一 <code>preview</code> 前台运行，只监听 <code>127.0.0.1</code>。默认打开浏览器；退出前台进程后，服务结束。</p><p>查看器支持标签筛选、正文/类型/状态编辑，以及旧候选只读复核。它不提供标签规则编辑。</p><p>写入前检查版本并创建备份。发生冲突时重读后再决定，不覆盖其他写入方的内容。不得把带令牌的启动地址发给他人。</p><p>这份离线手册只是文档，不是查看器，不会连接你的项目。</p></div></details>
 <details><summary>项目独立运行：只部署一个文件</summary><div class="detail-body"><p>普通使用直接运行已安装 Skill 的发行 CLI。仅在明确要求项目独立运行时，部署 <code>.project-self-memory/psm-cli.js</code>。项目运行时只依赖 Node 22+，不依赖相邻源码或第三方模块。</p><p>安装拒绝覆盖未知内容和符号链接。升级只替换能识别的官方旧产物，先备份再替换；不改记忆正文、评分、配置或暂存区。</p><p>运行时不联网自更新，不自动替换自身，也不替用户决定 Git 跟踪策略。文件哈希识别不是来源签名认证。</p><p><strong>请求：</strong>「先检查本项目 PSM 运行时状态。说明是否需要独立副本，暂不安装或升级。」</p></div></details>
 <details><summary>旧数据与旧查看器：保留原件，显式迁移</summary><div class="detail-body"><p><code>self-memory/</code> 是只读旧数据来源。先扫描，再确认含快照与来源指纹的迁移计划。迁移可以部分成功；失败条目保留原字节。</p><p>当前存储格式是 v1。未知或未来格式拒绝迁移，不猜测修复。迁移的新正文也必须符合单行契约。</p><p>旧 <code>view-memoery.js</code> 保留，可以继续运行，但不自动获得新功能。旧查看器安装与更新命令拒绝执行；只读状态查询保留。新使用统一 <code>preview</code>。</p><p><strong>请求：</strong>「只扫描旧记忆与旧查看器，给出迁移建议。保留原件，等待我确认。」</p></div></details>
-<details><summary>宿主接入与上下文预算：开发者参考</summary><div class="detail-body"><p><code>MemorySession</code> 在任务开始时加载，在结束时暂存候选。自动选择先检查有效性与记录状态，再按相关性、可信度、新鲜度、旧分组多样性和 token 预算选择。</p><p>标签只提供命中观测，不加权排序。自动加载关闭时，不把记忆正文交给 Agent；配置或库校验失败时停止自动流程。</p><p>每个计量会话首次成功交付非空上下文时估算 token。严格超过 37,000 时发出提醒；任务继续。原始 CLI 读取不提供此会话提醒，提醒也不是清理授权。</p><p>实现细节见<a href="references/reference-host.md">宿主适配器</a>。本手册不声称当前生产宿主已经接入该接口。</p></div></details>
+<details><summary>CLI 召回与上下文预算</summary><div class="detail-body"><p><code>recall</code> 只读检查库与记录状态，按相关性、可信度、新鲜度、旧分组多样性和 token 预算选择。</p><p>标签不加权排序。短记忆确实零命中时只返回固定 Wiki 索引里的相关候选；需要正文时另行读取。禁用或读取失败不触发回退。</p><p>读取边界见<a href="references/wiki-recall.md">Wiki 召回</a>。</p></div></details>
 </section>
 <section id="sources">
 <h2>资料来源</h2>

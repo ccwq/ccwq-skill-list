@@ -253,3 +253,12 @@ test('the frontmatter argument hint lists only switches the parser knows', () =>
   }
   assert.ok(switchCount >= 11, `argument-hint 应至少列出 11 个开关，实际 ${switchCount}`);
 });
+
+// Given：旧版本的 PSM 安装开关。
+// When：用户单用或在任务前传入该开关。
+// Then：拒绝整个调用，不把旧开关作为任务执行。
+test('rejects the retired project MCP setup switch', () => {
+  for (const raw of ['--install-mcp', '--install-mcp task', '--setup --install-mcp']) {
+    assert.equal(parseInvocation(raw).code, 'unknown-switch');
+  }
+});

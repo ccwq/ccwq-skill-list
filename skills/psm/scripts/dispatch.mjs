@@ -70,10 +70,9 @@ function toTask(body, collected) {
 
 /** 只剩开关、没有正文时的分流：接入、维护、会话级或拒绝。 */
 function toSwitchOnly(collected) {
-  // --setup 必须单用：混入任何其他开关都整次拒绝，提示分开调用。
+  const extras = collected.maintenance.length > 0 || collected.session.length > 0
+    || Object.keys(collected.flags).length > 0;
   if (collected.setup) {
-    const extras = collected.maintenance.length > 0 || collected.session.length > 0
-      || Object.keys(collected.flags).length > 0;
     if (extras) return refuse('setup-with-extra');
     return { kind: 'setup' };
   }

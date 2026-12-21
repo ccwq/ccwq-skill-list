@@ -1,0 +1,31 @@
+{
+  "name": "@ccwq/psm",
+  "version": "3.0.0",
+  "description": "PSM project memory CLI and local Memory viewer",
+  "type": "module",
+  "bin": {
+    "psm": "bin/psm.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "files": [
+    "bin/psm.mjs",
+    "vendor/runtime-dist/psm-cli.js"
+  ],
+  "scripts": {
+    "build": "node scripts/stage.mjs",
+    "prepack": "npm run --silent build",
+    "postpack": "node scripts/stage.mjs --clean",
+    "release": "npm publish"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "license": "ISC",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ccwq/ccwq-skill-list.git",
+    "directory": "clients/psm"
+  }
+}

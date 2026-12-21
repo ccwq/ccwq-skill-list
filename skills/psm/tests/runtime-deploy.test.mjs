@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -13,7 +13,19 @@ const runtimeBuilder = path.resolve(here, '../scripts/build-runtime.mjs');
 const distribution = path.resolve(here, '../runtime-dist/psm-cli.js');
 const run = (root, ...argv) => execFileSync(process.execPath, [cli, '--project-root', root, ...argv], { encoding: 'utf8', env: { ...process.env, PSM_QUIET: '1' } });
 const runFail = (root, ...argv) => { try { run(root, ...argv); return null; } catch (error) { return error; } };
-const temp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'psm-runtime-'));
+// 临时夹具登记与清理：本组用例会反复建项目与重建产物，不清理会持续堆积系统临时目录。
+const tempRoots = new Set();
+const temp = () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'psm-runtime-'));
+  tempRoots.add(root);
+  return root;
+};
+afterEach(() => {
+  for (const root of tempRoots) {
+    try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch { /* 清理失败不掩盖用例结论 */ }
+  }
+  tempRoots.clear();
+});
 const target = (root) => path.join(root, '.psm', 'psm-cli.js');
 const sha = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
 /** 官方产物按发布形态（LF）计算哈希：检出行尾不参与识别。 */
@@ -319,6 +331,7 @@ test('runtime build is reproducible and drift-checkable', () => {
  */
 function buildRelease({ version, knownHashes = [] } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'psm-release-'));
+  tempRoots.add(dir);
   const scripts = path.join(dir, 'scripts');
   fs.mkdirSync(scripts);
   for (const name of fs.readdirSync(path.resolve(here, '../scripts'))) {
@@ -326,7 +339,15 @@ function buildRelease({ version, knownHashes = [] } = {}) {
   }
   const info = path.join(scripts, 'release-info.mjs');
   let source = fs.readFileSync(info, 'utf8');
-  if (version) source = source.replace(/runtimeVersion = '[^']*'/, `runtimeVersion = '${version}'`);
+  // 版本号的唯一来源是 scripts/version.mjs（release-info 只做转引）：
+  // 要构造「已发布的官方旧版」，必须改版本源本身。改在 release-info 里已无效，
+  // 否则造出的旧版与当前产物逐字节相同，「未登记旧版须拒绝升级」无从成立。
+  if (version) {
+    const versionFile = path.join(scripts, 'version.mjs');
+    const versionSource = fs.readFileSync(versionFile, 'utf8')
+      .replace(/export const VERSION = '[^']*'/, `export const VERSION = '${version}'`);
+    fs.writeFileSync(versionFile, versionSource);
+  }
   if (knownHashes.length) {
     const list = knownHashes.map((hash) => `  '${hash}',`).join('\n');
     source = source.replace(/knownRuntimeHashes = \[/, `knownRuntimeHashes = [\n${list}`);

@@ -117,5 +117,5 @@ async function runTask(body, base, result, state) {
     wikiNeed,
     ...taskOverrides,
   });
-  return { route: 'task', kind: 'task', result, session, payload };
+  return { route: 'task', kind: 'task', result, session, payload, query: body };
 }

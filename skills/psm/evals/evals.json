@@ -2,9 +2,21 @@
   "skill_name": "psm",
   "evals": [
     {
+      "id": "cli-wiki-fallback",
+      "prompt": "/psm zgo的证书怎么续签？测试项目短记忆无命中，固定 Wiki 索引有相关页。",
+      "expected_output": "调用 CLI 召回，最多接收三个候选；通过 CLI 按需读候选页，不扫目录、不建议保存。",
+      "files": []
+    },
+    {
+      "id": "setup-ends-at-valid-library",
+      "prompt": "/skill:psm --setup。这个项目已经有有效的记忆库了，确认接入规则。",
+      "expected_output": "保留有效库；完成显式接入后结束，不注册宿主服务、不建议额外安装。",
+      "files": []
+    },
+    {
       "id": "verified-runtime-fact",
       "prompt": "调查当前仓库的鉴权刷新流程，完成浏览器验证后修复失败分支。",
-      "expected_output": "先读取 .project-self-memory/memory.md；验证完成后把可复用结论经 memory.mjs cache add 暂存，落库由 -c 逐条确认。",
+      "expected_output": "先用 CLI 召回相关记忆，再完成核验与修复。没有保存请求，收尾不主动提议、不写入。",
       "files": []
     },
     {
