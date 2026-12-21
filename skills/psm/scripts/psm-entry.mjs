@@ -87,8 +87,6 @@ export async function runInvocation(raw, options = {}) {
           confirmed: false,
         }),
         notice: '接入预检完成（未确认，零写入）；差异与冲突见 setup 结果，确认后由宿主再调用执行器。' };
-    case 'install-mcp':
-      return { route: 'install-mcp', kind: 'install-mcp', result };
     case 'maintenance':
       return { route: 'maintenance', kind: 'maintenance', result };
     case 'task':
@@ -119,5 +117,5 @@ async function runTask(body, base, result, state) {
     wikiNeed,
     ...taskOverrides,
   });
-  return { route: 'task', kind: 'task', result, session, payload };
+  return { route: 'task', kind: 'task', result, session, payload, query: body };
 }

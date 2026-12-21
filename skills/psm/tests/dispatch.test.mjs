@@ -240,7 +240,7 @@ test('the frontmatter argument hint lists only switches the parser knows', () =>
   const hint = frontmatter.match(/^argument-hint:\s*"(.*)"$/m)[1];
 
   const slots = hint.split(/\s+/);
-  const knownSwitches = ['setup', 'install-mcp', 'grilling', 'rate', 'trim', 'load', 'no-load', 'no-save', 'no-rate',
+  const knownSwitches = ['setup', 'grilling', 'rate', 'trim', 'load', 'no-load', 'no-save', 'no-rate',
     'no-load-session', 'no-save-session', 'no-rate-session'];
   let switchCount = 0;
   for (const slot of slots) {
@@ -252,4 +252,13 @@ test('the frontmatter argument hint lists only switches the parser knows', () =>
     assert.ok(!['a', 'c'].includes(long), `argument-hint 含已停用开关 -${long}`);
   }
   assert.ok(switchCount >= 11, `argument-hint 应至少列出 11 个开关，实际 ${switchCount}`);
+});
+
+// Given：旧版本的 PSM 安装开关。
+// When：用户单用或在任务前传入该开关。
+// Then：拒绝整个调用，不把旧开关作为任务执行。
+test('rejects the retired project MCP setup switch', () => {
+  for (const raw of ['--install-mcp', '--install-mcp task', '--setup --install-mcp']) {
+    assert.equal(parseInvocation(raw).code, 'unknown-switch');
+  }
 });

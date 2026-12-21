@@ -1,7 +1,10 @@
+import { VERSION } from './version.mjs';
+
 /**
  * PSM 发行信息（源码维护版，手工维护）。
  *
  * runtimeVersion：当前官方运行时版本号；改动发行内容即应提升版本。
+ *   跟随产品版本（scripts/version.mjs），不单独手写。
  * knownRuntimeHashes：已发布的官方运行时产物哈希。用于识别「官方旧版」，
  *   使 runtime update 只升级可识别的旧产物，绝不覆盖本地修改。
  *   本列表只记录**已发布**版本的哈希，因此改动它必须伴随版本提升。
@@ -14,7 +17,7 @@
  * 产物哈希暂不进已知列表（补录随发布动作进行，先例见工单 08 a20309a）；
  * 已知列表与 runtimeVersion 保持不变，官方历史哈希零删除。
  */
-export const runtimeVersion = '1.0.0';
+export const runtimeVersion = VERSION;
 
 export const knownRuntimeHashes = [
   // 工单 13 之前的官方产物（v1.0.0，基线 1686aba）：保留为「官方旧版」，

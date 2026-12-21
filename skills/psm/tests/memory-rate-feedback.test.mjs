@@ -86,7 +86,7 @@ test('trusted attributable outcome yields independent rate preview without any w
   addRecord(root, 'RATE_TRUSTED_SENTINEL_08a1');
   const before = fs.readFileSync(memory(root));
   const session = new MemorySession({ projectRoot: root, agent: null });
-  await session.beginTask({ task_id: 'rate-task-01', query: 'RATE_TRUSTED_SENTINEL' });
+  await session.beginTask({ task_id: 'rate-task-01', query: 'RATE_TRUSTED_SENTINEL_08a1' });
   const loaded = session.loadedRecords.get('0001');
   assert.ok(loaded, '夹具记录应被加载');
 
@@ -126,7 +126,7 @@ test('confirmed rate item appends a durable evidence event', async () => {
   addRecord(root, 'RATE_WRITE_SENTINEL_08b2');
   const before = fs.readFileSync(memory(root));
   const session = new MemorySession({ projectRoot: root, agent: null });
-  await session.beginTask({ task_id: 'rate-task-02', query: 'RATE_WRITE_SENTINEL' });
+  await session.beginTask({ task_id: 'rate-task-02', query: 'RATE_WRITE_SENTINEL_08b2' });
   const loaded = session.loadedRecords.get('0001');
   const end = await session.endTask({ evidence: [{
     recordId: '0001', record_version: loaded.record_version, task_id: 'rate-task-02',
@@ -166,7 +166,7 @@ test('duplicate exact event is idempotent in the ledger', async () => {
   init(root, { auto_load: 'true', auto_save: 'false', auto_rate: 'true' });
   addRecord(root, 'RATE_DUP_SENTINEL_08c3');
   const first = new MemorySession({ projectRoot: root, agent: null });
-  await first.beginTask({ task_id: 'rate-task-03', query: 'RATE_DUP_SENTINEL' });
+  await first.beginTask({ task_id: 'rate-task-03', query: 'RATE_DUP_SENTINEL_08c3' });
   const loaded = first.loadedRecords.get('0001');
   const evidence = [{
     recordId: '0001', record_version: loaded.record_version, task_id: 'rate-task-03',
@@ -179,7 +179,7 @@ test('duplicate exact event is idempotent in the ledger', async () => {
   assert.equal(JSON.parse(run(root, 'evidence', 'inspect')).events.length, 1);
 
   const second = new MemorySession({ projectRoot: root, agent: null });
-  await second.beginTask({ task_id: 'rate-task-03', query: 'RATE_DUP_SENTINEL' });
+  await second.beginTask({ task_id: 'rate-task-03', query: 'RATE_DUP_SENTINEL_08c3' });
   const secondEnd = await second.endTask({ evidence });
   const secondApplied = await second.applyConfirmations([envelopeFor(secondEnd, 'rate:0001')]);
   assert.equal(rateRow(secondApplied, '0001').status, 'already-done', `重复事件应报 already-done：${JSON.stringify(secondApplied.items)}`);
@@ -199,7 +199,7 @@ test('concurrent record change pauses the rate item and siblings continue', asyn
   init(root, { auto_load: 'true', auto_save: 'true', auto_rate: 'true' });
   addRecord(root, 'RATE_RACE_SENTINEL_08d4');
   const session = new MemorySession({ projectRoot: root, agent: null });
-  await session.beginTask({ task_id: 'rate-task-04', query: 'RATE_RACE_SENTINEL' });
+  await session.beginTask({ task_id: 'rate-task-04', query: 'RATE_RACE_SENTINEL_08d4' });
   const loaded = session.loadedRecords.get('0001');
   const end = await session.endTask({
     conclusions: [eligible('RATE_RACE_NEW_08d4')],
@@ -249,7 +249,7 @@ test('in-lock version gate rejects a drifted rate write with zero ledger events'
   init(root, { auto_load: 'true', auto_save: 'false', auto_rate: 'true' });
   addRecord(root, 'RATE_CAS_SENTINEL_08h8');
   const session = new MemorySession({ projectRoot: root, agent: null });
-  await session.beginTask({ task_id: 'rate-task-08', query: 'RATE_CAS_SENTINEL' });
+  await session.beginTask({ task_id: 'rate-task-08', query: 'RATE_CAS_SENTINEL_08h8' });
   const loaded = session.loadedRecords.get('0001');
   const end = await session.endTask({ evidence: [{
     recordId: '0001', record_version: loaded.record_version, task_id: 'rate-task-08',
@@ -302,7 +302,7 @@ test('negative evidence from a non-host source is refused while host negative pe
   addRecord(root, 'RATE_NEG_HOST_A_08i9');
   addRecord(root, 'RATE_NEG_HOST_B_08i9');
   const session = new MemorySession({ projectRoot: root, agent: null });
-  await session.beginTask({ task_id: 'rate-task-09', query: 'RATE_NEG_HOST' });
+  await session.beginTask({ task_id: 'rate-task-09', query: 'RATE_NEG_HOST_A_08i9 RATE_NEG_HOST_B_08i9' });
   const loadedA = session.loadedRecords.get('0001');
   const loadedB = session.loadedRecords.get('0002');
   assert.ok(loadedA && loadedB, '夹具两条记录均应被加载');
@@ -335,7 +335,7 @@ test('two independent outcomes on one record each get their own rate item', asyn
   init(root, { auto_load: 'true', auto_save: 'false', auto_rate: 'true' });
   addRecord(root, 'RATE_INDEPENDENT_SENTINEL_08j10');
   const session = new MemorySession({ projectRoot: root, agent: null });
-  await session.beginTask({ task_id: 'rate-task-10', query: 'RATE_INDEPENDENT_SENTINEL' });
+  await session.beginTask({ task_id: 'rate-task-10', query: 'RATE_INDEPENDENT_SENTINEL_08j10' });
   const loaded = session.loadedRecords.get('0001');
 
   const end = await session.endTask({ evidence: [
@@ -371,7 +371,7 @@ test('self-reported, unattributable, and unbound evidence never becomes rate ite
   init(root, { auto_load: 'true', auto_save: 'false', auto_rate: 'true' });
   addRecord(root, 'RATE_TRUST_SENTINEL_08e5');
   const session = new MemorySession({ projectRoot: root, agent: null });
-  await session.beginTask({ task_id: 'rate-task-05', query: 'RATE_TRUST_SENTINEL' });
+  await session.beginTask({ task_id: 'rate-task-05', query: 'RATE_TRUST_SENTINEL_08e5' });
   const loaded = session.loadedRecords.get('0001');
 
   const end = await session.endTask({ evidence: [
@@ -403,7 +403,7 @@ test('no-rate suppresses only the rate preview while save preview persists', asy
   addRecord(root, 'RATE_NORATE_SENTINEL_08f6');
   const audit = auditLog();
   const session = new MemorySession({ projectRoot: root, agent: null, audit });
-  await session.beginTask({ task_id: 'rate-task-06', query: 'RATE_NORATE_SENTINEL' });
+  await session.beginTask({ task_id: 'rate-task-06', query: 'RATE_NORATE_SENTINEL_08f6' });
   const loaded = session.loadedRecords.get('0001');
   const end = await session.endTask({
     conclusions: [eligible('RATE_NORATE_NEW_08f6')],
@@ -435,7 +435,7 @@ test('no-save together with no-rate yields no preview and no confirm handle', as
   addRecord(root, 'RATE_BOTH_SENTINEL_08g7');
   const before = fs.readFileSync(memory(root));
   const session = new MemorySession({ projectRoot: root, agent: null });
-  await session.beginTask({ task_id: 'rate-task-07', query: 'RATE_BOTH_SENTINEL' });
+  await session.beginTask({ task_id: 'rate-task-07', query: 'RATE_BOTH_SENTINEL_08g7' });
   const loaded = session.loadedRecords.get('0001');
   const end = await session.endTask({
     conclusions: [eligible('RATE_BOTH_NEW_08g7')],

@@ -1,10 +1,82 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseStructuredStore, selectMemoryContext } from '../scripts/memory-retrieval.mjs';
+import { compileQuery } from '../scripts/memory-tokenizer.mjs';
 
 const record = (id, content, extra = {}) => ({
   id, type: 'fact', status: 'active', content, positive: 0, negative: 0,
   created_at: '2026-08-01T00:00:00Z', ...extra,
+});
+
+const mixedRecords = [
+  record('0001', 'zgo 近期运行稳定'),
+  record('0002', 'zgo 的性能优化建议'),
+  record('0003', 'zgo 证书存放目录'),
+  record('0004', '[scope=zgo] 证书到期前自动续签'),
+  record('0005', 'zgo2 证书自动续签'),
+  record('0006', 'zgo-proxy-hy证书自动续签'),
+  record('0071', '[scope=zgo] `zgo` 是跳板目标的别名'),
+];
+const ids = (query, records = mixedRecords) => selectMemoryContext(records, {}, query).audit.selected_ids;
+
+// Given：定义、优化和续签属于同一个实体，其他实体也有同主题记录。
+// When：中文在标识符前后连写或分开，分别走原始字符串和宿主结构化查询。
+// Then：两种输入排序一致，正确主题居首，其他实体不混入。
+test('mixed Chinese queries preserve scope and rank the requested topic first', () => {
+  for (const [joined, spaced, first] of [
+    ['zgo是什么', 'zgo 是什么', '0071'],
+    ['是否需要优化zgo', '是否需要优化 zgo', '0002'],
+    ['zgo的证书怎么续签', 'zgo 的证书怎么续签', '0004'],
+  ]) {
+    const result = ids(joined);
+    assert.deepEqual(result, ids({ query: spaced }));
+    assert.equal(result[0], first);
+    assert.ok(!result.includes('0005') && !result.includes('0006'));
+  }
+  assert.deepEqual(ids('什么是ZGO'), ids('zgo是什么'));
+  assert.deepEqual(ids('zgo2的证书怎么续签'), ['0005']);
+  assert.deepEqual(ids('zgo3的证书怎么续签'), []);
+});
+
+// Given：项目存在带点号、连字符、下划线、数字的名称，也有相近短名。
+// When：使用完整名称、名称片段、单个字母或中文夹住名称查询。
+// Then：忽略大小写但不做标识符子串匹配，末尾句点不是名称的一部分。
+test('identifiers have symmetric boundaries on both sides', () => {
+  const records = [record('1', '使用Node.js启动。'), record('2', '记录user_id。'),
+    record('3', '配置Vue3路由'), record('4', 'zgo2.'), record('5', '仅支持k命令')];
+  for (const [query, expected] of [['node.js如何启动', '1'], ['user_id是什么', '2'],
+    ['如何配置vue3路由', '3'], ['zgo2', '4'], ['k', '5']]) {
+    assert.deepEqual(ids(query, records), [expected]);
+  }
+  for (const query of ['node', 'js', 'user', 'id', 'vue', 'zgo', 'go', 'zgo22']) {
+    assert.deepEqual(ids(query, records), []);
+  }
+  assert.deepEqual(ids('ZGO-PROXY-HY的证书怎么续签'), ['0006']);
+});
+
+// Given：ICU 把续签拆成单字，或运行时没有中文 ICU 数据。
+// When：查询包含整词、碎字和疑问词，正文只包含其中部分信息。
+// Then：补词弱于整词、不会跨问词拼接；无 ICU 时仍能命中有效双字。
+test('adjacent fragments supplement whole terms without crossing question words', () => {
+  const icu = { segment: text => (text === '证书' ? [text] : [...text]).map(segment => ({ segment })) };
+  const score = compileQuery('证书怎么续签', icu);
+  assert.ok(score(record('1', '证书')).score > score(record('2', '续签')).score);
+  assert.ok(score(record('2', '续签')).score > 0);
+  assert.equal(score(record('3', '书续')).score, 0);
+  const fallback = compileQuery('如何给dev的证书续签', null);
+  assert.ok(fallback(record('1', 'dev 证书定期续签')).score > fallback(record('2', 'dev')).score);
+  assert.equal(fallback(record('3', 'dev2 证书续签')).score, 0);
+});
+
+// Given：纯中文查询、空任务和没有有效主题的问句可能进入同一入口。
+// When：检索纯中文、单字、仅问词及空输入。
+// Then：仅真正空任务沿用全候选语义，问词不退化成无条件召回。
+test('Chinese-only questions are distinct from empty tasks', () => {
+  const records = [record('1', '证书到期前续签'), record('2', '检查库状态')];
+  assert.deepEqual(ids('证书怎么续签', records), ['1']);
+  assert.deepEqual(ids('库', records), ['2']);
+  assert.deepEqual(ids('怎么', records), []);
+  assert.deepEqual(ids('', records), ['1', '2']);
 });
 
 /**

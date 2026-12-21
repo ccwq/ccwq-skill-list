@@ -17,14 +17,13 @@ const REMOVED = new Set(['--stage-candidate', '--cache-write']);
 const MAINTENANCE = new Set(['--grilling', '--rate', '--trim', '--load']);
 const TASK_FLAGS = new Set(['--no-load', '--no-save', '--no-rate']);
 const SESSION_FLAGS = new Set(['--no-load-session', '--no-save-session', '--no-rate-session']);
-const KNOWN = new Set(['--setup', '--install-mcp', ...MAINTENANCE, ...TASK_FLAGS, ...SESSION_FLAGS]);
+const KNOWN = new Set(['--setup', ...MAINTENANCE, ...TASK_FLAGS, ...SESSION_FLAGS]);
 
 const REFUSE_MESSAGES = {
   'unknown-switch': (name) => `未知开关 ${name}；连字符开头的正文请用 -- 传入`,
   'removed-switch': (name) => `暂存开关已停用（${name}）；不再暂存或批量落库，请使用新版收尾逐项确认`,
   'missing-body': () => '独立 -- 之后必须有非空正文',
   'setup-with-extra': () => '--setup 必须单用，不带正文和其他开关；接入与任务请分开调用',
-  'install-mcp-with-extra': () => '--install-mcp 必须单用，不带正文和其他开关',
   'maintenance-with-body': () => '维护开关不带正文；请把正文作为独立任务另行调用',
   'task-needs-body': () => '任务级关闭开关必须接任务正文',
   'session-with-body': () => '会话级开关不带正文，持续至会话结束',
@@ -52,13 +51,12 @@ function collect(seen) {
   for (const name of TASK_FLAGS) if (seen.has(name)) flags[name] = true;
   const session = [...SESSION_FLAGS].filter((name) => seen.has(name));
   const maintenance = [...MAINTENANCE].filter((name) => seen.has(name));
-  return { setup: seen.has('--setup'), installMcp: seen.has('--install-mcp'), flags, session, maintenance };
+  return { setup: seen.has('--setup'), flags, session, maintenance };
 }
 
 /** 首个普通词起均为任务正文；校验已见开关与任务路径的兼容性。 */
 function toTask(body, collected) {
   if (collected.setup) return refuse('setup-with-extra');
-  if (collected.installMcp) return refuse('install-mcp-with-extra');
   if (collected.maintenance.length > 0) return refuse('maintenance-with-body');
   if (collected.session.length > 0) return refuse('mixed-scope');
   return {
@@ -75,12 +73,8 @@ function toSwitchOnly(collected) {
   const extras = collected.maintenance.length > 0 || collected.session.length > 0
     || Object.keys(collected.flags).length > 0;
   if (collected.setup) {
-    if (extras || collected.installMcp) return refuse('setup-with-extra');
+    if (extras) return refuse('setup-with-extra');
     return { kind: 'setup' };
-  }
-  if (collected.installMcp) {
-    if (extras) return refuse('install-mcp-with-extra');
-    return { kind: 'install-mcp' };
   }
   if (collected.maintenance.length > 0) {
     // 维护不混会话级或任务级开关；只有盘点与评分可组合，其余单用。

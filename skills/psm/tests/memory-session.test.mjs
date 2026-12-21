@@ -92,7 +92,7 @@ test('structured automatic evidence is idempotent across sessions', async () => 
   let firstPreviewItems = null;
   for (let index = 0; index < 2; index += 1) {
     const session = new MemorySession({ projectRoot: root, agent: null });
-    await session.beginTask({ task_id: 'stable-task-71a2', query: 'CROSS_SESSION_EVIDENCE_SENTINEL' });
+    await session.beginTask({ task_id: 'stable-task-71a2', query: 'CROSS_SESSION_EVIDENCE_SENTINEL_71a2' });
     evidence.record_version = session.loadedRecords.get('0001').record_version;
     const end = await session.endTask({ evidence: [evidence] });
     assert.equal(end.ratePreview.items.length, 1, '可信宿主结果应进入反馈预览');
@@ -119,7 +119,7 @@ test('evidence must use the current session task id', async () => {
   init(root, { auto_load: 'true', auto_save: 'false', auto_rate: 'true' });
   addRecord(root, 'FORGED_TASK_ID_SENTINEL_9c31');
   const session = new MemorySession({ projectRoot: root, agent: null });
-  await session.beginTask({ task_id: 'current-task-9c31', query: 'FORGED_TASK_ID_SENTINEL' });
+  await session.beginTask({ task_id: 'current-task-9c31', query: 'FORGED_TASK_ID_SENTINEL_9c31' });
   const loaded = session.loadedRecords.get('0001');
 
   assert.equal(session.recordEvidence({
@@ -141,7 +141,7 @@ test('automatic positive evidence without direct host outcome cannot score', asy
   init(root, { auto_load: 'true', auto_save: 'false', auto_rate: 'true' });
   addRecord(root, 'NO_DIRECT_RESULT_SENTINEL_4e22');
   const session = new MemorySession({ projectRoot: root, agent: null });
-  await session.beginTask({ task_id: 'no-direct-task-4e22', query: 'NO_DIRECT_RESULT_SENTINEL' });
+  await session.beginTask({ task_id: 'no-direct-task-4e22', query: 'NO_DIRECT_RESULT_SENTINEL_4e22' });
   const loaded = session.loadedRecords.get('0001');
   assert.equal(session.recordEvidence({
     recordId: '0001', record_version: loaded.record_version, task_id: 'no-direct-task-4e22',
@@ -175,7 +175,7 @@ test('agent self-reported evidence cannot auto-rate', async () => {
     },
   };
   const session = new MemorySession({ projectRoot: root, agent });
-  await session.beginTask({ task_id: 'agent-self-report-5d44', query: 'AGENT_SELF_REPORT_SENTINEL' });
+  await session.beginTask({ task_id: 'agent-self-report-5d44', query: 'AGENT_SELF_REPORT_SENTINEL_5d44' });
   await session.endTask();
   assert.deepEqual(JSON.parse(run(root, 'evidence', 'inspect')).events, []);
   assert.equal(JSON.parse(run(root, 'cache', 'list')).count, 0);
@@ -192,7 +192,7 @@ test('unattributable automatic failures produce no vote candidate', async () => 
   init(root, { auto_load: 'true', auto_save: 'false', auto_rate: 'true' });
   addRecord(root, 'UNATTRIBUTED_FAILURE_SENTINEL_2d8c');
   const session = new MemorySession({ projectRoot: root, agent: null });
-  await session.beginTask({ task_id: 'failure-task-2d8c', query: 'UNATTRIBUTED_FAILURE_SENTINEL' });
+  await session.beginTask({ task_id: 'failure-task-2d8c', query: 'UNATTRIBUTED_FAILURE_SENTINEL_2d8c' });
   const loaded = session.loadedRecords.get('0001');
   assert.equal(session.recordEvidence({ recordId: '0001', record_version: loaded.record_version,
     task_id: 'failure-task-2d8c', kind: 'applied_failure', source: 'automatic' }), true);

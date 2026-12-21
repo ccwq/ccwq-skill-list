@@ -37,6 +37,14 @@ const MODULES = [
   ['tags', 'memory-tags.mjs'],
   ['cache', 'memory-cache.mjs'],
   ['dataroot', 'data-root.mjs'],
+  // 任务召回链路（工单：CLI recall）：分词、检索与 Wiki 召回随包运行时必须
+  // 是同一份实现，否则单文件产物与源码入口会出现两套排序与边界语义。
+  ['tokenizer', 'memory-tokenizer.mjs'],
+  ['retrieval', 'memory-retrieval.mjs'],
+  ['wikirecall', 'wiki-recall.mjs'],
+  // 显式 Wiki 写入链路（工单：CLI wiki save）：落盘 IO 与提案绑定同包同源。
+  ['wikiio', 'wiki-io.mjs'],
+  ['wikisave', 'wiki-save.mjs'],
   ['server', 'viewer-server.mjs'],
   ['page', 'viewer-page.mjs'],
   ['core', 'psm-cli-core.mjs'],
@@ -51,6 +59,11 @@ const IMPORTS = {
   'memory-cache.mjs': ['crypto', 'fs', 'path'],
   // 统一选址模块（工单 14）：随包运行时必须用同一份选址语义。
   'data-root.mjs': ['fs', 'path'],
+  'memory-tokenizer.mjs': [],
+  'memory-retrieval.mjs': [],
+  'wiki-recall.mjs': ['fs', 'path'],
+  'wiki-io.mjs': ['fs', 'path'],
+  'wiki-save.mjs': ['crypto', 'path'],
   'viewer-server.mjs': [],
   'viewer-page.mjs': [],
   // 核心实现不 import 任何模块：依赖全部由调用方注入，才能被内联打包。
@@ -61,9 +74,14 @@ const IMPORTS = {
  * 工厂体内需要从 deps 解构的绑定（跨项目模块导入）。
  * memory-cache.mjs 的 `import { TYPES } from './memory-store.mjs'` 会被
  * stripImports 剥掉，改由入口接线传 `cacheFactory({ TYPES: store.TYPES }, ...)`。
+ * 召回与 Wiki 写入链路同理：模块间 import 全部由入口按同一份实例接线。
  */
 const DEPS_DESTRUCTURE = {
   'memory-cache.mjs': ['TYPES'],
+  'memory-retrieval.mjs': ['compileQuery'],
+  'wiki-recall.mjs': ['selectDataRoot'],
+  'wiki-io.mjs': ['dataRootIdentity', 'selectDataRoot'],
+  'wiki-save.mjs': ['defaultWikiIo'],
 };
 
 function resolveOutDir() {
@@ -89,7 +107,16 @@ function rewriteExports(source, file) {
   const names = new Set();
   for (const m of source.matchAll(/^export (?:const|function) ([A-Za-z_$][\w$]*)/gm)) names.add(m[1]);
   if (/^export\s*\{/m.test(source)) throw Error(`构建器不支持 export 列表: ${file}`);
-  if (/^export default/m.test(source)) throw Error(`构建器不支持 export default: ${file}`);
+  // 窄兼容：`export default <同一具名导出>;` 一律剥掉。
+  // 依据：仓库内 wiki-io.mjs / memory-retrieval.mjs 的 default 只是具名导出的
+  // 别名，且全仓无 default import 消费者（消费者一律具名 import），
+  // 因此剥掉不改变任何调用语义；非别名形式的 default 仍报错，避免误吞语义。
+  const defaults = [...source.matchAll(/^export default ([^;]+);[ \t]*$/gm)].map((m) => m[1].trim());
+  for (const value of defaults) {
+    if (!names.has(value)) throw Error(`构建器不支持非常规 export default: ${file}`);
+  }
+  out = out.replace(/^export default [^;]+;[ \t]*$/gm, '');
+  if (/^export default/m.test(out)) throw Error(`构建器不支持 export default: ${file}`);
   return { source: out, names: [...names] };
 }
 
@@ -153,6 +180,11 @@ const ledger = ledgerFactory({}, ${['crypto', 'fs', 'path'].join(', ')});
 const tags = tagsFactory({}, fs, path);
 const cache = cacheFactory({ TYPES: store.TYPES }, crypto, fs, path);
 const dataroot = datarootFactory({}, fs, path);
+const tokenizer = tokenizerFactory({});
+const retrieval = retrievalFactory({ compileQuery: tokenizer.compileQuery });
+const wikirecall = wikirecallFactory({ selectDataRoot: dataroot.selectDataRoot }, fs, path);
+const wikiio = wikiioFactory({ dataRootIdentity: dataroot.dataRootIdentity, selectDataRoot: dataroot.selectDataRoot }, fs, path);
+const wikisave = wikisaveFactory({ defaultWikiIo: wikiio.defaultWikiIo }, crypto, path);
 const server = serverFactory({});
 const page = pageFactory({});
 const core = coreFactory({});
@@ -165,7 +197,7 @@ const release = {
 };
 
 // 单文件产物自身即当前官方发行物。
-core.createCli({
+await core.createCli({
   fs, path, crypto, process, http,
   store, lock, ledger, tags, cache, server, page,
   release,
@@ -173,6 +205,18 @@ core.createCli({
   selfPath: path.resolve(process.argv[1] || '.'),
   // 统一选址（工单 14）：随包运行时注入同一份选址模块，避免副本漂移。
   selectDataRoot: dataroot.selectDataRoot, dataRootIdentity: dataroot.dataRootIdentity,
+  // 任务召回（CLI recall）：与源码入口接同一份检索/分词/Wiki 召回实现。
+  recall: {
+    selectMemoryContext: retrieval.selectMemoryContext,
+    parseStructuredStore: retrieval.parseStructuredStore,
+    compileQuery: tokenizer.compileQuery,
+    extractWikiLink: wikirecall.extractWikiLink,
+    resolveWikiLink: wikirecall.resolveWikiLink,
+    locateWikiIndex: wikirecall.locateWikiIndex,
+    buildWikiRecall: wikirecall.buildWikiRecall,
+  },
+  // 显式 Wiki 写入（CLI wiki save）：与源码入口接同一份提案绑定与落盘 IO。
+  wikiSave: { createWikiSave: wikisave.createWikiSave },
 }).run(process.argv.slice(2));
 })().catch((error) => {
   console.error('PSM_ERROR: ' + (error && error.message ? error.message : String(error)));
