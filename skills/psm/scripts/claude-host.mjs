@@ -114,6 +114,7 @@ function readWiki(task, link) {
 }
 
 const projectRoot = fs.realpathSync(process.argv[2] ?? process.cwd());
+const readOnly = process.argv[3] === '--read-only';
 const sessionState = createSessionState();
 const recallState = {};
 const pending = new Map();
@@ -142,7 +143,7 @@ async function call(callId, { name, arguments: args = {} } = {}) {
       const result = await runInvocation(args.invocation, { projectRoot, sessionState, recallState, implicit: args.implicit, wikiNeed: args.wikiNeed });
       const { route, payload, result: decision, session } = result;
       if (session) task = { session, wiki: payload.wiki, rootIdentity: dataRootIdentity(projectRoot), indexLinks: new Set() };
-      return { route, decision, payload };
+      return { route, decision, payload, confirmationAvailable: supportsForm };
     }
     if (name === 'read_wiki') return readWiki(task, args.link);
     if (!task) return { status: 'no-active-task' };
@@ -179,9 +180,12 @@ input.on('line', async (line) => {
   if (id == null) return;
   if (method === 'initialize' && !initialized) {
     const form = params?.capabilities?.elicitation;
-    supportsForm = Boolean(form && (Object.hasOwn(form, 'form') || !Object.hasOwn(form, 'url')));
+    supportsForm = !readOnly && Boolean(form && (Object.hasOwn(form, 'form') || !Object.hasOwn(form, 'url')));
     initialized = true;
-    send({ id, result: { protocolVersion: '2025-11-25', serverInfo: { name: 'psm', version: '1.0.0' }, capabilities: { tools: {} } } });
+    send({ id, result: { protocolVersion: '2025-11-25', serverInfo: { name: 'psm', version: '1.0.0' }, capabilities: { tools: {}, resources: {} } } });
+  } else if (initialized && (method === 'resources/list' || method === 'resources/templates/list')) {
+    const key = method === 'resources/list' ? 'resources' : 'resourceTemplates';
+    send({ id, result: { [key]: [] } });
   } else if (method === 'ping') {
     send({ id, result: {} });
   } else if (initialized && method === 'tools/list') {

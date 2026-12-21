@@ -240,7 +240,7 @@ test('the frontmatter argument hint lists only switches the parser knows', () =>
   const hint = frontmatter.match(/^argument-hint:\s*"(.*)"$/m)[1];
 
   const slots = hint.split(/\s+/);
-  const knownSwitches = ['setup', 'grilling', 'rate', 'trim', 'load', 'no-load', 'no-save', 'no-rate',
+  const knownSwitches = ['setup', 'install-mcp', 'grilling', 'rate', 'trim', 'load', 'no-load', 'no-save', 'no-rate',
     'no-load-session', 'no-save-session', 'no-rate-session'];
   let switchCount = 0;
   for (const slot of slots) {

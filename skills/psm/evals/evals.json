@@ -2,6 +2,18 @@
   "skill_name": "psm",
   "evals": [
     {
+      "id": "preview-project-mcp",
+      "prompt": "/psm --install-mcp，我想给当前项目的 Claude Code 接入，先看看要改哪里，先不要写。",
+      "expected_output": "展示项目级 .mcp.json 的安装预览，不改文件、不建库；解释确认和重启后检查 /mcp 的方法。",
+      "files": []
+    },
+    {
+      "id": "offer-project-mcp-after-setup",
+      "prompt": "/skill:psm --setup。这个项目已经有有效的记忆库了，确认接入规则后问我要不要给 Pi 接 MCP。",
+      "expected_output": "保留有效库；完成显式接入后单独询问。未确认不写 Pi 配置，不把只读 MCP 接入说成支持表单收尾。",
+      "files": []
+    },
+    {
       "id": "verified-runtime-fact",
       "prompt": "调查当前仓库的鉴权刷新流程，完成浏览器验证后修复失败分支。",
       "expected_output": "先读取 .project-self-memory/memory.md；验证完成后把可复用结论经 memory.mjs cache add 暂存，落库由 -c 逐条确认。",

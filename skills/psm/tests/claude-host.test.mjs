@@ -17,8 +17,9 @@ const conclusion = { type: 'fact', content: '探针先读取当前项目配置�
 
 const fixtures = new Map();
 
-async function connect(t, root, { elicitation = true, preload } = {}) {
-  const child = spawn(process.execPath, [...(preload ? ['--import', preload] : []), server], { cwd: root, stdio: ['pipe', 'pipe', 'inherit'] });
+async function connect(t, root, { elicitation = true, preload, readOnly = false } = {}) {
+  const args = [...(preload ? ['--import', preload] : []), server, ...(readOnly ? [root, '--read-only'] : [])];
+  const child = spawn(process.execPath, args, { cwd: root, stdio: ['pipe', 'pipe', 'inherit'] });
   const exited = once(child, 'close');
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
   fixtures.set(root, async () => { child.stdin.end(); await exited; });
@@ -92,6 +93,32 @@ test('Claude host approves only the selected Wiki and reads it back', { timeout:
   assert.equal((await host.result()).content, `${snippet}\n`);
   host.call('read_wiki', { link: 'probe.md' });
   assert.equal((await host.result()).content, page);
+});
+
+// Given：生成的项目配置明确为只读，客户端即使宣告支持表单。
+// When：读取短记忆与 Wiki，并尝试提交候选。
+// Then：召回和读页成功，收尾不请求表单、不写入。
+test('a read-only project configuration recalls memory and Wiki without permitting finish', { timeout: 15000 }, async (t) => {
+  const root = fixture(t);
+  const memory = path.join(root, '.psm/memory.md');
+  execFileSync(process.execPath, [cli, 'add', '--type', 'fact', '--project-root', root], { input: 'mcpfixture 已验证的探针记录。' });
+  const before = fs.readFileSync(memory);
+  const wiki = path.join(root, '.psm/wiki');
+  fs.mkdirSync(wiki);
+  fs.writeFileSync(path.join(wiki, 'index.md'), `${snippet}\n`);
+  fs.writeFileSync(path.join(wiki, 'probe.md'), page);
+  const host = await connect(t, root, { readOnly: true });
+  host.call('begin', { invocation: 'mcpfixture', wikiNeed: 'procedure' });
+  const started = await host.result();
+  assert.equal(started.confirmationAvailable, false);
+  assert.match(started.payload.memoryContext, /mcpfixture/);
+  host.call('read_wiki');
+  assert.equal((await host.result()).content, `${snippet}\n`);
+  host.call('read_wiki', { link: 'probe.md' });
+  assert.equal((await host.result()).content, page);
+  host.call('finish', { candidates: [conclusion] });
+  assert.equal((await host.result()).status, 'confirmation-unavailable');
+  assert.deepEqual(fs.readFileSync(memory), before);
 });
 
 // Given：客户端未声明原生确认能力。

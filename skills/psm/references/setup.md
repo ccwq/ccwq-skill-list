@@ -14,6 +14,8 @@
 | 2. 说明 | 补缺所选库的 `README.md` | 已有文件原样保留 | 不覆盖非普通文件，不创建 Wiki |
 | 3. 规则 | 写根 `AGENTS.md` 提示句 | 文件含且仅含一次标准句 | 库和说明保持原样 |
 
+以上三段完成并验证有效库后，宿主可询问是否接入 [项目级 MCP](../README.md#项目级-mcp-安装)。已有库复用同一询问。MCP 安装是另一次预览与确认，不属于 `runSetup` 写入，也不影响库接入结果。
+
 ## 预检 `planSetup`（只读，零写入）
 
 `scripts/setup-preflight.mjs`。核对三项并返回 `{ install, library, rootRule, resume, blocked }`（`install` 恒为 `null`，字段保留供宿主展示层兼容）：

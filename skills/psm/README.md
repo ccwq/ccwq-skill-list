@@ -23,7 +23,7 @@ npx -y skills add https://github.com/ccwq/ccwq-skill-list --agent claude-code --
 
 ### Claude Code 收尾确认
 
-插件自带本机 `psm-local` MCP，无需安装其他技能。不使用插件而只复制 Skill 时，若要启用收尾写入，在目标项目根启动 Claude Code，并指向该安装中的 `scripts/claude-host.mjs`。可以用 `--mcp-config` 仅向本次进程提供配置，例如文件内容如下（用实际绝对路径替换占位符）：
+插件自带本机 `psm-local` MCP，无需再注册同名服务。单装 Skill 时，可按下节做持久的项目级接入，也可用 `claude --mcp-config <配置文件>` 仅为一次新进程加载配置。`--mcp-config` 是 Claude Code 的终端启动参数，不是 `/psm` 的参数。用绝对路径替换以下占位符：
 
 ```json
 {
@@ -37,6 +37,37 @@ npx -y skills add https://github.com/ccwq/ccwq-skill-list --agent claude-code --
 ```
 
 交互确认需要支持 MCP 表单的 Claude Code（建议 v2.1.287 或更新）。表单里的勾选是收尾写入授权；点击取消、没有确认通道、或进程关闭，都不会凭对话记录续写。只装提示词且未接入该通道时，普通任务可读、可继续，但不自动保存。不配置代答表单的 `Elicitation` hook；该 hook 只用于隔离验收夹具。已明确授权的人工维护不走此收尾表单。
+
+## 项目级 MCP 安装
+
+从目标项目根调用 `/psm --install-mcp`（Claude Code）、`$psm --install-mcp`（Codex）或 `/skill:psm --install-mcp`（Pi），选择客户端，查看预览后确认。显式 `--setup` 成功验证记忆库后（含已有库）也可选装；普通任务不询问。安装不会建库或改全局配置。
+
+不调用 Skill 时，可用同一个随包安装器。替换 `<skill-path>`、`<client>` 和 `<revision>`；第二条只在核对预览并同意后执行：
+
+```text
+node "<skill-path>/scripts/mcp-install.mjs" --client <client>
+node "<skill-path>/scripts/mcp-install.mjs" --client <client> --apply <revision>
+```
+
+`<client>` 为 `claude-code`、`codex` 或 `pi`。默认用当前目录作为项目根，也可显式传 `--project-root <path>`。已有相同配置不重写；同名冲突先检查现有条目，安装器不覆盖。生成的配置绑定本机安装路径与项目根，**不要原样提交给团队**；移动项目或 PSM 后需要重新接入。
+
+| 客户端 | 写到哪里 | 如何启动、验证和卸载 |
+| --- | --- | --- |
+| Claude Code | `.mcp.json` 的 `mcpServers.psm-local` | 从项目根启动 `claude`，按宿主提示审批，再用 `/mcp` 验证连接。可用 `claude mcp remove --scope project psm-local` 移除。 |
+| Pi | `.pi/mcp.json` 的 `mcpServers.psm-local` | 从项目根启动 `pi`，信任项目并审批该服务；用 `/mcp` 验证，已有会话用 `/reload`。移除用 `pi mcp remove psm-local -l`。Pi 1.10.0 不支持 MCP 表单，能读取，不自动收尾写入。 |
+| Codex | Windows `.codex/psm-mcp.ps1`；macOS/Linux `.codex/psm-mcp.sh` | 用 `& .\.codex\psm-mcp.ps1`（PowerShell）或 `sh .codex/psm-mcp.sh` 启动，再用 `/mcp` 验证。卸载只需移除对应启动脚本。Codex 0.117.0 普通启动不加载此配置；脚本只给本次进程传入 `--config`，不写 `~/.codex/config.toml`。 |
+
+三端都由客户端启动本地 stdio 子进程，无需手动启动 Node 服务或开放端口。连接后，用一条只读任务验证 `begin`，需要历史步骤时再验证 `read_wiki`。Codex、Pi 的安装配置为只读；Claude Code 收尾只在宿主提供可信 MCP 表单时可写，取消或没有表单均不写。
+
+**Codex 0.117.0 验收限制**：已确认启动脚本能加载配置，客户端能与适配器握手并请求工具清单；本机 `app-server` 的状态接口仍返回空工具表，未验收实际工具调用。如果 `/mcp` 同样不显示工具，请走 PSM 的 CLI 只读路径，不要改用户级配置来绕过。
+
+### 手动配置
+
+手动接入前，请先用宿主的 MCP 列表检查是否已有 `psm-local`。Codex 的启动参数只在进程内覆盖同名配置，不修改原文件；若已有同名用户条目，请先核对再选用项目启动入口。
+
+- **Claude Code**：在项目根执行 `claude mcp add --scope project --transport stdio psm-local -- node "<skill-path>/scripts/claude-host.mjs" "<project-root>"`，或将上一节 JSON 的 `psm-local` 条目合并到项目根 `.mcp.json`。只试一次则用 `claude --mcp-config <配置文件>`。
+- **Pi**：在项目根执行 `pi mcp add psm-local -l --exposure direct -- node "<skill-path>/scripts/claude-host.mjs" "<project-root>" --read-only`。先检查同名条目；Pi 的原生命令可替换现有条目。
+- **Codex**：在项目根执行 `codex --config 'mcp_servers.psm-local={command="node",args=["<skill-path>/scripts/claude-host.mjs","<project-root>","--read-only"]}'`。这里的内联值是 TOML；Windows 路径示例用 `/`。不使用 `codex mcp add`，它会修改用户配置。
 
 ## 升级说明
 

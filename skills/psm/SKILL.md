@@ -1,6 +1,6 @@
 ---
 name: psm
-argument-hint: "[--setup] [-g] [-r] [-t] [-l] [--no-load <body>] [--no-save <body>] [--no-rate <body>] [--no-load-session] [--no-save-session] [--no-rate-session] [body]"
+argument-hint: "[--setup] [--install-mcp] [-g] [-r] [-t] [-l] [--no-load <body>] [--no-save <body>] [--no-rate <body>] [--no-load-session] [--no-save-session] [--no-rate-session] [body]"
 description: 维护项目级、可自进化的结论记忆，并独立提供固定根 Wiki（所选库目录下的 `wiki/`）的按需阅读；用于非简单仓库调查、诊断、实现、验证、维护或确定长期项目决策；开始时加载相关记忆，结束时用 CLI 保存已验证、可复用的事实、约束、决策和避坑。用户要求盘点经验时进入逐问 Grilling，要求整理或清理时进入 Trim。
 ---
 
@@ -30,17 +30,24 @@ description: 维护项目级、可自进化的结论记忆，并独立提供固�
 | `/psm` 或只有空白 | 精炼介绍能力、参数和用法；可只读检查，缺库提示 `/psm --setup`。不召回、不启动任务。 |
 | 正文（含项目规则触发的非简单任务） | 把正文作为任务执行，按需使用项目经验；正文里的开关样词不参与解析。 |
 | `--setup` | 仅显式接入；带正文或其他开关时整次拒绝，提示分开调用。 |
+| `--install-mcp` | 独立的项目级 MCP 安装路由，无正文，不做任务召回；按下方项目级接入流程操作。 |
 | `-g` / `--grilling`、`-r` / `--rate`、`-t` / `--trim`、`-l` / `--load` | 盘点、评分、清理、显式读取。只允许盘点与评分组合，顺序不限；均不带正文。 |
 | `--no-load`、`--no-save`、`--no-rate` | 可叠加，必须接任务正文；只关闭本次对应自动行为。`--no-load` 跳过启动时库探测、缺库提示和自动 Wiki 召回，不跳过项目必读规则；收尾需要库时再查。 |
 | `--no-load-session`、`--no-save-session`、`--no-rate-session` | 同类可叠加，单独设置，不带正文，持续至会话结束；两种作用期不混用。 |
 | `-a` / `--stage-candidate`、`-c` / `--cache-write` | 暂存入口已停用，含旧组合；整次报停，不转换成任务或写入。 |
 | 未知开关、非法组合或缺正文 | 提示纠错或用法，整次不执行。 |
 
+## 项目级 MCP 接入
+
+- 显式 `--install-mcp` 直接进入接入；显式 `--setup` 完成且 `library-status` 确认为 `valid`（含复用已有库）后，单独询问是否接入；当前客户端已配置或用户跳过则停止。普通任务不询问。
+- 按 [MCP 安装说明](README.md#项目级-mcp-安装) 选择客户端并运行随包安装器，先预览再用宿主交互工具确认。只展示目标文件、拟增加的 `psm-local` 条目和启动方式，不回显其他配置内容。已有相同配置不写；同名冲突停止并提示人工处理。
+- 用户确认后才应用原预览，报告写入结果和验证方法。安装只写目标项目的宿主配置或启动脚本，不改全局配置、项目规则或记忆库。宿主连接和收尾授权是独立验收项。
+
 ## 开始任务
 
-Claude Code 已加载 `psm-local` MCP 时，任务入口调用 `begin`：`invocation` 传入原始参数，项目规则触发另标 `implicit: true`；需要步骤或评估重大变更时分别传 `wikiNeed: "procedure"` 或 `"major-change"`。以返回的 `route` 分流，任务使用 `payload`，不要重复读取短记忆。需要 Wiki 时用 `read_wiki`：先读召回直达链接（重大变更也读索引），或不传链接读固定索引，再只读与问题相关的索引链接。展示返回的 `recallUsage.warning`；如工具不可用，按下方只读任务路径继续。
+宿主已加载 `psm-local` MCP 时，任务入口调用 `begin`：`invocation` 传入原始参数，项目规则触发另标 `implicit: true`；需要步骤或评估重大变更时分别传 `wikiNeed: "procedure"` 或 `"major-change"`。以返回的 `route` 分流，任务使用 `payload`，不要重复读取短记忆。需要 Wiki 时用 `read_wiki`：先读召回直达链接（重大变更也读索引），或不传链接读固定索引，再只读与问题相关的索引链接。展示返回的 `recallUsage.warning`；如工具不可用，按下方只读任务路径继续。
 
-收尾把已有依据的候选交给同一连接的 `finish`。工具会直接向用户展示由 `MemorySession.endTask()` 生成的条目，用户勾选后才写；模型只报告逐项结果。正文已写、索引未完成时，工具在当前调用内只复核并补写原先获准的索引一次；仍未完成则报告部分失败。没有此通道、失联或拒绝时不写、不重放，不以文字确认、Shell 或 CLI 写命令替代。接入和人工维护仍按各自流程。参数示例和安装见 [README](README.md)。
+收尾仅在 `begin` 返回 `confirmationAvailable: true` 时，把已有依据的候选交给同一连接的 `finish`。工具会直接展示由 `MemorySession.endTask()` 生成的条目，用户勾选后才写；按工具返回报告逐项结果。正文已写、索引未完成时，工具只在本轮复核并补写原先获准的索引一次；仍未完成则报告部分失败。没有确认通道、失联或拒绝时不写、不重放，不以文字确认、Shell 或 CLI 写命令替代。接入和人工维护仍按各自流程。参数示例和安装见 [README](README.md)。
 
 1. 先分流：本 skill 经 `/psm`（或项目规则隐式触发）进入时，按[入口分流](#入口分流)先解析开关前缀并校验组合，再决定动作——帮助、拒绝与纯会话级设置不做库探测、不做召回；确认是任务路径后继续下列步骤。
 2. 再问库状态：`node <skill-path>/runtime-dist/psm-cli.js library-status`。这是只读命令，不创建也不修改任何文件。任务带 `--no-load`（或会话级 `--no-load-session` 生效）时跳过本步与下一步的自动读取；收尾需要库时再查。
