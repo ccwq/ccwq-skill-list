@@ -852,10 +852,8 @@ min_freshness: ${config.min_freshness}
   }
 
   // --- recall（任务召回，只读；CLI 版 MemorySession.beginTask 投影）---------
-  // 契约（references/cli-contract.md）：`recall [flags] -- <query>` 纯 JSON 输出；
-  // candidates 至多 3 个 Wiki 候选（label+link，无正文）；读页是同命令第二次
-  // 调用（--wiki-page <link>），每次重跑同一 selection 并校验成员资格；无写、
-  // 无子进程递归（selection 由注入的同源函数完成，不 spawn CLI）。
+  // 裸命令和 --json 保留旧检索与 JSON；--lean 与 --list 是显式入口。
+  // 定向读页每次按所选模式重算候选，不复用旧的读取资格。
   const RECALL_WIKI_NEEDS = new Set(['short', 'procedure', 'major-change']);
   const RECALL_WIKI_PAGES = 3;
   const RECALL_PAGE_MAX_BYTES = 64 * 1024;
@@ -868,7 +866,7 @@ min_freshness: ${config.min_freshness}
    */
   function parseRecallArgs() {
     const sentinel = args.indexOf('--');
-    if (sentinel < 0) throw Error('recall 需要 `--` 哨兵与任务正文：recall [--wiki-need …] [--no-load] -- <正文>');
+    if (sentinel < 0) throw Error('recall 需要 `--` 哨兵与任务正文：recall [--json | --lean | --list] [--wiki-need …] [--no-load] -- <正文>');
     // 选项解析用 args 剥去命令名（'recall'）后的前缀；正文用 raw 哨兵后
     // 原样拼接，保证 flag 样正文不经任何二次解析。
     const flags = args.slice(1, sentinel);
@@ -882,16 +880,18 @@ min_freshness: ${config.min_freshness}
         const value = flags[++i];
         if (!value || value.startsWith('--')) throw Error(`${flag} 需要取值`);
         values.set(flag, value);
-      } else if (['--no-load', '--json', '--list'].includes(flag)) values.set(flag, true);
+      } else if (['--no-load', '--json', '--lean', '--list'].includes(flag)) values.set(flag, true);
       else throw Error(`未知 recall 选项: ${flag}`);
     }
     const wikiNeed = values.get('--wiki-need') ?? 'short';
     if (!RECALL_WIKI_NEEDS.has(wikiNeed)) throw Error('--wiki-need 只能是 short、procedure 或 major-change');
     const wikiPage = values.get('--wiki-page') ?? null;
     const list = values.has('--list');
-    const detailed = values.has('--json');
-    if (list && (detailed || wikiPage !== null)) throw Error('--list 不与 --json 或 --wiki-page 组合');
-    return { wikiNeed, wikiPage, noLoad: values.has('--no-load'), list, detailed, query: body };
+    const lean = values.has('--lean');
+    const explicitJson = values.has('--json');
+    if (list && (explicitJson || lean || wikiPage !== null)) throw Error('--list 不与 --json、--lean 或 --wiki-page 组合');
+    if (lean && explicitJson) throw Error('--lean 不与 --json 组合');
+    return { wikiNeed, wikiPage, noLoad: values.has('--no-load'), list, lean, query: body };
   }
 
   /** 只读有界读页（64 KiB；超限/读不完整返回 null，不截断交付）。 */
@@ -956,7 +956,7 @@ min_freshness: ${config.min_freshness}
    * 全部如实报告，不猜、不建库、不修复。零命中回退条件与 claude-host 旧
    * wikiFallbackAvailable 同语义。
    */
-  function runRecallSelection(query, wikiNeed, noLoad, { detailed = true, locate = false } = {}) {
+  function runRecallSelection(query, wikiNeed, noLoad, { list, lean }) {
     const p = paths();
     const memoryPath = path.join(p.base, 'memory.md');
     const base = {
@@ -964,7 +964,6 @@ min_freshness: ${config.min_freshness}
       selectionAudit: null,
       library: null,
       wiki: { need: wikiNeed, skipped: false, candidates: [], index: null, supersession: null },
-      records: [],
     };
     if (noLoad) {
       // --no-load：跳过库探测与召回（与 beginTask probeSkipped 同语义），无库状态声明。
@@ -996,6 +995,7 @@ min_freshness: ${config.min_freshness}
       // 配置损坏：fail-closed（与 resolvePolicy 失败路径同语义）；同样仅在
       // 显式 procedure / major-change 时给按需候选。
       policy.auto_load = false;
+      base.recallReadFailed = true;
       base.wiki = { need: wikiNeed, skipped: false, candidates: [], index: null, supersession: null, reason: '配置无效，停用短记忆召回' };
       const onDemand = wikiNeed !== 'short' ? onDemandWikiCandidates(query, p) : [];
       base.wiki.candidates = onDemand.map(({ label, link }) => ({ label, link }));
@@ -1006,10 +1006,9 @@ min_freshness: ${config.min_freshness}
     // 零命中回退与索引排名都不触发（「read-only requiring no-load/config-disabled
     // to suppress automatic Wiki」）。
     const loadEnabled = retrieval.auto_load !== false && policy.auto_load;
-    let records = [];
     let selection = { records: [], memoryContext: '', audit: null };
-    let lean = { records: [], candidates: [], status: loadEnabled ? 'read-failed' : 'skipped' };
-    let rawById;
+    let listed = { candidates: [], status: loadEnabled ? 'read-failed' : 'skipped' };
+    let listedRecords = [];
     if (loadEnabled) {
       try {
         const model = parseStore(fs.readFileSync(memoryPath, 'utf8'));
@@ -1025,32 +1024,26 @@ min_freshness: ${config.min_freshness}
           max_records: retrieval.max_records, min_confidence: retrieval.min_confidence,
           min_utility: retrieval.min_utility, min_freshness: retrieval.min_freshness,
         };
-        if (detailed) {
-          selection = selectMemoryContext(tagged, options, query);
-          records = selection.records;
+        if (list) {
+          listed = selectLeanMemoryContext(tagged, options, query);
+          const byId = new Map(tagged.map((record) => [record.id, record]));
+          listedRecords = listed.candidates.map(({ id }) => byId.get(id)).filter(Boolean);
         } else {
-          lean = selectLeanMemoryContext(tagged, options, query);
-          if (locate || wikiNeed !== 'short') rawById = new Map(tagged.map((record) => [record.id, record]));
+          selection = selectMemoryContext(tagged, options, query);
         }
       } catch {
-        // 读库/校验失败：停用短记忆，如实空交付（与 beginTask 的 fail-closed 一致）。
-        records = [];
-        selection = { records: [], memoryContext: '', audit: null };
+        // 读库/校验失败：停用短记忆，不回退为全库读取。
       }
     }
-    if (!detailed) {
-      base.lean = lean;
-      if (['skipped', 'read-failed'].includes(lean.status) || (!locate && wikiNeed === 'short')) {
-        return { payload: base, candidates: [] };
-      }
-      const ranked = lean.candidates.map(({ id }) => rawById.get(id)).filter(Boolean);
-      // 定位不展开其他页；只在明确要求重大变更线索时有界地核对取代关系。
-      const readPage = locate ? () => null : readBoundedWikiPage;
-      const wiki = buildWikiRecall({ memoryPath, records: ranked, projectRoot: p.root, need: wikiNeed, readPage });
+    if (list) {
+      base.listed = listed;
+      if (['skipped', 'read-failed'].includes(listed.status)) return { payload: base, candidates: [] };
+      // 简表只定位，不展开候选页来提取取代关系。
+      const wiki = buildWikiRecall({ memoryPath, records: listedRecords, projectRoot: p.root, need: wikiNeed, readPage: () => null });
       const candidates = needCandidates(wiki, p);
-      if (locate && wikiNeed === 'short') {
+      if (wikiNeed === 'short') {
         const seen = new Set();
-        for (const record of ranked) {
+        for (const record of listedRecords) {
           const link = extractWikiLink(record.content);
           const resolved = link && resolveWikiLink(memoryPath, link.link, { projectRoot: p.root });
           if (!resolved?.followable || seen.has(resolved.realTarget)) continue;
@@ -1066,17 +1059,19 @@ min_freshness: ${config.min_freshness}
       base.wiki = wiki;
       return { payload: base, candidates };
     }
+    const { records, audit } = selection;
     base.memoryContext = selection.memoryContext;
-    base.selectionAudit = selection.audit;
-    base.records = records;
+    base.selectionAudit = audit;
+    // 文本与 JSON 使用相同候选。文本模式有界读取重大变更的取代线索。
     base.wiki.psmUsed = true;
-    // Wiki 线索：复用 buildWikiRecall（need 语义、断链回退、取代记录全套保留）。
-    const wiki = buildWikiRecall({ memoryPath, records, projectRoot: p.root, need: wikiNeed });
+    const wiki = buildWikiRecall({ memoryPath, records, projectRoot: p.root, need: wikiNeed,
+      readPage: lean ? readBoundedWikiPage : undefined });
     wiki.onDemand = true;
     // 零命中回退：有效库 + relevant 召回 + 零相关记录（质量门槛拦截不算）；
     // 自动 Wiki 被禁（--no-load / auto_load=false / 读取失败）时不触发。
-    const audit = selection.audit;
     const readFailed = loadEnabled && !audit;
+    base.recallSkipped = !loadEnabled || audit?.mode === 'off';
+    base.recallReadFailed = readFailed;
     const zeroHit = loadEnabled && !readFailed && wikiNeed === 'short'
       && audit && audit.mode === 'relevant' && audit.eligible_count === 0
       && Object.keys(audit.excluded || {}).every((reason) => ['low-relevance', 'status-review', 'status-disabled'].includes(reason));
@@ -1132,19 +1127,16 @@ min_freshness: ${config.min_freshness}
     return rankRecallWikiIndex(query, index, content, p.root);
   }
 
-  /**
-   * recall 命令主体：第一次调用出候选；`--wiki-page <link>` 是同命令的读页
-   * 调用——重跑同一 selection（同 query/need/config）校验成员资格后交付正文。
-   */
   function recallStatus(payload) {
-    if (payload.wiki.skipped) return '已跳过项目记忆召回。';
+    if (payload.wiki.skipped || payload.recallSkipped || payload.listed?.status === 'skipped') return '已跳过项目记忆召回。';
     if (payload.library?.state === 'missing') return '缺少项目记忆库；需要时可显式接入。';
-    if (payload.library?.state !== 'valid' || !payload.lean || payload.lean.status === 'read-failed') {
+    if (payload.library?.state !== 'valid' || payload.recallReadFailed || payload.listed?.status === 'read-failed') {
       const point = payload.library?.failure_point;
       return `项目记忆读取失败${point ? `（${point}）` : ''}。`;
     }
-    return ({ skipped: '已跳过项目记忆召回。', conflict: '相关记忆结论冲突；需要定向详查。',
-      weak: '只有弱命中；未交付项目记忆正文。', 'no-hit': '没有相关项目记忆。' })[payload.lean.status];
+    if (payload.memoryContext) return null;
+    if (payload.selectionAudit?.eligible_count > 0) return '有相关候选，但未在当前召回预算内选入正文。';
+    return '没有相关项目记忆。';
   }
 
   function wikiClue({ link, label }) {
@@ -1152,44 +1144,39 @@ min_freshness: ${config.min_freshness}
     return `Wiki ${link} ${chars.length > 60 ? `${chars.slice(0, 59).join('')}…` : chars.join('')}`;
   }
 
-  function recallText(payload, candidates, { list, wikiNeed }) {
+  function recallText(payload, candidates, { list }) {
     const status = recallStatus(payload);
     if (list) {
       const wiki = candidates.slice(0, 5).map(wikiClue);
-      const memory = (payload.lean?.candidates || []).slice(0, 5 - wiki.length)
+      const memory = (payload.listed?.candidates || []).slice(0, 5 - wiki.length)
         .map(({ id, excerpt }) => `[${id}] ${excerpt.replace(/\s+/gu, ' ')}`);
       return console.log([...memory, ...wiki].join('\n') || status || '没有可用候选。');
     }
-    const lines = (payload.lean?.records || []).map(({ id, type_label, positive, negative, content }) =>
-      `[${id}][${type_label}][+${positive}/-${negative}] ${content}`);
-    if (status) lines.push(status);
-    if (wikiNeed !== 'short') {
-      lines.push(...candidates.map(wikiClue));
-      if (payload.wiki.index?.length) lines.push('Wiki 索引：wiki/index.md。');
-      if (payload.wiki.supersession) {
-        const { label, target } = payload.wiki.supersession;
-        lines.push(`Wiki 取代线索：${wikiClue({ link: target, label })}。须核对适用环境与取代关系。`);
-      }
+    // 直接投影兼容正文，不再筛选或重复渲染 Wiki judgments。
+    const lines = [payload.memoryContext || status];
+    for (const { link, label } of candidates) lines.push(`Wiki ${link} — ${label.replace(/\s+/gu, ' ')}`);
+    if (payload.wiki.index?.length) lines.push('Wiki 索引：wiki/index.md。');
+    if (payload.wiki.supersession) {
+      const { label, target } = payload.wiki.supersession;
+      lines.push(`Wiki 取代线索：${target} — ${label}。须核对适用环境与取代关系。`);
     }
+    if (payload.wiki.reason && !payload.recallReadFailed) lines.push(`Wiki：${payload.wiki.reason}`);
     return console.log(lines.join('\n'));
   }
 
   function recallCommand() {
-    const { wikiNeed, wikiPage, noLoad, list, detailed, query } = parseRecallArgs();
-    lastQuery = query;
-    // 待迁移是硬停：旧目录里的记忆既不能读也不能当线索用。--no-load 之外一律
-    // 直接失败并给出迁移指引，不降级成「未使用项目记忆」——那会让用户以为
-    // 记忆丢了，进而可能重新 init 出一份空库。
-    if (!noLoad) {
-      const pending = libraryState();
-      if (pending.state === 'unmigrated') throw libraryGateError(pending, '拒绝召回');
+    // 保留旧版迁移门禁的优先级；停读时只检查目录，不打开活动库文件。
+    if (paths().dataRootDiagnostics.some(({ severity }) => severity === 'unmigrated')) {
+      throw libraryGateError(libraryState(), '拒绝执行');
     }
+    const { wikiNeed, wikiPage, noLoad, list, lean, query } = parseRecallArgs();
+    lastQuery = query;
     // 读页前先钉住库根身份：selection 与正文读取之间库目录被换掉（junction 换指、
     // 同名替换）时按冲突拒绝，不用旧 realTarget 读新现场。
     const expectedRoot = noLoad ? null : opt('--expect-data-root') ?? (deps.dataRootIdentity ? deps.dataRootIdentity(paths().root) : null);
-    const { payload, candidates } = runRecallSelection(query, wikiNeed, noLoad, { detailed, locate: list || wikiPage !== null });
+    const { payload, candidates } = runRecallSelection(query, wikiNeed, noLoad, { list, lean });
     if (wikiPage === null) {
-      if (!detailed) return recallText(payload, candidates, { list, wikiNeed });
+      if (lean || list) return recallText(payload, candidates, { list });
       return json({
         status: 'ok',
         command: 'recall',
@@ -1218,7 +1205,7 @@ min_freshness: ${config.min_freshness}
     if (content === null) {
       throw Error(`PSM_ERROR: 候选 ${wikiPage} 超过 64 KiB 读取上限或读取不完整，拒绝截断交付（超限）`);
     }
-    if (!detailed) return console.log(`${content}${content.endsWith('\n') ? '' : '\n'}（历史记录，仅供核对；不构成执行授权。）`);
+    if (lean) return console.log(`${content}${content.endsWith('\n') ? '' : '\n'}（历史记录，仅供核对；不构成执行授权。）`);
     return json({ status: 'read', command: 'recall', query, wikiNeed, path: wikiPage, content, executionAuthorized: false });
   }
 

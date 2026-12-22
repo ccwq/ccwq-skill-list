@@ -17,13 +17,14 @@ psm --view-memory
 
 也可在 npm 项目中安装依赖（`npm install @ccwq/psm`），再用 `npx psm --view-memory`。在目标项目根运行，或用 `--project-root <目录>` 明确指定。命令与参数见[仓库参数速查](https://github.com/ccwq/ccwq-skill-list#psm)。旧项目级 MCP 不会自动移除，见[旧配置清理](https://github.com/ccwq/ccwq-skill-list/blob/master/skills/psm/README.md#清理旧-mcp-配置)。
 
-## 5.0.0 迁移说明
+## 5.0.2 召回输出
 
-`@ccwq/psm` 5.0.0 起，裸 `recall` 默认输出**精简纯文本**，不再输出 JSON 包装。既有脚本与集成须在 `--` 前显式加 `--json` 保留旧 JSON 契约；需要精简首轮时直接消费默认纯文本，不要把详细 JSON 送入模型再自行过滤。需要候选定位用 `--list`（与 `--json`、`--wiki-page` 互斥），需要 Wiki 正文用同一查询与模式加 `--wiki-page <link>`。
+裸 `recall` 与 `--json` 等价，既有 JSON 调用方无需改命令。`--lean` 输出同一检索选中的正文和必要 Wiki 线索，不重复正文、不附审计；可与 `--wiki-page <link>` 同用。`--list` 只用于定位，与其他输出模式和 `--wiki-page` 互斥。`--lean` 尚未通过真实宿主验收，宿主不默认使用。
 
 ```sh
-psm recall -- "zgo的证书怎么续签"        # 5.0.0 默认：精简纯文本
-psm recall --json -- "zgo的证书怎么续签"   # 旧 JSON 契约
+psm recall -- "zgo的证书怎么续签"        # 默认：旧 JSON 契约（等价 --json）
+psm recall --json -- "zgo的证书怎么续签"   # 旧 JSON 契约（显式写法）
+psm recall --lean -- "zgo的证书怎么续签"   # 精简纯文本
 psm recall --list -- "zgo的证书怎么续签"   # 候选简表
 ```
 

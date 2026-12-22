@@ -28,8 +28,7 @@ const memory = (root) => dataMemory(root);
 const config = (root) => dataConfig(root);
 
 const run = (root, ...argv) => execFileSync(process.execPath, [cli, '--project-root', root, ...argv], { encoding: 'utf8', env: { ...process.env, PSM_QUIET: '1' } });
-// 旧 JSON 契约（工单 07 迁移）：默认输出已改为纯文本，旧 JSON 范围与形态
-// 统一迁移到显式 `--json` 档；助手在命令名后注入 `--json`（选项须在 `--` 前）。
+// 这里覆盖显式 JSON 契约；裸命令与它的等价性由 cli-lean-recall.test.mjs 验证。
 const json = (root, command, ...argv) => JSON.parse(run(root, command, '--json', ...argv));
 const fail = (root, ...argv) => {
   const result = spawnSync(process.execPath, [cli, '--project-root', root, ...argv], { encoding: 'utf8', env: { ...process.env, PSM_QUIET: '1' } });

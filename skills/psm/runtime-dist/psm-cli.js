@@ -4216,10 +4216,8 @@ min_freshness: ${config.min_freshness}
   }
 
   // --- recall（任务召回，只读；CLI 版 MemorySession.beginTask 投影）---------
-  // 契约（references/cli-contract.md）：`recall [flags] -- <query>` 纯 JSON 输出；
-  // candidates 至多 3 个 Wiki 候选（label+link，无正文）；读页是同命令第二次
-  // 调用（--wiki-page <link>），每次重跑同一 selection 并校验成员资格；无写、
-  // 无子进程递归（selection 由注入的同源函数完成，不 spawn CLI）。
+  // 裸命令和 --json 保留旧检索与 JSON；--lean 与 --list 是显式入口。
+  // 定向读页每次按所选模式重算候选，不复用旧的读取资格。
   const RECALL_WIKI_NEEDS = new Set(['short', 'procedure', 'major-change']);
   const RECALL_WIKI_PAGES = 3;
   const RECALL_PAGE_MAX_BYTES = 64 * 1024;
@@ -4232,7 +4230,7 @@ min_freshness: ${config.min_freshness}
    */
   function parseRecallArgs() {
     const sentinel = args.indexOf('--');
-    if (sentinel < 0) throw Error('recall 需要 `--` 哨兵与任务正文：recall [--wiki-need …] [--no-load] -- <正文>');
+    if (sentinel < 0) throw Error('recall 需要 `--` 哨兵与任务正文：recall [--json | --lean | --list] [--wiki-need …] [--no-load] -- <正文>');
     // 选项解析用 args 剥去命令名（'recall'）后的前缀；正文用 raw 哨兵后
     // 原样拼接，保证 flag 样正文不经任何二次解析。
     const flags = args.slice(1, sentinel);
@@ -4246,16 +4244,18 @@ min_freshness: ${config.min_freshness}
         const value = flags[++i];
         if (!value || value.startsWith('--')) throw Error(`${flag} 需要取值`);
         values.set(flag, value);
-      } else if (['--no-load', '--json', '--list'].includes(flag)) values.set(flag, true);
+      } else if (['--no-load', '--json', '--lean', '--list'].includes(flag)) values.set(flag, true);
       else throw Error(`未知 recall 选项: ${flag}`);
     }
     const wikiNeed = values.get('--wiki-need') ?? 'short';
     if (!RECALL_WIKI_NEEDS.has(wikiNeed)) throw Error('--wiki-need 只能是 short、procedure 或 major-change');
     const wikiPage = values.get('--wiki-page') ?? null;
     const list = values.has('--list');
-    const detailed = values.has('--json');
-    if (list && (detailed || wikiPage !== null)) throw Error('--list 不与 --json 或 --wiki-page 组合');
-    return { wikiNeed, wikiPage, noLoad: values.has('--no-load'), list, detailed, query: body };
+    const lean = values.has('--lean');
+    const explicitJson = values.has('--json');
+    if (list && (explicitJson || lean || wikiPage !== null)) throw Error('--list 不与 --json、--lean 或 --wiki-page 组合');
+    if (lean && explicitJson) throw Error('--lean 不与 --json 组合');
+    return { wikiNeed, wikiPage, noLoad: values.has('--no-load'), list, lean, query: body };
   }
 
   /** 只读有界读页（64 KiB；超限/读不完整返回 null，不截断交付）。 */
@@ -4320,7 +4320,7 @@ min_freshness: ${config.min_freshness}
    * 全部如实报告，不猜、不建库、不修复。零命中回退条件与 claude-host 旧
    * wikiFallbackAvailable 同语义。
    */
-  function runRecallSelection(query, wikiNeed, noLoad, { detailed = true, locate = false } = {}) {
+  function runRecallSelection(query, wikiNeed, noLoad, { list, lean }) {
     const p = paths();
     const memoryPath = path.join(p.base, 'memory.md');
     const base = {
@@ -4328,7 +4328,6 @@ min_freshness: ${config.min_freshness}
       selectionAudit: null,
       library: null,
       wiki: { need: wikiNeed, skipped: false, candidates: [], index: null, supersession: null },
-      records: [],
     };
     if (noLoad) {
       // --no-load：跳过库探测与召回（与 beginTask probeSkipped 同语义），无库状态声明。
@@ -4360,6 +4359,7 @@ min_freshness: ${config.min_freshness}
       // 配置损坏：fail-closed（与 resolvePolicy 失败路径同语义）；同样仅在
       // 显式 procedure / major-change 时给按需候选。
       policy.auto_load = false;
+      base.recallReadFailed = true;
       base.wiki = { need: wikiNeed, skipped: false, candidates: [], index: null, supersession: null, reason: '配置无效，停用短记忆召回' };
       const onDemand = wikiNeed !== 'short' ? onDemandWikiCandidates(query, p) : [];
       base.wiki.candidates = onDemand.map(({ label, link }) => ({ label, link }));
@@ -4370,10 +4370,9 @@ min_freshness: ${config.min_freshness}
     // 零命中回退与索引排名都不触发（「read-only requiring no-load/config-disabled
     // to suppress automatic Wiki」）。
     const loadEnabled = retrieval.auto_load !== false && policy.auto_load;
-    let records = [];
     let selection = { records: [], memoryContext: '', audit: null };
-    let lean = { records: [], candidates: [], status: loadEnabled ? 'read-failed' : 'skipped' };
-    let rawById;
+    let listed = { candidates: [], status: loadEnabled ? 'read-failed' : 'skipped' };
+    let listedRecords = [];
     if (loadEnabled) {
       try {
         const model = parseStore(fs.readFileSync(memoryPath, 'utf8'));
@@ -4389,32 +4388,26 @@ min_freshness: ${config.min_freshness}
           max_records: retrieval.max_records, min_confidence: retrieval.min_confidence,
           min_utility: retrieval.min_utility, min_freshness: retrieval.min_freshness,
         };
-        if (detailed) {
-          selection = selectMemoryContext(tagged, options, query);
-          records = selection.records;
+        if (list) {
+          listed = selectLeanMemoryContext(tagged, options, query);
+          const byId = new Map(tagged.map((record) => [record.id, record]));
+          listedRecords = listed.candidates.map(({ id }) => byId.get(id)).filter(Boolean);
         } else {
-          lean = selectLeanMemoryContext(tagged, options, query);
-          if (locate || wikiNeed !== 'short') rawById = new Map(tagged.map((record) => [record.id, record]));
+          selection = selectMemoryContext(tagged, options, query);
         }
       } catch {
-        // 读库/校验失败：停用短记忆，如实空交付（与 beginTask 的 fail-closed 一致）。
-        records = [];
-        selection = { records: [], memoryContext: '', audit: null };
+        // 读库/校验失败：停用短记忆，不回退为全库读取。
       }
     }
-    if (!detailed) {
-      base.lean = lean;
-      if (['skipped', 'read-failed'].includes(lean.status) || (!locate && wikiNeed === 'short')) {
-        return { payload: base, candidates: [] };
-      }
-      const ranked = lean.candidates.map(({ id }) => rawById.get(id)).filter(Boolean);
-      // 定位不展开其他页；只在明确要求重大变更线索时有界地核对取代关系。
-      const readPage = locate ? () => null : readBoundedWikiPage;
-      const wiki = buildWikiRecall({ memoryPath, records: ranked, projectRoot: p.root, need: wikiNeed, readPage });
+    if (list) {
+      base.listed = listed;
+      if (['skipped', 'read-failed'].includes(listed.status)) return { payload: base, candidates: [] };
+      // 简表只定位，不展开候选页来提取取代关系。
+      const wiki = buildWikiRecall({ memoryPath, records: listedRecords, projectRoot: p.root, need: wikiNeed, readPage: () => null });
       const candidates = needCandidates(wiki, p);
-      if (locate && wikiNeed === 'short') {
+      if (wikiNeed === 'short') {
         const seen = new Set();
-        for (const record of ranked) {
+        for (const record of listedRecords) {
           const link = extractWikiLink(record.content);
           const resolved = link && resolveWikiLink(memoryPath, link.link, { projectRoot: p.root });
           if (!resolved?.followable || seen.has(resolved.realTarget)) continue;
@@ -4430,17 +4423,19 @@ min_freshness: ${config.min_freshness}
       base.wiki = wiki;
       return { payload: base, candidates };
     }
+    const { records, audit } = selection;
     base.memoryContext = selection.memoryContext;
-    base.selectionAudit = selection.audit;
-    base.records = records;
+    base.selectionAudit = audit;
+    // 文本与 JSON 使用相同候选。文本模式有界读取重大变更的取代线索。
     base.wiki.psmUsed = true;
-    // Wiki 线索：复用 buildWikiRecall（need 语义、断链回退、取代记录全套保留）。
-    const wiki = buildWikiRecall({ memoryPath, records, projectRoot: p.root, need: wikiNeed });
+    const wiki = buildWikiRecall({ memoryPath, records, projectRoot: p.root, need: wikiNeed,
+      readPage: lean ? readBoundedWikiPage : undefined });
     wiki.onDemand = true;
     // 零命中回退：有效库 + relevant 召回 + 零相关记录（质量门槛拦截不算）；
     // 自动 Wiki 被禁（--no-load / auto_load=false / 读取失败）时不触发。
-    const audit = selection.audit;
     const readFailed = loadEnabled && !audit;
+    base.recallSkipped = !loadEnabled || audit?.mode === 'off';
+    base.recallReadFailed = readFailed;
     const zeroHit = loadEnabled && !readFailed && wikiNeed === 'short'
       && audit && audit.mode === 'relevant' && audit.eligible_count === 0
       && Object.keys(audit.excluded || {}).every((reason) => ['low-relevance', 'status-review', 'status-disabled'].includes(reason));
@@ -4496,19 +4491,16 @@ min_freshness: ${config.min_freshness}
     return rankRecallWikiIndex(query, index, content, p.root);
   }
 
-  /**
-   * recall 命令主体：第一次调用出候选；`--wiki-page <link>` 是同命令的读页
-   * 调用——重跑同一 selection（同 query/need/config）校验成员资格后交付正文。
-   */
   function recallStatus(payload) {
-    if (payload.wiki.skipped) return '已跳过项目记忆召回。';
+    if (payload.wiki.skipped || payload.recallSkipped || payload.listed?.status === 'skipped') return '已跳过项目记忆召回。';
     if (payload.library?.state === 'missing') return '缺少项目记忆库；需要时可显式接入。';
-    if (payload.library?.state !== 'valid' || !payload.lean || payload.lean.status === 'read-failed') {
+    if (payload.library?.state !== 'valid' || payload.recallReadFailed || payload.listed?.status === 'read-failed') {
       const point = payload.library?.failure_point;
       return `项目记忆读取失败${point ? `（${point}）` : ''}。`;
     }
-    return ({ skipped: '已跳过项目记忆召回。', conflict: '相关记忆结论冲突；需要定向详查。',
-      weak: '只有弱命中；未交付项目记忆正文。', 'no-hit': '没有相关项目记忆。' })[payload.lean.status];
+    if (payload.memoryContext) return null;
+    if (payload.selectionAudit?.eligible_count > 0) return '有相关候选，但未在当前召回预算内选入正文。';
+    return '没有相关项目记忆。';
   }
 
   function wikiClue({ link, label }) {
@@ -4516,44 +4508,39 @@ min_freshness: ${config.min_freshness}
     return `Wiki ${link} ${chars.length > 60 ? `${chars.slice(0, 59).join('')}…` : chars.join('')}`;
   }
 
-  function recallText(payload, candidates, { list, wikiNeed }) {
+  function recallText(payload, candidates, { list }) {
     const status = recallStatus(payload);
     if (list) {
       const wiki = candidates.slice(0, 5).map(wikiClue);
-      const memory = (payload.lean?.candidates || []).slice(0, 5 - wiki.length)
+      const memory = (payload.listed?.candidates || []).slice(0, 5 - wiki.length)
         .map(({ id, excerpt }) => `[${id}] ${excerpt.replace(/\s+/gu, ' ')}`);
       return console.log([...memory, ...wiki].join('\n') || status || '没有可用候选。');
     }
-    const lines = (payload.lean?.records || []).map(({ id, type_label, positive, negative, content }) =>
-      `[${id}][${type_label}][+${positive}/-${negative}] ${content}`);
-    if (status) lines.push(status);
-    if (wikiNeed !== 'short') {
-      lines.push(...candidates.map(wikiClue));
-      if (payload.wiki.index?.length) lines.push('Wiki 索引：wiki/index.md。');
-      if (payload.wiki.supersession) {
-        const { label, target } = payload.wiki.supersession;
-        lines.push(`Wiki 取代线索：${wikiClue({ link: target, label })}。须核对适用环境与取代关系。`);
-      }
+    // 直接投影兼容正文，不再筛选或重复渲染 Wiki judgments。
+    const lines = [payload.memoryContext || status];
+    for (const { link, label } of candidates) lines.push(`Wiki ${link} — ${label.replace(/\s+/gu, ' ')}`);
+    if (payload.wiki.index?.length) lines.push('Wiki 索引：wiki/index.md。');
+    if (payload.wiki.supersession) {
+      const { label, target } = payload.wiki.supersession;
+      lines.push(`Wiki 取代线索：${target} — ${label}。须核对适用环境与取代关系。`);
     }
+    if (payload.wiki.reason && !payload.recallReadFailed) lines.push(`Wiki：${payload.wiki.reason}`);
     return console.log(lines.join('\n'));
   }
 
   function recallCommand() {
-    const { wikiNeed, wikiPage, noLoad, list, detailed, query } = parseRecallArgs();
-    lastQuery = query;
-    // 待迁移是硬停：旧目录里的记忆既不能读也不能当线索用。--no-load 之外一律
-    // 直接失败并给出迁移指引，不降级成「未使用项目记忆」——那会让用户以为
-    // 记忆丢了，进而可能重新 init 出一份空库。
-    if (!noLoad) {
-      const pending = libraryState();
-      if (pending.state === 'unmigrated') throw libraryGateError(pending, '拒绝召回');
+    // 保留旧版迁移门禁的优先级；停读时只检查目录，不打开活动库文件。
+    if (paths().dataRootDiagnostics.some(({ severity }) => severity === 'unmigrated')) {
+      throw libraryGateError(libraryState(), '拒绝执行');
     }
+    const { wikiNeed, wikiPage, noLoad, list, lean, query } = parseRecallArgs();
+    lastQuery = query;
     // 读页前先钉住库根身份：selection 与正文读取之间库目录被换掉（junction 换指、
     // 同名替换）时按冲突拒绝，不用旧 realTarget 读新现场。
     const expectedRoot = noLoad ? null : opt('--expect-data-root') ?? (deps.dataRootIdentity ? deps.dataRootIdentity(paths().root) : null);
-    const { payload, candidates } = runRecallSelection(query, wikiNeed, noLoad, { detailed, locate: list || wikiPage !== null });
+    const { payload, candidates } = runRecallSelection(query, wikiNeed, noLoad, { list, lean });
     if (wikiPage === null) {
-      if (!detailed) return recallText(payload, candidates, { list, wikiNeed });
+      if (lean || list) return recallText(payload, candidates, { list });
       return json({
         status: 'ok',
         command: 'recall',
@@ -4582,7 +4569,7 @@ min_freshness: ${config.min_freshness}
     if (content === null) {
       throw Error(`PSM_ERROR: 候选 ${wikiPage} 超过 64 KiB 读取上限或读取不完整，拒绝截断交付（超限）`);
     }
-    if (!detailed) return console.log(`${content}${content.endsWith('\n') ? '' : '\n'}（历史记录，仅供核对；不构成执行授权。）`);
+    if (lean) return console.log(`${content}${content.endsWith('\n') ? '' : '\n'}（历史记录，仅供核对；不构成执行授权。）`);
     return json({ status: 'read', command: 'recall', query, wikiNeed, path: wikiPage, content, executionAuthorized: false });
   }
 
@@ -5297,7 +5284,7 @@ const core = coreFactory({});
 
 // 发行信息随产物内联：消费项目不需要额外的清单文件。
 const release = {
-  runtimeVersion: "5.0.0",
+  runtimeVersion: "5.0.2",
   knownRuntimeHashes: ["402db2f5f3cb5dd05188842991108c432ba80d01ba328972f91280497661ce36"],
   knownViewerHashes: ["0ecad1b05ee551947cb909bd37c2483857c639e0c464be298992755c3047816c","92926da30ab989988db85f33ec1d3a985989303fff664fe0097e8afe17b14ac4","6bbf63e788262f8815caa0665afb8ba089edf50986dccd49c58983e4fd228353","e73c089a2fe16d938ae977ab305b41a0d9713a00fbe6ba0c79fe3c3af3fe5485","bf9cfb7b9599cee24ed506ae47f69d955e6d7e3e45425db4dac3eb20ab2938b7","40589187a693e4d2a4328bc563887ebf51df6797e6ff09c1041fbd8f57cacadc","f11f86a6c3a7af76747adb53f75fb4dd84a1acc96dce01f51e6008f4a1f5bc37","79f9a7ab5fe8b7b56258b04a01542a3a91dcaa53ac3e14b6fdf985b6cb065ab8","16d6d8f05783d156fdbca5a38033bd3756aa61c581a1d96788de5a8cbeff08c2","4303683b6d96a35b8c4b76958a3eebf30d76166be63619c97c06f0824e7a0e16","7ad7d0dcdbfc01b7a82b24f7508a7ebb5ebb07ed9052eaae41c06061db9712f7","f95284a950a7cec1b35f1e847bf94ec88fff509f27805c41eda55ff6a59704c3","37394fac5db93becbb3b2b221dcfd260e794c971f372a2b31f4281e8a512207b","6152aa7efe83efe12cff86168e19652d144964767aa2305f3f44faf1b9fcff35","f785748a59931a0edf1b3b80050e0267c28ea92aab08432f83e08aa9ab218d27","92c487d98b8618395c489a3ed26a2236d59f7cea3893251efbb22601ceaa54ba","67ee78bf9f79f7c7fcf22051822e53201bac603d20ad360ae5d2334c43f7434f","9798a7b7c324fa2dde7b03d283075eae51590f9f3627e8b42652d8602b54947c","4baca30ab4532dc9da74480b1d6316055524a5a385af51904330d4e378a87902","88137cb4b053f329d3234b47c9f4ccc12717fd089995d06bdc292f37d9c4ef8f","9c6bec1f3d67bd7a699f77e92cab76e4fbdad648c9dca62b7d3eb91c381c92f9","286679e52510622dbf5e9a363f32b233145a3b0b3016de4cc5d75a255c9e6b4e","d193207e49ef04e700ebaa368f10d0cd2d076867c5a0b052c132e436730f05cc","436cc1c497ff8ec90c8139a0355d884fa27d53952a45885e16571d3048bd49d4","e9379af28d5aabb9061b263e6ff760fd109c1334a6305605202535d05757c267","2f293ef7748e3d0eecc743622181345f8a264c5ebc3792bda4db929d33ef1e87","c4f9467beb7dae37dff55a7f8eb70e2acb94019e6f8c2a1a6782b46caf8ff10e","4fcfc56f9ef032f12c59b6c198ac5add31de69372c77cdb1d2f20cd80c5a7658","cdc43635bbaa01149747f145a0debdf6f0d6e58c3031d07ce6efa8d868a1b7df","0201445aa16e4267179695d28e41467c99eeeb7b5e4ace4740c8c2f9848dcadf","9e2cf0e401e3cfd0c5b9ca445bb3af01d2db6465c7b1ce15380b97c9479a9780","c22d59bb6d3d6e9f5567368f2e0ae295b0ac94c80d477bec0daa90ba19e16537","11387c49bc22408c363ee8286957d9163d8947713fc8bdb6ca269ca06301ba5a"],
 };
