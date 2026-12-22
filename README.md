@@ -71,7 +71,7 @@ npx -y skills add https://github.com/ccwq/ccwq-skill-list --agent claude-code --
 | `git-history-cleaner` | 清理 Git 历史中的特定文件或目录 | [速查](#git-history-cleaner) · [SKILL](skills/git-history-cleaner/SKILL.md) |
 | `git-up` | Git 提交与 `.gitignore` 维护；默认按文件规划，`-r` 可限定范围并在同会话校验后提交原计划，`-d/--deep` 增强语义拆分，支持计划审查、合回主分支、委派与受控 push | [速查](#git-up) · [README](skills/git-up/README.md) |
 | `handoff-portable` | 把当前任务交接给普通聊天 AI，生成可粘贴的单个 Markdown 文件并做结构校验与语义体检 | [速查](#handoff-portable) · [SKILL](skills/handoff-portable/SKILL.md) |
-| `hud-cfg` | 导出与导入 claude-hud 状态栏配置：主配置、覆盖层与 statusLine 段打包成 zip，或从 zip 恢复并备份原文件 | [速查](#hud-cfg) · [SKILL](skills/hud-cfg/SKILL.md) |
+| `cc-hud-cfg` | 导出与导入 claude-hud 状态栏配置：主配置、覆盖层与 statusLine 段打包成 zip，或从 zip 恢复并备份原文件 | [速查](#cc-hud-cfg) · [SKILL](skills/cc-hud-cfg/SKILL.md) |
 | `lite-team` | 轻量多 Agent 协作，用协作板在不同 Agent / session 间手动交接 | [速查](#lite-team) · [README](skills/lite-team/README.md) |
 | `nano-prompt` | AI 图像提示词生成，输出分层 YAML 结构 | [速查](#nano-prompt) · [SKILL](skills/nano-prompt/SKILL.md) |
 | `network-debug` | 证据驱动定位 DNS、路由、TCP/UDP、HTTP/TLS、代理与 overlay 故障 | [速查](#network-debug) · [SKILL](skills/network-debug/SKILL.md) |
@@ -795,13 +795,13 @@ python <skill-dir>/scripts/portable.py check manifest.json
 
 ---
 
-### hud-cfg
+### cc-hud-cfg
 
 导出与导入 claude-hud 状态栏配置。把主配置、覆盖层与 `settings.json` 的 `statusLine` 段打包成 zip，或从 zip 恢复配置。
 
 ```text
-$hud-cfg 导出我的状态栏配置
-$hud-cfg 从 ./hud.zip 导入配置
+$cc-hud-cfg 导出我的状态栏配置
+$cc-hud-cfg 从 ./hud.zip 导入配置
 ```
 
 ```text
@@ -832,7 +832,7 @@ node <skill-dir>/scripts/hud_cfg.mjs inspect --zip <zip路径>
 
 </details>
 
-详情见 [SKILL.md](skills/hud-cfg/SKILL.md)。
+详情见 [SKILL.md](skills/cc-hud-cfg/SKILL.md)。
 
 ---
 
@@ -1028,7 +1028,7 @@ npx @ccwq/psm read
 
 普通任务不自动接入记忆库：项目还没有记忆库时，任务说明「未使用项目记忆」并给出接入方法（显式 `init`），本次任务独立继续，不猜测历史结论；库损坏时整库停读停写，只报告失败点。
 
-CLI 按任务正文排序，支持中文与技术标识符连写（如 `zgo-proxy-hy的证书怎么续签`）。裸 `recall` 与 `--json` 完全等价，输出旧版 JSON 契约：字段范围、检索选择、诊断与读页行为与旧版一致，含「短记忆零命中时从固定 Wiki 索引返回最多三个候选」的旧语义（详见 [零命中回退](skills/psm/references/wiki-recall.md#零命中回退)）。
+CLI 按任务正文排序，支持中文与技术标识符连写（如 `zgo-proxy-hy的证书怎么续签`）。裸 `recall` 默认输出正文纯文本（逐字复用 `memoryContext`，不做筛选）；需要完整结构化数据时显式加 `--json`。JSON 契约的字段范围、检索选择、诊断与读页行为与旧版一致，含「短记忆零命中时从固定 Wiki 索引返回最多三个候选」的旧语义（详见 [零命中回退](skills/psm/references/wiki-recall.md#零命中回退)）。
 
 - `--lean` 显式输出同一检索结果的纯文本：原文保留一次，省略 JSON 包装、审计和重复正文，保留必要状态与 Wiki 候选。可与 `--wiki-page` 同用。尚未通过真实宿主验收，宿主不默认启用。
 - `--list` 单独用于定位：输出候选简表，记忆与 Wiki 线索合计至多 5 条，每条至多 60 字符并标明省略；与 `--json`、`--lean`、`--wiki-page` 互斥。
@@ -1075,7 +1075,6 @@ node <skill-path>/runtime-dist/psm-cli.js library-status
 node <skill-path>/runtime-dist/psm-cli.js init
 node <skill-path>/runtime-dist/psm-cli.js recall -- "zgo的证书怎么续签"
 node <skill-path>/runtime-dist/psm-cli.js recall --json -- "zgo的证书怎么续签"
-node <skill-path>/runtime-dist/psm-cli.js recall --lean -- "zgo的证书怎么续签"
 node <skill-path>/runtime-dist/psm-cli.js recall --list -- "zgo的证书怎么续签"
 node <skill-path>/runtime-dist/psm-cli.js recall --wiki-need major-change -- "zgo 网关切流量"
 node <skill-path>/runtime-dist/psm-cli.js read --type pitfall
@@ -1102,7 +1101,7 @@ node <skill-path>/runtime-dist/psm-cli.js tags set 0001 --add component:api --re
 |------|------|--------|
 | `init` / `validate` / `diagnose` | 初始化、严格校验、输出库健康摘要 | 当前项目根目录 |
 | `library-status` | 只读输出库状态：缺库 / 待迁移 / 有效库 / 半初始化 / 核心损坏，含失败点与接入方法 | 缺库或空目录时只说明未使用项目记忆，不建库 |
-| `recall [--wiki-need <mode>] [--wiki-page <link>] [--json] [--lean] [--list] -- <query>` | 按任务召回；默认与 `--json` 同为旧 JSON 契约，`--lean` 出精简纯文本，`--list` 出候选简表；需要正文时以相同查询和模式读取候选页 | 默认 `short` 旧 JSON 契约；`procedure` 查步骤，`major-change` 核对重大变更；`--list` 与 `--json`/`--lean`/`--wiki-page` 互斥；宿主不默认 `--lean`；只读 |
+| `recall [--wiki-need <mode>] [--wiki-page <link>] [--json] [--lean] [--list] -- <query>` | 按任务召回；默认输出正文纯文本，`--json` 出完整旧契约，`--lean` 为裸命令同义别名，`--list` 出候选简表；需要正文时以相同查询和模式读取候选页 | 默认 `short`；`procedure` 查步骤，`major-change` 核对重大变更；`--json` 与 `--lean` 互斥；`--list` 与 `--json`/`--lean`/`--wiki-page` 互斥；只读 |
 | `wiki save --proposal-file <file> [--apply <revision>]` | 预览显式 Wiki 写入；用户授权后以同份提案和预览版本写页及索引 | 默认只读预览，不覆盖不同正文 |
 | `read` / `catalog` / `inspect` | 人读的 active 经验、分类目录、维护 JSON | `read` 仅 active；`catalog` 默认返回旧分组数组；无 group 时向 stderr 提示 `catalog --by tag` |
 | `tags show` / `tags suggest` / `tags stats` | 只读查看分类标准、生成前缀与词频提案、统计覆盖率 | 不联网、不自动采纳提案 |

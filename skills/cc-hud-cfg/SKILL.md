@@ -1,12 +1,12 @@
 ---
-name: hud-cfg
+name: cc-hud-cfg
 argument-hint: "[--export <zip路径>] [--import <zip路径>] [--inspect <zip路径>] [--dry-run]"
 description: 导出与导入 claude-hud 状态栏配置：把主配置、覆盖层与 statusLine 段打包成 zip，或从 zip 恢复配置并备份原文件。用户要求备份/迁移/导出/导入 hud 状态栏配置、换机器后恢复状态栏样式、或需要打包 claude-hud 配置时使用。
 metadata:
   version: "1.0.0"
 ---
 
-# hud-cfg — claude-hud 配置导出导入
+# cc-hud-cfg — claude-hud 配置导出导入
 
 把 claude-hud 的配置打包成 zip，或从 zip 恢复。只动 hud 相关文件，不碰 Claude Code 的其它设置。
 
