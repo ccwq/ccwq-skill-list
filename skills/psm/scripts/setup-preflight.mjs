@@ -21,8 +21,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const SOURCE_ENTRY = path.join(here, 'memory.mjs');
 
 /**
- * 库目录（工单 14）：统一选址——已有旧目录就沿用旧槽，没有旧目录才选 .psm/；
- * 两者并存用旧。凭据与库文件同槽，接入批准绑定实际目录。
+ * 库目录：单槽选址（4.0.0）——固定为 .psm/。凭据与库文件同槽，接入批准绑定
+ * 实际目录。
  */
 function libraryBase(projectRoot) {
   return selectDataRoot(projectRoot).dir;
@@ -175,42 +175,6 @@ function inspectRootRule(projectRoot) {
   return { path: file, state: 'appendable', action: 'append', equivalent: false, conflict: false };
 }
 
-/**
- * 其他位置的旧名引用只报告不代改（工单10，spec §6.2）。
- * 扫描范围：项目内文本文件。跳过：两个数据槽（所选库目录与另一槽 .psm/）、
- * 根 AGENTS.md（走 rootRule 的替换差异，确认才改）、.git、node_modules 与
- * 二进制黑名单后缀。命中旧名 `project-self-memory` 即记录路径；内容不读入
- * 计划，只报位置。其他项目规则/文档/脚本里的旧名引用保留报告。
- */
-function inspectOldNameReferences(projectRoot) {
-  const base = libraryBase(projectRoot);
-  // 两个数据槽都跳（合入阻断3）：库内数据不是「仍生效的旧名引用」，另一槽
-  // 未被选址选中时同样只报告数据目录本身（§2.1），不逐文件列举。
-  const skipDirs = new Set(['.git', 'node_modules', path.basename(base), '.psm']);
-  const skipFiles = new Set([path.join(projectRoot, 'AGENTS.md')]);
-  const binarySuffix = /\.(png|jpe?g|gif|ico|zip|gz|tgz|7z|exe|dll|pdf|woff2?|ttf|eot|mp[34]|webm|lock|bin)$/i;
-  const hits = [];
-  const walk = (dir, depth) => {
-    if (depth > 6 || hits.length >= 64) return;
-    let entries = [];
-    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
-    for (const entry of entries) {
-      if (hits.length >= 64) return;
-      const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) {
-        if (!skipDirs.has(entry.name)) walk(full, depth + 1);
-        continue;
-      }
-      if (!entry.isFile() || binarySuffix.test(entry.name) || skipFiles.has(full)) continue;
-      let text = null;
-      try { text = fs.readFileSync(full, 'utf8'); } catch { continue; }
-      if (typeof text === 'string' && text.includes('project-self-memory')) hits.push({ path: full });
-    }
-  };
-  walk(projectRoot, 0);
-  return hits;
-}
-
 /** 读取并解析接入中断凭据；只读，任何不符都按「无可用凭据」处理。 */
 function inspectResumeCredential(projectRoot) {
   const file = path.join(libraryBase(projectRoot), RESUME_CREDENTIAL_FILE);
@@ -301,14 +265,11 @@ export function planSetup({ projectRoot, lockFiles = [], runCli = defaultRunCli 
     // 旧候选报告（工单10）：接入提示未审数量和位置；不以清空为接入条件，
     // 不自动召回、批准、删除或改写旧候选文件，不迁移数据目录。
     legacyCandidates: inspectLegacyCandidates(projectRoot, library.state),
-    // 其他位置旧名引用（工单10，spec §6.2）：只报告位置，不代改。
-    oldNameReferences: inspectOldNameReferences(projectRoot),
     library: {
       state: library.state, label: library.label, action: libraryAction,
-      // 所选库目录（工单 14）：统一选址结果；接入批准绑定此目录。
+      // 所选库目录：单槽选址结果；接入批准绑定此目录。
       base: libraryBase(projectRoot),
       identity: dataRootIdentity(projectRoot),
-      coexistence: library.coexistence ?? null,
       reasons: [...library.reasons, ...containment],
     },
     rootRule: { ...rootRule, state: rootRuleState, action: rootRuleAction },

@@ -18,7 +18,7 @@
 <div class="sheet">
 <header>
 <div><h1>PSM 使用手册</h1><p class="sub">让 Agent 复用项目结论。按需召回，明确授权后保存。</p></div>
-<div class="meta"><span>适用：PSM 3.0.0 · 2026-12-17</span><br><a href="../../README.md#psm">调用与参数速查 ↗</a></div>
+<div class="meta"><span>适用：PSM 4.0.0 · 2026-12-22</span><br><a href="../../README.md#psm">调用与参数速查 ↗</a></div>
 </header>
 <div class="layout">
 <nav aria-label="手册目录">
@@ -79,7 +79,7 @@
 <tr><td>记录状态</td><td><code>active</code> 参与普通读取；<code>review</code> 待复核；<code>disabled</code> 停用。</td><td>待复核或停用不等于删除。</td></tr>
 </tbody></table></div>
 <div class="grid" style="margin-top:9px">
-<div><h3>项目边界：选择哪一个库</h3><p>数据目录固定为 <code>&lt;project-root&gt;/.project-self-memory/</code>。优先使用显式项目根，其次使用项目运行时绑定，最后使用启动目录。</p><p class="note">工具不自动向父目录寻找项目。项目里指向全局运行时的链接，不等于项目独立副本。这是数据目录分隔，不是访问控制。</p></div>
+<div><h3>项目边界：选择哪一个库</h3><p>数据目录固定为 <code>&lt;project-root&gt;/.psm/</code>。优先使用显式项目根，其次使用项目运行时绑定，最后使用启动目录。</p><p class="note">工具不自动向父目录寻找项目。项目里指向全局运行时的链接，不等于项目独立副本。这是数据目录分隔，不是访问控制。</p></div>
 <div><h3>记录范围：标签不强制隔离</h3><p>PSM 没有记录级 <code>scope</code> 固定属性。正文前缀 <code>[env=prod]</code> 可以派生 <code>env:prod</code> 标签，表达适用范围。</p><p class="note">标签支持显式筛选，但不参与自动检索排序，也不强制排除范围外记录。使用前仍必须核对适用条件。</p></div>
 </div>
 <p class="hint">旧分组有 <code>scope</code> 描述文本，一条记录至多属于一个组。该文本不是权限规则。新分类推荐多标签，旧分组保持兼容，不自动迁移。</p>
@@ -116,8 +116,8 @@
 <details><summary>标签与旧分组：分类不等于适用性判断</summary><div class="detail-body"><p>标签来自正文前缀、关键词规则与单条修正。<code>[host_scope=qbox,tgate]</code> 派生两个标签。一条记录最多显示 8 个标签。</p><p>关键词规则使用不区分大小写的字面量子串。建议命令只统计前缀与重复词，不联网，也不自动采纳。标签损坏时关闭全部标签并给出 warning，普通记忆功能继续。</p><p>维护时先看建议与统计，再授权应用分类计划。查看器标签只读。旧分组保持兼容，分组变更会改变记录版本。</p><p><strong>请求：</strong>「只读检查 PSM 标签覆盖率，提出分类建议。不要应用规则，也不要迁移旧分组。」</p></div></details>
 <details><summary>清理与合并：先核对候选，不做全库扫除</summary><div class="detail-body"><p>清理入口只讨论负分占优或达到既定负分条件的记录。具体条件见根 README。可以保留、修订、待复核、停用或删除。</p><p>合并必须保留较早的稳定编号，并核对新正文。盘点、评分、清理不代替暂存区审核；暂存候选单独走候选入库流程。</p><p><strong>请求：</strong>「检查 PSM 的清理候选。按条说明保留或修改理由。不要删除或合并。」</p></div></details>
 <details><summary>查看器：人工浏览、编辑与审核</summary><div class="detail-body"><p>统一 <code>preview</code> 前台运行，只监听 <code>127.0.0.1</code>。默认打开浏览器；退出前台进程后，服务结束。</p><p>查看器支持标签筛选、正文/类型/状态编辑，以及旧候选只读复核。它不提供标签规则编辑。</p><p>写入前检查版本并创建备份。发生冲突时重读后再决定，不覆盖其他写入方的内容。不得把带令牌的启动地址发给他人。</p><p>这份离线手册只是文档，不是查看器，不会连接你的项目。</p></div></details>
-<details><summary>项目独立运行：只部署一个文件</summary><div class="detail-body"><p>普通使用直接运行已安装 Skill 的发行 CLI。仅在明确要求项目独立运行时，部署 <code>.project-self-memory/psm-cli.js</code>。项目运行时只依赖 Node 22+，不依赖相邻源码或第三方模块。</p><p>安装拒绝覆盖未知内容和符号链接。升级只替换能识别的官方旧产物，先备份再替换；不改记忆正文、评分、配置或暂存区。</p><p>运行时不联网自更新，不自动替换自身，也不替用户决定 Git 跟踪策略。文件哈希识别不是来源签名认证。</p><p><strong>请求：</strong>「先检查本项目 PSM 运行时状态。说明是否需要独立副本，暂不安装或升级。」</p></div></details>
-<details><summary>旧数据与旧查看器：保留原件，显式迁移</summary><div class="detail-body"><p><code>self-memory/</code> 是只读旧数据来源。先扫描，再确认含快照与来源指纹的迁移计划。迁移可以部分成功；失败条目保留原字节。</p><p>当前存储格式是 v1。未知或未来格式拒绝迁移，不猜测修复。迁移的新正文也必须符合单行契约。</p><p>旧 <code>view-memoery.js</code> 保留，可以继续运行，但不自动获得新功能。旧查看器安装与更新命令拒绝执行；只读状态查询保留。新使用统一 <code>preview</code>。</p><p><strong>请求：</strong>「只扫描旧记忆与旧查看器，给出迁移建议。保留原件，等待我确认。」</p></div></details>
+<details><summary>项目独立运行：只部署一个文件</summary><div class="detail-body"><p>普通使用直接运行已安装 Skill 的发行 CLI。仅在明确要求项目独立运行时，部署 <code>.psm/psm-cli.js</code>。项目运行时只依赖 Node 22+，不依赖相邻源码或第三方模块。</p><p>安装拒绝覆盖未知内容和符号链接。升级只替换能识别的官方旧产物，先备份再替换；不改记忆正文、评分、配置或暂存区。</p><p>运行时不联网自更新，不自动替换自身，也不替用户决定 Git 跟踪策略。文件哈希识别不是来源签名认证。</p><p><strong>请求：</strong>「先检查本项目 PSM 运行时状态。说明是否需要独立副本，暂不安装或升级。」</p></div></details>
+<details><summary>旧库目录与旧查看器：保留原件，显式迁移</summary><div class="detail-body"><p>4.0.0 起数据目录唯一为 <code>.psm/</code>。检测到旧目录 <code>.project-self-memory/</code> 且 <code>.psm/</code> 不存在时进入「待迁移」状态，读、写与召回全部停用。</p><p>迁移是两段式：先 <code>migrate-slot</code> 只读预览（源、目标、逐文件哈希、阻断项），确认后 <code>migrate-slot --apply</code> 执行。复制并逐文件核对一致后才删除旧目录；任一步失败都回滚，旧目录原封不动。</p><p>当前存储格式是 v1。未知或未来格式拒绝迁移，不猜测修复。迁移的新正文也必须符合单行契约。</p><p>旧 <code>view-memoery.js</code> 保留，可以继续运行，但不自动获得新功能。旧查看器安装与更新命令拒绝执行；只读状态查询保留。新使用统一 <code>preview</code>。</p><p><strong>请求：</strong>「先预览旧库目录的迁移计划，保留原件，等我确认后再执行。」</p></div></details>
 <details><summary>CLI 召回与上下文预算</summary><div class="detail-body"><p><code>recall</code> 只读检查库与记录状态，按相关性、可信度、新鲜度、旧分组多样性和 token 预算选择。</p><p>标签不加权排序。短记忆确实零命中时只返回固定 Wiki 索引里的相关候选；需要正文时另行读取。禁用或读取失败不触发回退。</p><p>读取边界见<a href="references/wiki-recall.md">Wiki 召回</a>。</p></div></details>
 </section>
 <section id="sources">

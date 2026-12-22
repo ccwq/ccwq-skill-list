@@ -8,7 +8,7 @@ description: 维护项目级结论记忆与固定根 Wiki。非简单仓库调�
 
 > **强制召回**：本 Skill 一加载且带任务正文，第一步必须是运行 `node <skill-path>/runtime-dist/psm-cli.js recall -- <任务正文>`（`<skill-path>` 见下节），看到它的输出后再决定是否继续。无论问题看起来多简单都先召回；不得用 `rg`/`grep` 搜索项目或直接读 `.psm/memory.md` 代替召回。只有显式 `--no-load`、会话级 `--no-load-session`、或缺库/损坏导致召回失败时，才跳过召回并说明原因。
 
-本 Skill 把项目经验保存在项目根的**所选记忆库目录**里，由 Node CLI 独占读写：已有 `.project-self-memory/` 就沿用旧库，没有旧目录才用 `.psm/`（仅显式接入时创建）；两者并存沿用旧库，旧路径异常只诊断、不静默回退。`self-memory/` 是只读 legacy 来源；不要直接编辑任一活动文件。
+本 Skill 把项目经验保存在项目根的 **`.psm/`** 里，由 Node CLI 独占读写：数据目录名 4.0.0 起唯一，不再识别旧目录名 `.project-self-memory/`。检测到旧目录且 `.psm/` 不存在时进入「待迁移」状态，读、写与召回全部停用，只给出迁移指引。不要直接编辑任一活动文件。
 
 ## 运行时定位
 
@@ -55,7 +55,7 @@ description: 维护项目级结论记忆与固定根 Wiki。非简单仓库调�
 - 查步骤（「项目以前怎么排查」）：解析末尾链接直达相关页，只读适用环境、步骤与版本依据，足够即停；不适用、断链或证据不足再查索引。
 - 重大变更（生产可用性、数据完整性、权限边界、难回滚）：即使已有直达页也查索引，核对取代记录、回退条件与现场；历史步骤不授权执行。
 
-固定根为 `<所选库目录>/wiki/`（新库 `.psm/wiki/`，沿用旧库 `.project-self-memory/wiki/`），唯一自动入口是其中的 `index.md`（工单 13/14，spec §0.1/§2.1）。链接相对 `memory.md` 解析；解析实际目标（含符号链接）后核对项目边界，项目外、固定根外或远程目标未经项目规则或用户允许不跟随，说明原因并回退固定索引。旧索引声明、共享 Wiki 与外部链接不回退、不探测；没有固定索引或有效替代页时如实报告，不创建、不探测旧 Wiki。冲突按环境、版本、取代关系与现场证据裁决，不以日期或评分武断取舍；证据足够、链接循环或无新证据时停止。缺库或损坏时仍可按需只读已存在且通过边界检查的固定根 Wiki，但明确未使用 PSM 短记忆；`--no-load` 禁止自动召回。断链核实主题后可改用替代页，修订留到收尾确认。读路径不创建 Wiki；首次确认保存 Wiki 页才创建目录及索引（收尾写入由工单 09 承接）。
+固定根为 `.psm/wiki/`，唯一自动入口是其中的 `index.md`（工单 13，spec §0.1）。链接相对 `memory.md` 解析；解析实际目标（含符号链接）后核对项目边界，项目外、固定根外或远程目标未经项目规则或用户允许不跟随，说明原因并回退固定索引。旧索引声明、共享 Wiki 与外部链接不回退、不探测；没有固定索引或有效替代页时如实报告，不创建、不探测旧 Wiki。冲突按环境、版本、取代关系与现场证据裁决，不以日期或评分武断取舍；证据足够、链接循环或无新证据时停止。缺库或损坏时仍可按需只读已存在且通过边界检查的固定根 Wiki，但明确未使用 PSM 短记忆；`--no-load` 禁止自动召回。断链核实主题后可改用替代页，修订留到收尾确认。读路径不创建 Wiki；首次确认保存 Wiki 页才创建目录及索引（收尾写入由工单 09 承接）。
 
 ## 库状态与门禁
 
@@ -64,11 +64,14 @@ description: 维护项目级结论记忆与固定根 Wiki。非简单仓库调�
 | 状态 | 判定 | 本次任务怎么做 |
 |---|---|---|
 | 缺库 | 目录不存在，或目录完全为空 | 说明「未使用项目记忆」并给出接入方法（显式 `init`）；独立工作继续，依赖历史结论的部分说明阻塞，不猜测 |
+| 待迁移 | `.psm/` 不存在，但检测到已废弃的旧目录 `.project-self-memory/` | **读、写、召回全部停用**，退出码非零；只给出迁移指引（`migrate-slot --preview` → `--apply`）。不得当作缺库引导 `init`，否则会在旧数据旁建出空库 |
 | 有效库 | 核心校验通过；零记录、无命中都算有效 | 正常读写。仅可选标签异常时停用标签检索，普通检索与读写照常 |
 | 半初始化 | 必要文件不全、配置键不全，或目录含来源不明内容 | 只读诊断：报告缺了什么；维护操作停止 |
 | 核心损坏 | 配置、正文或证据账本损坏 | 整库停读停写，指出失败点（配置 / 正文 / 证据账本）；不补缺、不重置 |
 
 缺库与空目录每次任务只提示一次「未使用项目记忆 + 接入方法」。`init` 是显式接入手段，不是普通路径的回退：只有用户明确要求接入时才运行。写操作在落盘前复核库状态——库在检查之后被替换或损坏时拒绝写入，正文与账本保持原样。
+
+`library-status` 与 `diagnose` 在待迁移状态下仍可运行：它们正是报告该状态并给出迁移指引的入口。
 
 状态字段、输出格式与退出语义见 [cli-contract.md](references/cli-contract.md)。
 
@@ -83,7 +86,7 @@ node <skill-path>/runtime-dist/psm-cli.js <command> [options]
 `<skill-path>` 是本 Skill 自身目录，即 `SKILL.md` 所在目录，定位规则见[运行时定位](#运行时定位)。它与当前工作目录无关。记忆库的位置由 `--project-root`、运行时绑定或当前工作目录决定，与 skill 目录无关：
 
 - 显式 `--project-root` 优先；
-- 运行时落在某项目的库目录（`.psm/` 或旧库 `.project-self-memory/`）内时，默认操作该项目；
+- 运行时落在某项目的 `.psm/` 内时，默认操作该项目；
 - 其余安装位置使用当前工作目录。
 
 源码入口 `scripts/memory.mjs` 是同一份实现的薄兼容层，供宿主适配器与源码调试使用；它与运行时产物行为一致，不是另一套实现。
@@ -112,7 +115,7 @@ node <skill-path>/runtime-dist/psm-cli.js runtime status
 node <skill-path>/runtime-dist/psm-cli.js runtime update
 ```
 
-部署只落一个文件到所选库目录（`.psm/psm-cli.js` 或旧库 `.project-self-memory/psm-cli.js`），不复制 skill 指令、参考文档、源码模块或测试。普通 `init`、`read`、`validate`、`preview` 不构成部署授权。已存在的旧独立查看器 `view-memoery.js` 保留原样、仍可自行运行，新版不再部署或升级它。运行时部署、升级保护与旧命令兼容见 [runtime.md](references/runtime.md)。
+部署只落一个文件到 `.psm/psm-cli.js`，不复制 skill 指令、参考文档、源码模块或测试。普通 `init`、`read`、`validate`、`preview` 不构成部署授权。已存在的旧独立查看器 `view-memoery.js` 保留原样、仍可自行运行，新版不再部署或升级它。运行时部署、升级保护与旧命令兼容见 [runtime.md](references/runtime.md)。
 
 正文使用 `--content-file <path>` 或标准输入，避免 shell 转义。常用命令（`<skill-path>` 是本 Skill 自身目录）：
 
@@ -126,6 +129,21 @@ node <skill-path>/runtime-dist/psm-cli.js inspect --trim-candidates
 node <skill-path>/runtime-dist/psm-cli.js cache list
 ```
 `cache list` / `cache show` 是旧候选（旧项目 cache.jsonl）的只读复核入口；`cache add` / `cache apply` / `cache discard` / `cache prune` 已随暂存流程退役（spec §6.3）。
+
+### 旧库目录迁移（4.0.0）
+
+4.0.0 起数据目录唯一为 `.psm/`，旧目录名 `.project-self-memory/` 不再被识别。检测到旧目录且 `.psm/` 不存在时进入「待迁移」状态，读、写、召回全部停用。迁移是一次性、两段式的显式操作：
+
+```bash
+node <skill-path>/runtime-dist/psm-cli.js migrate-slot            # 只读预览：源、目标、逐文件哈希、阻断项
+node <skill-path>/runtime-dist/psm-cli.js migrate-slot --apply    # 用户看过计划并明确批准后才执行
+```
+
+- 预览零写入，列出源目录、目标目录、每个文件的字节数与 SHA-256，以及阻断项（源不存在、源不是普通目录、目标已存在）。
+- 应用顺序：复制到暂存目录 → `rename` 为 `.psm/` → 逐文件 SHA-256 核对 → **全部一致后才删除旧目录**。任一步失败都清理本次创建的新目录，旧目录自始至终不被修改。
+- 目标已存在时**拒绝执行**：不合并、不覆盖、不搬动任何一侧数据。
+- 锁文件（`memory.lock` / `evidence.lock` / `cache.lock`）是进程瞬态状态，不迁移，在 `skipped` 里报告。
+- 迁移后库内若存在 `setup-resume.json`（接入中断凭据），其目录身份已失效，需重新预览。
 
 调用与参数统一见[根 README](../../README.md#psm)，JSON 输出和退出语义见 [cli-contract.md](references/cli-contract.md)。格式约束见 [memory-format.md](references/memory-format.md)。
 

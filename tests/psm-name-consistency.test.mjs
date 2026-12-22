@@ -194,22 +194,27 @@ test('技能内文档与评测只以 psm 作为调用名，旧名不作为别名
   assert.equal(evals.skill_name, NEW_NAME, 'evals.json 的 skill_name 必须是 psm');
 });
 
-test('选址保留旧数据槽，新项目使用 .psm，旧库配置标记不变', () => {
-  // Given：旧项目沿用原数据，新项目使用 .psm，旧配置与忽略标记仍须兼容
-  // When：检查所选路径常量与 CLI 仍识别的既有标记
-  // Then：两种数据槽都保留，且旧库配置与 .gitignore 标记不因技能改名而改写
+test('4.0.0 单槽选址：数据目录唯一为 .psm，旧名只作迁移来源', () => {
+  // Given：4.0.0 起旧目录名不再是有效库标识
+  // When：检查选址常量、CLI 仍识别的既有标记与仓库忽略规则
+  // Then：活动槽位只有 .psm；旧名仅以「待迁移来源」出现；用户既有 .gitignore
+  //       屏蔽块标记不因改名而改写（改写会让旧块变孤儿并被追加重复内容）
   const selector = read(path.join('skills', NEW_NAME, 'scripts', 'data-root.mjs'));
-  assert.match(selector, /LEGACY_SLOT = '\.project-self-memory'/);
-  assert.match(selector, /NEW_SLOT = '\.psm'/);
+  assert.match(selector, /SLOT = '\.psm'/, '活动库目录名必须是 .psm');
+  assert.match(selector, /UNMIGRATED_SLOT = '\.project-self-memory'/, '旧名只作为待迁移来源保留');
+  assert.ok(!/LEGACY_SLOT|NEW_SLOT/.test(selector), '双槽常量必须已移除');
+  assert.ok(!/coexistence/.test(selector), '并存仲裁必须已移除');
+
   const cliCore = read(path.join('skills', NEW_NAME, 'scripts', 'psm-cli-core.mjs'));
-  assert.ok(
-    cliCore.includes('# project-self-memory 自动化配置'),
-    'config.yaml 首行注释属于用户既有配置内容，改名不得改写',
-  );
   assert.ok(
     cliCore.includes('# >>> project-self-memory cache >>>') && cliCore.includes('# <<< project-self-memory cache <<<'),
     '.gitignore 暂存区标记属于用户既有文件内容，改名不得改写',
   );
+  assert.ok(
+    !cliCore.includes('builtinSelectDataRoot'),
+    '选址不得再有第二份内置实现（两份实现曾导致语义漂移）',
+  );
+
   const gitignore = read('.gitignore');
-  assert.ok(gitignore.includes('/.project-self-memory/'), '既有库路径的忽略规则不得被改名破坏');
+  assert.ok(gitignore.includes('/.psm/'), '活动库路径的忽略规则必须跟随新目录名');
 });

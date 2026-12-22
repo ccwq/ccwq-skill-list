@@ -38,11 +38,11 @@ function runCliFail(root, ...argv) {
 /** 建一个旧槽库（显式预建目录走旧选址），写入一条正式记录和一条 pending 旧候选。 */
 function legacyProjectWithCandidate() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'psm-retire-'));
-  fs.mkdirSync(path.join(root, '.project-self-memory'));
+  fs.mkdirSync(path.join(root, '.psm'));
   runCli(root, 'init');
   // event_id 用真实旧版格式（32 位 hex）；候选正文与来源模拟真实旧库。
   const eventId = 'a1b2c3d4e5f601728394a5b6c7d8e9f0';
-  fs.writeFileSync(path.join(root, '.project-self-memory', 'cache.jsonl'), JSON.stringify({
+  fs.writeFileSync(path.join(root, '.psm', 'cache.jsonl'), JSON.stringify({
     event_id: eventId,
     type: 'add',
     target_refid: null,
@@ -60,7 +60,7 @@ function legacyProjectWithCandidate() {
 
 /** 库目录逐文件 SHA-256 快照（含子目录与 cache.jsonl），证明字节原样。 */
 function libraryHashes(root) {
-  const base = path.join(root, '.project-self-memory');
+  const base = path.join(root, '.psm');
   const out = new Map();
   const walk = (dir) => {
     for (const name of fs.readdirSync(dir)) {
@@ -86,13 +86,13 @@ test('cli cache subcommands are retired', async (t) => {
      * 背景：spec §6.3「新版 CLI 的旧暂存子命令明确失败」；退役不是改成直接写入
      */
     const root = newRoot();
-    const before = fs.readFileSync(path.join(root, '.project-self-memory', 'cache.jsonl'), 'utf8');
+    const before = fs.readFileSync(path.join(root, '.psm', 'cache.jsonl'), 'utf8');
     const result = runCliFail(root, 'cache', 'add', '--op', 'add', '--record-type', 'fact', '--content-file', 'x.txt', '--source', 's1');
     assert.ok(result.failed, 'cache add 必须失败');
     assert.match(result.stderr, /暂存.*退役|已停用|不再提供/);
     // 新版用法提示：必须指到现行收尾确认/收尾预览路径，不能只报错不指路。
     assert.match(result.stderr, /收尾确认|收尾预览/);
-    const after = fs.readFileSync(path.join(root, '.project-self-memory', 'cache.jsonl'), 'utf8');
+    const after = fs.readFileSync(path.join(root, '.psm', 'cache.jsonl'), 'utf8');
     assert.equal(after, before, 'cache.jsonl 字节不变，不追加、不改写');
   });
 
@@ -104,13 +104,13 @@ test('cli cache subcommands are retired', async (t) => {
      * 背景：spec §6.5「拒绝或完成均不标记、不删除旧候选」
      */
     const root = newRoot();
-    const memoryBefore = fs.readFileSync(path.join(root, '.project-self-memory', 'memory.md'), 'utf8');
-    const cacheBefore = fs.readFileSync(path.join(root, '.project-self-memory', 'cache.jsonl'), 'utf8');
+    const memoryBefore = fs.readFileSync(path.join(root, '.psm', 'memory.md'), 'utf8');
+    const cacheBefore = fs.readFileSync(path.join(root, '.psm', 'cache.jsonl'), 'utf8');
     const result = runCliFail(root, 'cache', 'apply', '--id', 'a1b2c3d4e5f601728394a5b6c7d8e9f0', '--decision', 'write');
     assert.ok(result.failed, 'cache apply 必须失败');
     assert.match(result.stderr, /暂存.*退役|已停用|不再提供/);
-    assert.equal(fs.readFileSync(path.join(root, '.project-self-memory', 'cache.jsonl'), 'utf8'), cacheBefore, '候选字节不变（不标记 applied/discarded）');
-    assert.equal(fs.readFileSync(path.join(root, '.project-self-memory', 'memory.md'), 'utf8'), memoryBefore, '正式记忆库不变（不落库）');
+    assert.equal(fs.readFileSync(path.join(root, '.psm', 'cache.jsonl'), 'utf8'), cacheBefore, '候选字节不变（不标记 applied/discarded）');
+    assert.equal(fs.readFileSync(path.join(root, '.psm', 'memory.md'), 'utf8'), memoryBefore, '正式记忆库不变（不落库）');
   });
 
   await t.test('cache discard 明确退役：候选不被标记 discarded', () => {
@@ -121,10 +121,10 @@ test('cli cache subcommands are retired', async (t) => {
      * 背景：退役入口不允许绕道标记；用户按现行规则复核确认，不由 CLI 代改
      */
     const root = newRoot();
-    const before = fs.readFileSync(path.join(root, '.project-self-memory', 'cache.jsonl'), 'utf8');
+    const before = fs.readFileSync(path.join(root, '.psm', 'cache.jsonl'), 'utf8');
     const result = runCliFail(root, 'cache', 'discard', '--id', 'a1b2c3d4e5f601728394a5b6c7d8e9f0');
     assert.ok(result.failed, 'cache discard 必须失败');
-    assert.equal(fs.readFileSync(path.join(root, '.project-self-memory', 'cache.jsonl'), 'utf8'), before, '候选字节不变');
+    assert.equal(fs.readFileSync(path.join(root, '.psm', 'cache.jsonl'), 'utf8'), before, '候选字节不变');
   });
 
   await t.test('cache prune 明确退役：不清理任何条目', () => {
@@ -135,10 +135,10 @@ test('cli cache subcommands are retired', async (t) => {
      * 背景：spec §6.5「不标记、不清理旧文件，不重建队列」
      */
     const root = newRoot();
-    const before = fs.readFileSync(path.join(root, '.project-self-memory', 'cache.jsonl'), 'utf8');
+    const before = fs.readFileSync(path.join(root, '.psm', 'cache.jsonl'), 'utf8');
     const result = runCliFail(root, 'cache', 'prune');
     assert.ok(result.failed, 'cache prune 必须失败');
-    assert.equal(fs.readFileSync(path.join(root, '.project-self-memory', 'cache.jsonl'), 'utf8'), before, '候选字节不变，不清理');
+    assert.equal(fs.readFileSync(path.join(root, '.psm', 'cache.jsonl'), 'utf8'), before, '候选字节不变，不清理');
   });
 
   await t.test('cache list/show 保留只读复核：返回原候选与当前记忆现状', () => {

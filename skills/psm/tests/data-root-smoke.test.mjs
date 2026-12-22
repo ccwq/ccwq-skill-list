@@ -119,36 +119,42 @@ test('首个确认 Wiki 页：创建固定根、页与索引，并可回读', as
   }
 });
 
-test('选址漂移拒写：预检后库槽位变化，确认执行被拒且不写入', () => {
+test('选址漂移拒写：预检后库目录形态变化，确认执行被拒且不写入', () => {
   // Given 一个全新项目根
   const root = temp();
   try {
-    // When 先预检，再把旧槽位创建出来（选址从新库漂移到旧槽），然后确认执行
+    // When 先预检（此刻 .psm 不存在，身份绑定「缺失」），再把 .psm 创建出来并放入
+    // 无关内容（身份漂移到「已存在目录」），然后确认执行
     const preview = planSetupWithSnapshot({ projectRoot: root });
-    fs.mkdirSync(legacySlot(root), { recursive: true });
+    fs.mkdirSync(newSlot(root), { recursive: true });
+    fs.writeFileSync(path.join(newSlot(root), 'foreign.txt'), 'someone else');
     const before = snapshotTree(root);
 
     const result = runSetup({ projectRoot: root, confirmed: true, approvedPlan: preview.plan ?? preview });
 
-    // Then 拒绝执行：批准绑定的是旧预览（不同库），不得把授权转到另一库
+    // Then 拒绝执行：批准绑定的是旧预览（不同库身份），不得把授权转到另一现场
     assert.equal(result.ok, false, '选址漂移时不得执行写入');
     assert.ok(result.errors.length > 0);
-    assert.deepEqual(snapshotTree(root), before, '两个槽与根规则均不得写入');
+    assert.deepEqual(snapshotTree(root), before, '库目录与根规则均不得写入');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
 
-// Given 新库的接入批准；When 启动实际 init 前出现旧槽；Then 不在未批准的旧槽建库或补根规则。
-test('接入批准后、实际 init 前切换槽位时拒写', (t) => {
+// Given 新库的接入批准；When 启动实际 init 前 .psm 被换成指向项目外的链接；Then 不建库、不补根规则。
+test('接入批准后、实际 init 前库目录被换成链接时拒写', (t) => {
   const root = temp();
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'psm-smoke-outside-'));
+  t.after(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(outside, { recursive: true, force: true });
+  });
   const preview = planSetupWithSnapshot({ projectRoot: root });
   let drifted = false;
   const runCli = ({ args }) => {
     if (args[0] === 'init' && !args.includes('--dry-run')) {
       drifted = true;
-      fs.mkdirSync(legacySlot(root));
+      fs.symlinkSync(outside, newSlot(root), 'junction');
     }
     try {
       const stdout = execFileSync(process.execPath, [path.join(here, '../scripts/memory.mjs'), ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
@@ -160,12 +166,11 @@ test('接入批准后、实际 init 前切换槽位时拒写', (t) => {
   const result = runSetup({ projectRoot: root, confirmed: true, approvedPlan: preview, runCli });
   assert.ok(drifted);
   assert.equal(result.ok, false);
-  assert.deepEqual(fs.readdirSync(legacySlot(root)), []);
-  assert.equal(fs.existsSync(path.join(newSlot(root), 'memory.md')), false);
+  assert.equal(fs.existsSync(path.join(outside, 'memory.md')), false, '链接目标不得被写入');
   assert.equal(fs.existsSync(path.join(root, 'AGENTS.md')), false);
 });
 
-// Given 新库的收尾预览；When 确认前出现有效旧库；Then 两类旧确认都失效，两个库字节不变。
+// Given 新库的收尾预览；When 确认前库目录被换成内容相同的副本；Then 两类旧确认都失效，库字节不变。
 test('收尾选址漂移时短判断与 Wiki 确认均失效', async (t) => {
   const root = temp();
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -179,7 +184,11 @@ test('收尾选址漂移时短判断与 Wiki 确认均失效', async (t) => {
   });
   assert.equal(end.savePreview.items.length, 1);
   assert.equal(end.wikiPreview.items.length, 1);
-  fs.cpSync(newSlot(root), legacySlot(root), { recursive: true });
+  // 换掉库目录的物理身份：挪走再原样复制回来，内容相同但目录身份不同。
+  const moved = path.join(root, 'moved-away');
+  fs.renameSync(newSlot(root), moved);
+  fs.cpSync(moved, newSlot(root), { recursive: true });
+  fs.rmSync(moved, { recursive: true, force: true });
   const before = snapshotTree(root);
   const wiki = await session.applyWikiConfirmations(end.wikiPreview.items);
   const save = await session.applyConfirmations(end.savePreview.items);

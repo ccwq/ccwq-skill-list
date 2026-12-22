@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Cache core for project-self-memory.
+ * Cache core for psm.
  *
  * The cache is a cross-session staging area for candidate writes produced by
  * the automatic flows. It holds raw candidates only: entries are appended and
@@ -40,7 +40,7 @@ export function cachePaths(projectRoot, { baseDir } = {}) {
   const root = path.resolve(projectRoot || process.cwd());
   // 统一选址（spec §2.1 / 工单 14）：调用方传入选定库目录时 cache 与其锁落在
   // 同一库；缺省维持旧目录形态，独立调用方行为不变。
-  const base = baseDir ? path.resolve(baseDir) : path.join(root, '.project-self-memory');
+  const base = baseDir ? path.resolve(baseDir) : path.join(root, '.psm');
   return { root, base, file: path.join(base, CACHE_FILE), lock: path.join(base, CACHE_LOCK_FILE) };
 }
 

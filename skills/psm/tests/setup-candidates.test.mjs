@@ -34,9 +34,9 @@ const candidateLine = (eventId, content, source = 'old-session') => JSON.stringi
 /** 旧槽有效库 + N 条 pending 旧候选。 */
 function legacyProject({ candidates = 0 } = {}) {
   const root = temp();
-  fs.mkdirSync(path.join(root, '.project-self-memory'));
+  fs.mkdirSync(path.join(root, '.psm'));
   runCli(root, 'init');
-  fs.writeFileSync(path.join(root, '.project-self-memory', 'cache.jsonl'),
+  fs.writeFileSync(path.join(root, '.psm', 'cache.jsonl'),
     // 32 位 hex id：a + 2 位序号 + 29 位固定尾巴
     Array.from({ length: candidates }, (_, i) => candidateLine(`a${String(i).padStart(2, '0')}b2c3d4e5f601728394a5b6c7d8e9f`, `旧候选${i}`)).join('\n') + (candidates ? '\n' : ''));
   return root;
@@ -70,7 +70,7 @@ test('setup preflight reports unreviewed legacy candidates', async (t) => {
      * 背景：spec §6.1「接入提示未审数量和位置，不要求先清空」
      */
     const root = legacyProject({ candidates: 2 });
-    const cachePath = path.join(root, '.project-self-memory', 'cache.jsonl');
+    const cachePath = path.join(root, '.psm', 'cache.jsonl');
     const before = fs.readFileSync(cachePath, 'utf8');
     const plan = planSetup({ projectRoot: root });
     assert.ok(plan.legacyCandidates, '计划带 legacyCandidates 报告');
@@ -105,7 +105,7 @@ test('setup preflight reports unreviewed legacy candidates', async (t) => {
      * 背景：「可确认相互独立」才报数量；确认不了只报位置，绝不猜
      */
     const root = legacyProject({ candidates: 1 });
-    const cachePath = path.join(root, '.project-self-memory', 'cache.jsonl');
+    const cachePath = path.join(root, '.psm', 'cache.jsonl');
     fs.writeFileSync(cachePath, `${candidateLine('d1b2c3d4e5f601728394a5b6c7d8e9f', '好候选')}\n{坏行\n`);
     const plan = planSetup({ projectRoot: root });
     assert.equal(plan.legacyCandidates.independent, null);

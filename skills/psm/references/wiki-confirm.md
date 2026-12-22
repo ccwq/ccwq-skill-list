@@ -35,8 +35,8 @@
 
 宿主未注入 `wikiIo` 时使用项目内缺省实现，安全契约：
 
-- **首写创建（spec §3.1，工单 09 原生 Wiki）**：固定根目录与唯一索引 `index.md` 只在首次确认页写入时创建；预览、校验、未确认、只选短判断、`--setup` 接入均零创建（`resolveInsideWikiRoot` 只读、不 mkdir）。只管理 `.project-self-memory/wiki/`，不查找、不迁移、不采纳旧共享 Wiki。
-- **物理包含性**：相对路径解析后取最近现存父链 realpath，核对仍在固定 Wiki 根 `.project-self-memory/wiki/` 内；绝对路径、`..` 越界、符号链接逃逸、目录/非普通文件目标一律拒绝（错误名 `WikiIoRefused`）。
+- **首写创建（spec §3.1，工单 09 原生 Wiki）**：固定根目录与唯一索引 `index.md` 只在首次确认页写入时创建；预览、校验、未确认、只选短判断、`--setup` 接入均零创建（`resolveInsideWikiRoot` 只读、不 mkdir）。只管理 `.psm/wiki/`，不查找、不迁移、不采纳旧共享 Wiki。
+- **物理包含性**：相对路径解析后取最近现存父链 realpath，核对仍在固定 Wiki 根 `.psm/wiki/` 内；绝对路径、`..` 越界、符号链接逃逸、目录/非普通文件目标一律拒绝（错误名 `WikiIoRefused`）。
 - **真执行真回读**：授权索引更新逐条追加写入（临时文件 + rename 原子替换）并回读命中；正文回读逐字节比对。
 - **现场报告**：`verifyWikiPage` 返回 `exists` 与 `current`（现场正文），供并发守卫与按现状重预览取基准。
 

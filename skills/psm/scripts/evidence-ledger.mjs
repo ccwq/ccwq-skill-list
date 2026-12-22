@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Append-only, body-free evidence ledger for project-self-memory.
+ * Append-only, body-free evidence ledger for psm.
  *
  * The ledger deliberately lives outside memory.md.  memory.md remains the
  * human-curated source of record text while this file is the durable source
@@ -45,7 +45,7 @@ export function ledgerPaths(projectRoot, { baseDir } = {}) {
   const root = path.resolve(projectRoot || process.cwd());
   // 统一选址（spec §2.1 / 工单 14）：调用方传入选定库目录时账本与账本锁落在
   // 同一库；缺省维持旧目录形态，独立调用方行为不变。
-  const base = baseDir ? path.resolve(baseDir) : path.join(root, '.project-self-memory');
+  const base = baseDir ? path.resolve(baseDir) : path.join(root, '.psm');
   return { root, base, ledger: path.join(base, LEDGER_FILE), lock: path.join(base, LOCK_FILE) };
 }
 

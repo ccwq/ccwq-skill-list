@@ -1,7 +1,7 @@
 // 项目内缺省 Wiki 落盘 IO（工单 09，原生 Wiki 契约，spec §0.1/§3.1/§5）。
 //
 // 固定根：<所选库目录>/wiki/，唯一自动索引 index.md；
-// 库目录由统一选址决定（工单 14）：新库 .psm/wiki/，沿用旧库 .project-self-memory/wiki/。
+// 库目录由单槽选址决定（4.0.0）：固定为 .psm/wiki/。
 // 只由 PSM 管理，不查找、不迁移、不采纳任何旧共享 Wiki 位置。
 //
 // 安全契约（HC 门禁）：
@@ -111,7 +111,7 @@ function checkIndexUpdates(wikiRootAbs, updates) {
 }
 
 /**
- * 构造项目内缺省 Wiki IO（固定根 .project-self-memory/wiki/）。见模块头
+ * 构造项目内缺省 Wiki IO（固定根 .psm/wiki/）。见模块头
  * 注释的安全契约。首写创建由 applyWikiPage 的 mkdir 承担（只在确认写入
  * 路径上发生）；resolveInside/verifyWikiPath 均只读、零创建。
  */

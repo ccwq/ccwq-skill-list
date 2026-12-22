@@ -8,7 +8,7 @@
 // - 按「init 建库验证 → 写根规则」顺序执行（spec §0.1：不存在其他技能安装或
 //   验收步骤）；建库走 setup 专用通道（init --no-gitignore），不增删 .gitignore
 //   （spec §3.4）；legacy 裸 init 不变。
-// - 凭据（.project-self-memory/setup-resume.json，v2）记 targets 与逐文件预期
+// - 凭据（.psm/setup-resume.json，v2）记 targets 与逐文件预期
 //   SHA-256（来自同一确定性初始化器 init --dry-run），不存任务内容或授权；成功清除。
 // - 恢复前核对：凭据版本/阶段、已有文件逐字节摘要、targets 外路径——任一不符
 //   只诊断，不补写或重置。

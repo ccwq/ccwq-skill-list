@@ -34,7 +34,7 @@ const memory = (root) => path.join(dataBase(root), 'memory.md');
 /** 旧槽有效库 + 一条 pending 旧候选。 */
 function legacyProjectWithCandidate({ rule } = {}) {
   const root = temp();
-  fs.mkdirSync(path.join(root, '.project-self-memory'));
+  fs.mkdirSync(path.join(root, '.psm'));
   runCli(root, 'init');
   fs.writeFileSync(memory(root), store('0002') + record('0001', '正式记录'));
   const line = normaliseEntry({
@@ -44,7 +44,7 @@ function legacyProjectWithCandidate({ rule } = {}) {
     evidence: {}, source: 'old', created_at: '2026-09-01T00:00:00Z',
     processed_at: null, status: 'pending',
   });
-  fs.writeFileSync(path.join(root, '.project-self-memory', 'cache.jsonl'), JSON.stringify(line) + '\n');
+  fs.writeFileSync(path.join(root, '.psm', 'cache.jsonl'), JSON.stringify(line) + '\n');
   if (rule) fs.writeFileSync(path.join(root, 'AGENTS.md'), rule);
   return root;
 }
@@ -109,7 +109,7 @@ test('merge blockers', async (t) => {
     const root = legacyProjectWithCandidate();
     const outside = path.join(path.dirname(root), 'outside-candidates.jsonl');
     fs.writeFileSync(outside, '{"leaked":true}\n');
-    const cachePath = path.join(root, '.project-self-memory', 'cache.jsonl');
+    const cachePath = path.join(root, '.psm', 'cache.jsonl');
     fs.rmSync(cachePath);
     fs.symlinkSync(outside, cachePath, 'file');
     const plan = planSetup({ projectRoot: root });
@@ -139,30 +139,31 @@ test('merge blockers', async (t) => {
     assert.ok(!fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8').includes('使用 `psm` 读取'), '根规则零写入');
   });
 
-  await t.test('旧名扫描跳过两个数据槽与根 AGENTS.md，保留报告其他规则', () => {
+  await t.test('预检不再扫描项目里的旧名引用（4.0.0 性能边界）', () => {
     /**
-     * Given：项目含 .psm/（另一槽）、根 AGENTS.md（旧名句）、docs/rule.md（旧名引用）、
-     *       scripts/deploy.sh（旧名引用）
+     * Given：项目含 .psm/、根 AGENTS.md（旧句）、docs/rule.md 与 scripts/deploy.sh
+     *       （都引用旧名）
      * When：运行只读预检
-     * Then：oldNameReferences 不含两个数据槽内文件与根 AGENTS.md；仍报告
-     *       docs/rule.md 与 scripts/deploy.sh
-     * 背景：评审反馈第 3 点——最小修正跳过范围，保留其他项目规则的报告
+     * Then：计划里没有 oldNameReferences 字段；这些文件字节不变
+     * 背景：旧名全仓扫描已随 4.0.0 删除——它会递归读项目里的每个文本文件，
+     *       是接入耗时的主要来源
      */
     const root = legacyProjectWithCandidate({
       rule: '# 项目规则\n非简单项目任务开始时，读取相关项目记忆。\n任务结束后，只保存经过验证且可以复用的结论。记录范围包括事实、长期决策和避坑经验。\n',
     });
-    fs.mkdirSync(path.join(root, '.psm'));
-    fs.writeFileSync(path.join(root, '.psm', 'notes.md'), 'project-self-memory 在另一槽\n');
     fs.mkdirSync(path.join(root, 'docs'), { recursive: true });
-    fs.writeFileSync(path.join(root, 'docs', 'rule.md'), '参见 skills/project-self-memory/。\n');
+    fs.writeFileSync(path.join(root, 'docs', 'rule.md'), '参见旧技能目录。\n');
     fs.mkdirSync(path.join(root, 'scripts'), { recursive: true });
-    fs.writeFileSync(path.join(root, 'scripts', 'deploy.sh'), 'echo project-self-memory\n');
+    fs.writeFileSync(path.join(root, 'scripts', 'deploy.sh'), 'echo legacy-name\n');
+    const before = {
+      rule: fs.readFileSync(path.join(root, 'docs', 'rule.md'), 'utf8'),
+      script: fs.readFileSync(path.join(root, 'scripts', 'deploy.sh'), 'utf8'),
+      agents: fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8'),
+    };
     const plan = planSetup({ projectRoot: root });
-    const reported = plan.oldNameReferences.map((r) => r.path);
-    assert.ok(!reported.some((p) => p.includes('.psm' + path.sep)), '另一数据槽被跳过');
-    assert.ok(!reported.some((p) => p.endsWith('AGENTS.md')), '根规则本体被跳过');
-    assert.ok(!reported.some((p) => p.includes('.project-self-memory')), '所选库被跳过');
-    assert.ok(reported.some((p) => p.endsWith('rule.md')), '其他项目规则仍报告');
-    assert.ok(reported.some((p) => p.endsWith('deploy.sh')), '脚本仍报告');
+    assert.equal(plan.oldNameReferences, undefined, '旧名全仓扫描已删除');
+    assert.equal(fs.readFileSync(path.join(root, 'docs', 'rule.md'), 'utf8'), before.rule);
+    assert.equal(fs.readFileSync(path.join(root, 'scripts', 'deploy.sh'), 'utf8'), before.script);
+    assert.equal(fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8'), before.agents);
   });
 });

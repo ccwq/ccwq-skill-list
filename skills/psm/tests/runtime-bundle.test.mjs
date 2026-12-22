@@ -54,7 +54,7 @@ test('single file runs every command without the skill directory', () => {
 
   // 目录里除了记忆数据，没有源码、模块树、查看器产物或暂存文件（写子命令已退役）。
   const base = path.join(dir, '.psm');
-  assert.equal(fs.existsSync(path.join(dir, '.project-self-memory')), false);
+  assert.equal(fs.existsSync(path.join(dir, '.project-self-memory')), false, '旧目录名不得被创建');
   const files = fs.readdirSync(base)
     .filter((name) => fs.statSync(path.join(base, name)).isFile())
     .sort();
@@ -95,7 +95,7 @@ test('single file runs under no package, CommonJS and ESM projects', () => {
  */
 test('a deployed runtime binds to its own project regardless of cwd', () => {
   const elsewhere = temp();
-  for (const slot of ['.project-self-memory', '.psm']) {
+  for (const slot of ['.psm', '.psm']) {
     const project = temp();
     const source = path.join(project, slot, 'psm-cli.js');
     fs.mkdirSync(path.dirname(source), { recursive: true });
@@ -118,7 +118,7 @@ test('a deployed runtime binds to its own project regardless of cwd', () => {
  */
 test('an explicit project root overrides the runtime binding', () => {
   const bound = temp();
-  const boundFile = path.join(bound, '.project-self-memory', 'psm-cli.js');
+  const boundFile = path.join(bound, '.psm', 'psm-cli.js');
   fs.mkdirSync(path.dirname(boundFile), { recursive: true });
   fs.copyFileSync(distribution, boundFile);
   runIn(bound, boundFile, 'init');
@@ -126,7 +126,7 @@ test('an explicit project root overrides the runtime binding', () => {
   const explicit = temp();
   runIn(bound, boundFile, 'init', '--project-root', explicit);
   fs.writeFileSync(path.join(explicit, '.psm', 'memory.md'), store('0002') + record('0001', '显式项目记忆'));
-  fs.writeFileSync(path.join(bound, '.project-self-memory', 'memory.md'), store('0002') + record('0001', '绑定项目记忆'));
+  fs.writeFileSync(path.join(bound, '.psm', 'memory.md'), store('0002') + record('0001', '绑定项目记忆'));
 
   const out = execFileSync(process.execPath, [boundFile, 'read', '--project-root', explicit], { encoding: 'utf8' });
   assert.match(out, /显式项目记忆/);
@@ -160,14 +160,14 @@ test('paths with spaces and Chinese characters are handled', () => {
  */
 test('a symlinked runtime does not pretend to be a project copy', () => {
   const project = temp();
-  const link = path.join(project, '.project-self-memory', 'psm-cli.js');
+  const link = path.join(project, '.psm', 'psm-cli.js');
   fs.mkdirSync(path.dirname(link), { recursive: true });
   fs.symlinkSync(distribution, link);
 
   const elsewhere = temp();
   runIn(elsewhere, link, 'init');
   assert.ok(fs.existsSync(path.join(elsewhere, '.psm', 'memory.md')));
-  assert.equal(fs.existsSync(path.join(project, '.project-self-memory', 'memory.md')), false);
+  assert.equal(fs.existsSync(path.join(project, '.psm', 'memory.md')), false);
 });
 
 /**
@@ -178,7 +178,7 @@ test('a symlinked runtime does not pretend to be a project copy', () => {
  */
 test('relative content files stay relative to the launch cwd', () => {
   const project = temp();
-  const deployed = path.join(project, '.project-self-memory', 'psm-cli.js');
+  const deployed = path.join(project, '.psm', 'psm-cli.js');
   fs.mkdirSync(path.dirname(deployed), { recursive: true });
   fs.copyFileSync(distribution, deployed);
   runIn(project, deployed, 'init');
@@ -187,7 +187,7 @@ test('relative content files stay relative to the launch cwd', () => {
   fs.writeFileSync(path.join(workdir, 'conclusion.txt'), '相对路径正文');
   const out = execFileSync(process.execPath, [deployed, 'add', '--type', 'fact', '--content-file', 'conclusion.txt'], { encoding: 'utf8', cwd: workdir });
   assert.equal(out.trim(), '0001');
-  assert.match(fs.readFileSync(path.join(project, '.project-self-memory', 'memory.md'), 'utf8'), /相对路径正文/);
+  assert.match(fs.readFileSync(path.join(project, '.psm', 'memory.md'), 'utf8'), /相对路径正文/);
 });
 
 /**
@@ -268,17 +268,18 @@ test('preview and CLI share one store and one concurrency contract', async () =>
     assert.match(onDisk, /CLI 写入的结论/);
     assert.doesNotMatch(onDisk, /preview 覆盖/);
 
-    // 旧槽出现后，当前库身份变化；即使用最新正文版本也不能写原来的新库。
+    // 库目录的物理身份被换掉后，即使用最新正文版本也不能写原来的库。
     const latest = await fetch(`${base}/api/snapshot`, { headers: { Authorization: `Bearer ${token}` } }).then((r) => r.json());
-    const legacy = path.join(dir, '.project-self-memory');
-    fs.mkdirSync(legacy);
+    const moved = path.join(dir, 'moved-away');
+    fs.renameSync(path.join(dir, '.psm'), moved);
+    fs.cpSync(moved, path.join(dir, '.psm'), { recursive: true });
+    fs.rmSync(moved, { recursive: true, force: true });
     const drift = await fetch(`${base}/api/records/0001`, {
       method: 'PATCH',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ store_revision: latest.store_revision, content: '目录漂移后的编辑', type: 'fact', status: 'active' }),
     });
     assert.equal(drift.status, 409);
-    assert.deepEqual(fs.readdirSync(legacy), []);
     assert.equal(fs.readFileSync(path.join(dir, '.psm', 'memory.md'), 'utf8'), onDisk);
   } finally { child.kill(); }
 });

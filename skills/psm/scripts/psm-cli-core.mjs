@@ -12,12 +12,14 @@
 export function createCli(deps) {
   // Node 内建模块。
   const { fs, path, crypto, process, http } = deps;
-  // 统一选址（spec §2.1 / 工单 14，用户确认口径）：已有 .project-self-memory/
-  // 就沿用（含空目录——空是所选库的缺库状态，归 §2 状态表，不是改选理由）；
-  // 没有旧目录才选 .psm/；两者并存用旧并报告；旧路径异常固定诊断目标为旧路径、
-  // 不回退 .psm。选址器由调用方注入（scripts/data-root.mjs），核心零 import
-  // 可被单文件打包；缺省用内置只读实现，保证独立调用方行为一致。
-  const selectDataRoot = deps.selectDataRoot || builtinSelectDataRoot;
+  // 单槽选址（4.0.0）：数据目录唯一为 .psm/；旧目录名 .project-self-memory/
+  // 已彻底废弃，只在 .psm/ 缺失时被探测一次、且仅用于给出迁移提示。选址器必须
+  // 由调用方注入（scripts/data-root.mjs），核心零 import 可被单文件打包。4.0.0
+  // 起不再保留内置兜底实现——两份实现曾导致语义漂移，缺失注入即启动失败。
+  if (typeof deps.selectDataRoot !== 'function') {
+    throw Error('createCli 需要注入 selectDataRoot（见 scripts/data-root.mjs）');
+  }
+  const selectDataRoot = deps.selectDataRoot;
   // 同目录存储模块（命名空间直传，便于 preview 复用同一套核心）。
   const { store, lock, ledger, tags, cache } = deps;
   // 查看器服务与页面：preview 直接复用，不另造一套读写核心。
@@ -71,9 +73,8 @@ export function createCli(deps) {
   const die = (message) => { console.error(`PSM_ERROR: ${message}`); process.exit(1); };
   const json = (data) => console.log(JSON.stringify(data, null, 2));
   /**
-   * 运行时绑定：单文件产物落在某项目的库目录内时（.project-self-memory/ 或
-   * 新槽 .psm/，工单 14），该项目就是默认记忆库。用真实路径判定，指向全局
-   * 产物的链接不会伪装成项目独立副本。
+   * 运行时绑定：单文件产物落在某项目的库目录内时（4.0.0 起只有 .psm/），该项
+   * 目就是默认记忆库。用真实路径判定，指向全局产物的链接不会伪装成项目独立副本。
    */
   let boundRootCache;
   function boundProjectRoot() {
@@ -82,20 +83,23 @@ export function createCli(deps) {
     try {
       const real = fs.realpathSync(selfPath);
       const dir = path.dirname(real);
-      const slot = path.basename(dir);
-      if (slot === '.project-self-memory' || slot === '.psm') boundRootCache = path.dirname(dir);
+      if (path.basename(dir) === '.psm') boundRootCache = path.dirname(dir);
     } catch { /* 运行时文件不可读：按未绑定处理 */ }
     return boundRootCache;
   }
   /**
    * 项目解析优先级：显式 --project-root → 运行时绑定所属项目 → 启动 cwd。
    * 相对 --project-root 按启动 cwd 解析。
-   * 数据目录统一选址（spec §2.1 / 工单 14）：有旧库用旧库，无旧库才选 .psm/；
-   * 两者并存沿用旧库，旧路径异常只诊断、不静默回退（诊断目标固定旧路径）。
-   * root 仍是项目根；base 是选中的库目录，memory/config 等全部派生自 base，
-   * 保证从根状态到实际文件、锁同一库。
+   *
+   * 选址结果按项目根进程内缓存：单条命令里 paths() 会被调用数十次，而选址每次
+   * 都要 lstat 探测目录形态。缓存只在显式失效后重算——写路径落盘前与
+   * --expect-data-root 校验都会失效，因此乐观并发与「同名目录被换掉不能复用旧
+   * 授权」的语义不变。
    */
+  let pathsCache;
+  function invalidatePaths() { pathsCache = undefined; }
   function paths() {
+    if (pathsCache !== undefined) return pathsCache;
     const root = path.resolve(opt('--project-root') || boundProjectRoot() || process.cwd());
     const picked = selectDataRoot(root);
     const expected = opt('--expect-data-root');
@@ -103,12 +107,13 @@ export function createCli(deps) {
       throw Error('PSM_CONFLICT: 所选库目录已变化，须重新预览并确认');
     }
     const base = picked.dir;
-    return {
+    pathsCache = {
       root, base,
-      slot: picked.slot, dataRootDiagnostics: picked.diagnostics, dataRootCoexistence: picked.coexistence,
+      slot: picked.slot, legacyDir: picked.legacyDir ?? null,
+      dataRootDiagnostics: picked.diagnostics,
       memory: path.join(base, 'memory.md'), config: path.join(base, 'config.yaml'),
-      legacy: path.join(root, 'self-memory', 'memory.md'),
     };
+    return pathsCache;
   }
   /** 存储模块统一经 baseDir 覆盖使用同一选址库目录（锁/账本/cache/标签同库）。 */
   const baseOpt = () => ({ baseDir: paths().base });
@@ -146,7 +151,9 @@ export function createCli(deps) {
   function save(model) {
     mustWritable(model);
     // 写前复核：真正落盘前重新判定库状态。库在检查之后被替换或损坏时拒绝写入，
-    // 不落任何文件，也不补缺、不重置。
+    // 不落任何文件，也不补缺、不重置。选址缓存在这里显式失效——写路径不能用
+    // 命令早期解析出的目录结论。
+    invalidatePaths();
     requireWritableLibrary();
     syncProjections(model);
     const p = paths();
@@ -238,7 +245,7 @@ export function createCli(deps) {
     return model;
   }
 
-  function configText(config) { return `# project-self-memory 自动化配置，仅控制行为，不保存经验。
+  function configText(config) { return `# psm 自动化配置，仅控制行为，不保存经验。
 # 请通过 memory.mjs config 命令修改；未知、重复或非法值会使自动行为 fail-closed。
 
 # Given：配置格式需要与当前运行时兼容。
@@ -369,12 +376,14 @@ min_freshness: ${config.min_freshness}
   ]);
   const LIBRARY_LABELS = {
     missing: '缺库',
+    unmigrated: '待迁移',
     half_initialized: '半初始化',
     corrupt: '核心损坏',
     valid: '有效库',
   };
   const LIBRARY_NEXT_STEP = {
     missing: '接入方法：显式运行 init 完成接入；本次任务继续独立进行，不猜测历史结论。',
+    unmigrated: '迁移方法：运行 migrate-slot --preview 查看计划，确认后 migrate-slot --apply 搬迁到 .psm/。',
     half_initialized: '只读诊断：记忆库不完整，维护操作停止；请显式修复或清理该目录。',
     corrupt: '停用整库读写：不补缺、不重置；请用 diagnose 查看失败点。',
     valid: '记忆库可用。',
@@ -405,6 +414,8 @@ min_freshness: ${config.min_freshness}
   /**
    * 判定当前项目的记忆库状态。
    * - missing：目录不存在或完全为空（两者都表示「未使用项目记忆」）。
+   * - unmigrated：.psm/ 不存在但检测到已废弃的旧目录；读、写、召回全部停用，
+   *   只给出迁移指引。4.0.0 起旧目录名不再是有效库标识。
    * - half_initialized：必要文件不全、配置键不全，或目录含来源不明的内容。
    * - corrupt：配置、正文或证据账本损坏；指出失败点，不补缺、不重置。
    * - valid：核心校验通过（零记录也算有效）；仅标签异常时只停用标签检索。
@@ -416,6 +427,15 @@ min_freshness: ${config.min_freshness}
       reasons: [], missing_files: [], unknown_entries: [],
       tags_enabled: true, tags_diagnostics: [], writable: false,
     };
+    // 待迁移优先于其它判定：旧目录不是活动库，不能按缺库或损坏处理。
+    const pending = p.dataRootDiagnostics.find((item) => item.severity === 'unmigrated');
+    if (pending) {
+      state.state = 'unmigrated'; state.label = LIBRARY_LABELS.unmigrated;
+      state.failure_point = '目录';
+      state.reasons.push(`${pending.dir}：${pending.issue}`);
+      state.migration_source = pending.dir;
+      return state;
+    }
     const unsafe = p.dataRootDiagnostics.find((item) => item.severity === 'unusable');
     if (unsafe) {
       state.state = 'corrupt'; state.label = LIBRARY_LABELS.corrupt; state.failure_point = '目录';
@@ -500,6 +520,9 @@ min_freshness: ${config.min_freshness}
     if (state.state === 'missing') {
       return '未使用项目记忆库（目录不存在或为空）。接入方法：显式运行 init 完成接入；本次任务继续独立进行，不猜测历史结论。';
     }
+    if (state.state === 'unmigrated') {
+      return `检测到已废弃的旧库目录，记忆未读取：${state.reasons.join('；')}。先运行 migrate-slot --preview 查看迁移计划，确认后 --apply 搬迁到 .psm/。`;
+    }
     if (state.state === 'half_initialized') {
       return `记忆库不完整，仅提供只读诊断：${state.reasons.join('；')}。维护操作已停止。`;
     }
@@ -513,6 +536,9 @@ min_freshness: ${config.min_freshness}
   function libraryGateError(state, action) {
     if (state.state === 'missing') {
       return Error(`${action}：未使用项目记忆库（记忆库目录不存在或为空）。${LIBRARY_NEXT_STEP.missing} 维护操作已停止。`);
+    }
+    if (state.state === 'unmigrated') {
+      return Error(`${action}：检测到已废弃的旧库目录，4.0.0 起不再识别。${state.reasons.join('；')}。${LIBRARY_NEXT_STEP.unmigrated}`);
     }
     if (state.state === 'half_initialized') {
       return Error(`${action}：记忆库不完整（只读诊断）。${state.reasons.join('；')}。不补缺、不重置；请先显式修复或清理该目录。`);
@@ -534,16 +560,18 @@ min_freshness: ${config.min_freshness}
   /** 显式维护命令的前置门禁：库必须已存在，维护命令不得顺带建库。 */
   function requireLibraryPresent(command) {
     const state = libraryState();
-    if (state.state === 'missing') throw libraryGateError(state, `拒绝${command}`);
+    if (state.state === 'missing' || state.state === 'unmigrated') throw libraryGateError(state, `拒绝${command}`);
     return state;
   }
 
   /**
    * 显式修复类命令（init / evidence migrate）的门禁：
    * 缺库只允许 init 接入，半初始化允许补齐缺失文件，核心损坏一律拒绝。
+   * 待迁移一律拒绝——旧目录里的数据尚未搬迁，init 不得在它旁边建一份空库。
    */
   function requireRepairableLibrary(command) {
     const state = libraryState();
+    if (state.state === 'unmigrated') throw libraryGateError(state, `拒绝${command}`);
     if (state.state === 'missing') {
       if (command === 'init') return state;
       throw libraryGateError(state, `拒绝${command}`);
@@ -819,7 +847,7 @@ min_freshness: ${config.min_freshness}
       notice: libraryNotice(state),
       next_step: LIBRARY_NEXT_STEP[state.state],
       data_root: paths().base,
-      coexistence: paths().dataRootCoexistence,
+      migration_source: state.migration_source ?? null,
     });
   }
 
@@ -1064,6 +1092,13 @@ min_freshness: ${config.min_freshness}
   function recallCommand() {
     const { wikiNeed, wikiPage, noLoad, query } = parseRecallArgs();
     lastQuery = query;
+    // 待迁移是硬停：旧目录里的记忆既不能读也不能当线索用。--no-load 之外一律
+    // 直接失败并给出迁移指引，不降级成「未使用项目记忆」——那会让用户以为
+    // 记忆丢了，进而可能重新 init 出一份空库。
+    if (!noLoad) {
+      const pending = libraryState();
+      if (pending.state === 'unmigrated') throw libraryGateError(pending, '拒绝召回');
+    }
     // 读页前先钉住库根身份：selection 与正文读取之间库目录被换掉（junction 换指、
     // 同名替换）时按冲突拒绝，不用旧 realTarget 读新现场。
     const expectedRoot = noLoad ? null : opt('--expect-data-root') ?? (deps.dataRootIdentity ? deps.dataRootIdentity(paths().root) : null);
@@ -1129,6 +1164,8 @@ min_freshness: ${config.min_freshness}
     // 应用：持既有 memory.lock，在锁内复核库有效与库根身份，再比 revision。
     const lease = acquireMemoryLockSync(p.root, baseOpt());
     try {
+      // 锁内重新选址：预览到应用之间库目录可能被换掉或迁移。
+      invalidatePaths();
       const locked = libraryState();
       if (locked.state !== 'valid') throw libraryGateError(locked, '拒绝 Wiki 保存');
       if (expectedRoot !== null && deps.dataRootIdentity && deps.dataRootIdentity(p.root) !== expectedRoot) {
@@ -1222,6 +1259,8 @@ min_freshness: ${config.min_freshness}
   }
   /** Explicit taxonomy writes share the memory lock; never serialize the main store. */
   function saveTaxonomy(makeNext) {
+    // 写路径重新选址：不用命令早期解析出的目录结论。
+    invalidatePaths();
     const p = paths();
     const lease = acquireMemoryLockSync(p.root, baseOpt());
     try {
@@ -1284,25 +1323,115 @@ min_freshness: ${config.min_freshness}
   }
 
   function groups() { const sub = args[1]; requireWritableLibrary(); const model = loadStore(); mustWritable(model); if (sub === 'show') return json({ dimension: model.store.group_dimension, groups: model.groups }); if (sub === 'apply') { const plan = JSON.parse(fs.readFileSync(path.resolve(opt('--plan-file')), 'utf8')); if (!plan.group_dimension || !Array.isArray(plan.groups) || !plan.assignments || typeof plan.assignments !== 'object') throw Error('分组计划必须包含非空 group_dimension、groups、assignments'); const ids = new Set(); for (const g of plan.groups) { if (!g || !/^[a-z0-9][a-z0-9-]*$/.test(g.id) || !g.title || !g.scope || ids.has(g.id)) throw Error('分组计划含非法或重复 group'); ids.add(g.id); } const old = new Set(model.groups.map((x) => x.id)); if ([...old].some((id) => !ids.has(id))) throw Error('groups apply 不得删除既有稳定 group ID'); const recordIds = new Set(model.records.map((x) => x.id)); if (Object.keys(plan.assignments).length !== recordIds.size || Object.keys(plan.assignments).some((id) => !recordIds.has(id))) throw Error('assignments 必须完整且仅覆盖现存记录'); for (const id of recordIds) { const target = plan.assignments[id]; if (target !== null && !ids.has(target)) throw Error(`记录 ${id} 指向未知分组`); } model.groups = plan.groups; model.store.group_dimension = plan.group_dimension; for (const record of model.records) record.group = plan.assignments[record.id]; save(model); return console.log('PSM_GROUPS_APPLIED'); } if (sub === 'rename') { const group = model.groups.find((x) => x.id === args[2]); if (!group) throw Error('未知分组'); group.title = opt('--title') || group.title; group.scope = opt('--scope') || group.scope; save(model); return console.log('PSM_GROUP_RENAMED'); } if (sub === 'move') { const target = opt('--to'); if (target !== null && !model.groups.some((x) => x.id === target)) throw Error('未知目标分组'); for (const id of (opt('--ids') || '').split(',').filter(Boolean)) find(model, id).group = target; save(model); return console.log('PSM_GROUP_MOVED'); } throw Error('未知 groups 子命令'); }
-  function sha(bytes) { return crypto.createHash('sha256').update(bytes).digest('hex'); }
-  function legacySource() {
-    const file = paths().legacy; const bytes = fs.existsSync(file) ? fs.readFileSync(file) : Buffer.alloc(0);
-    const text = bytes.toString('utf8'); const split = /(?:\r?\n)[ \t]*(?:\r?\n)/g; const items = []; let start = 0; let match;
-    while ((match = split.exec(text))) { const raw = text.slice(start, match.index); if (raw.trim()) { const begin = Buffer.byteLength(text.slice(0, start)); const end = Buffer.byteLength(text.slice(0, match.index)); const segment = bytes.subarray(begin, end); items.push({ start: begin, end, bytes: segment, source_hash: sha(segment) }); } start = match.index + match[0].length; }
-    const tail = text.slice(start); if (tail.trim()) { const begin = Buffer.byteLength(text.slice(0, start)); items.push({ start: begin, end: bytes.length, bytes: bytes.subarray(begin), source_hash: sha(bytes.subarray(begin)) }); }
-    return { bytes, snapshot: sha(bytes), items };
+  // --- 旧库目录一次性迁移（migrate-slot）-----------------------------------
+  // 4.0.0 起 .project-self-memory/ 不再是有效库标识，migrate-slot 是唯一搬迁
+  // 手段。两段式：默认只读出计划（零写入），--apply 才落盘。
+  //
+  // 应用顺序保守优先：复制到暂存目录 → rename 为 .psm/ → 逐文件 SHA-256 比对
+  // → 全部一致后才删除旧目录。任一步失败都清理本次创建的新目录，旧目录自始至终
+  // 不被修改——迁移是「要么完整成功、要么完全没动」的操作。
+  const MIGRATE_SOURCE_NAME = '.project-self-memory';
+  const MIGRATE_TARGET_NAME = '.psm';
+  // 锁文件是进程瞬态状态而非数据：搬过去只会让新库看起来被一个已死属主占着。
+  const MIGRATE_SKIP = new Set(['memory.lock', 'evidence.lock', 'cache.lock']);
+
+  /** 递归列出目录内的常规文件（相对路径）；符号链接与非常规项记入 skipped。 */
+  function listMigrationFiles(base, rel = '', out = { files: [], skipped: [] }) {
+    let entries = [];
+    try { entries = fs.readdirSync(path.join(base, rel), { withFileTypes: true }); }
+    catch (error) { throw Error(`无法读取 ${path.join(base, rel)}：${error.message}`); }
+    for (const entry of entries) {
+      const relPath = rel ? path.join(rel, entry.name) : entry.name;
+      if (entry.isSymbolicLink()) { out.skipped.push({ path: relPath, reason: '符号链接' }); continue; }
+      // 目录同样按锁名跳过：复制阶段的 filter 按 basename 生效，盘点必须与它口径
+      // 一致，否则会盘点出不会被复制的文件，导致校验必然失败。
+      if (MIGRATE_SKIP.has(entry.name)) { out.skipped.push({ path: relPath, reason: '锁文件（进程瞬态，不迁移）' }); continue; }
+      if (entry.isDirectory()) { listMigrationFiles(base, relPath, out); continue; }
+      if (!entry.isFile()) { out.skipped.push({ path: relPath, reason: '非常规文件' }); continue; }
+      out.files.push(relPath);
+    }
+    return out;
   }
-  function writePrepared(file, bytes) { const temp = `${file}.psm-${process.pid}-${Date.now()}.tmp`; fs.writeFileSync(temp, bytes); return temp; }
-  function legacy() { const sub = args[1]; const source = legacySource(); if (sub === 'scan') return json({ snapshot: source.snapshot, items: source.items.map((item, i) => ({ temporary_id: `U${String(i + 1).padStart(3, '0')}`, source_hash: item.source_hash, content: item.bytes.toString('utf8') })) }); if (sub !== 'migrate') throw Error('未知 legacy 子命令'); requireWritableLibrary(); const plan = JSON.parse(fs.readFileSync(path.resolve(opt('--plan-file')), 'utf8')); if (plan.snapshot !== source.snapshot || !Array.isArray(plan.items)) throw Error('legacy 计划快照不匹配或缺少 items'); const seen = new Set();
-    for (const item of plan.items) { const index = Number(String(item.temporary_id).slice(1)) - 1; const sourceItem = source.items[index]; if (!/^U\d{3,}$/.test(item.temporary_id) || seen.has(item.temporary_id)) throw Error('temporary_id 必须唯一'); seen.add(item.temporary_id); if (!sourceItem || sourceItem.source_hash !== item.source_hash) throw Error(`legacy 原始范围或 hash 不匹配: ${item.temporary_id}`); }
-    const model = loadStore(); mustWritable(model); const removed = []; const result = [];
-    for (const item of plan.items) { const index = Number(item.temporary_id.slice(1)) - 1; if (!TYPES.has(item.type) || !item.content || (item.group && !model.groups.some((x) => x.id === item.group))) { result.push({ temporary_id: item.temporary_id, ok: false, reason: '类型、正文或分组非法' }); continue; }
-      const contractErrors = contentContractErrors(item.content);
-      if (contractErrors.length) { result.push({ temporary_id: item.temporary_id, ok: false, reason: `新正文不符合单行契约：${contractErrors.join('；')}` }); continue; }
-      const id = newId(model); model.records.push({ id, type: item.type, status: 'active', positive: 0, negative: 0, created_at: timestamp(), last_scored_at: '', content: String(item.content).trim(), group: item.group || null }); removed.push(source.items[index]); result.push({ temporary_id: item.temporary_id, ok: true, id }); }
-    // Validate both output bytes before either durable replacement; legacy is renamed first so memory is never ahead of it.
-    mustWritable(model); const newMemory = Buffer.from(serialize(model), 'utf8'); const pieces = []; let cursor = 0; for (const item of [...removed].sort((a, b) => a.start - b.start)) { pieces.push(source.bytes.subarray(cursor, item.start)); cursor = item.end; } pieces.push(source.bytes.subarray(cursor)); const newLegacy = Buffer.concat(pieces);
-    const p = paths(); const legacyTemp = writePrepared(p.legacy, newLegacy); const memoryTemp = writePrepared(p.memory, newMemory); try { fs.renameSync(legacyTemp, p.legacy); fs.renameSync(memoryTemp, p.memory); } catch (e) { if (fs.existsSync(legacyTemp)) fs.unlinkSync(legacyTemp); if (fs.existsSync(memoryTemp)) fs.unlinkSync(memoryTemp); throw e; } json(result); }
+
+  /** 目录形态：'dir' | 'symlink' | 'missing' | 'unusable'。 */
+  function pathKind(target) {
+    try {
+      const st = fs.lstatSync(target);
+      if (st.isSymbolicLink()) return 'symlink';
+      return st.isDirectory() ? 'dir' : 'unusable';
+    } catch (error) { return error.code === 'ENOENT' ? 'missing' : 'unusable'; }
+  }
+
+  function migrateSlot() {
+    const root = path.resolve(opt('--project-root') || boundProjectRoot() || process.cwd());
+    const source = path.join(root, MIGRATE_SOURCE_NAME);
+    const target = path.join(root, MIGRATE_TARGET_NAME);
+    const apply = has('--apply');
+    const blockers = [];
+
+    const sourceKind = pathKind(source);
+    const targetKind = pathKind(target);
+    if (sourceKind === 'missing') blockers.push(`源目录不存在：${source}`);
+    else if (sourceKind !== 'dir') blockers.push(`源路径不是普通目录（${sourceKind}）：${source}`);
+    if (targetKind !== 'missing') blockers.push(`目标已存在：${target}；不合并、不覆盖，请先人工处理`);
+
+    const inventory = sourceKind === 'dir' ? listMigrationFiles(source) : { files: [], skipped: [] };
+    const files = inventory.files.map((rel) => {
+      const bytes = fs.readFileSync(path.join(source, rel));
+      return { path: rel, bytes: bytes.length, sha256: shaBytes(bytes) };
+    });
+    const totalBytes = files.reduce((sum, f) => sum + f.bytes, 0);
+
+    if (!apply) {
+      return json({
+        command: 'migrate-slot', mode: 'preview',
+        source, target,
+        files, skipped: inventory.skipped,
+        total_bytes: totalBytes,
+        blockers,
+        ready: blockers.length === 0,
+        next_step: blockers.length ? '先消除 blockers 再重新预览' : '确认计划后运行 migrate-slot --apply 执行搬迁',
+      });
+    }
+
+    if (blockers.length) throw Error(`迁移被拒绝：${blockers.join('；')}`);
+
+    const staging = path.join(root, `${MIGRATE_TARGET_NAME}.migrating-${process.pid}-${Date.now()}`);
+    let renamed = false;
+    try {
+      fs.cpSync(source, staging, {
+        recursive: true, errorOnExist: true, force: false,
+        filter: (src) => !MIGRATE_SKIP.has(path.basename(src)),
+      });
+      fs.renameSync(staging, target);
+      renamed = true;
+      // rename 之后逐文件核对：目标必须与源逐字节一致，否则整体回滚。
+      const mismatched = [];
+      for (const f of files) {
+        let digest = null;
+        try { digest = shaBytes(fs.readFileSync(path.join(target, f.path))); } catch { /* 读不到即不一致 */ }
+        if (digest !== f.sha256) mismatched.push(f.path);
+      }
+      if (mismatched.length) throw Error(`校验失败，目标与源不一致：${mismatched.join('、')}`);
+      // 校验全部通过后才删除旧目录——这是整个流程里唯一破坏性的一步。
+      fs.rmSync(source, { recursive: true, force: true });
+    } catch (error) {
+      // 回滚：清理本次创建的暂存与目标目录；源目录从未被修改。
+      try { fs.rmSync(staging, { recursive: true, force: true }); } catch { /* 可能已 rename */ }
+      if (renamed) { try { fs.rmSync(target, { recursive: true, force: true }); } catch { /* 尽力清理 */ } }
+      throw Error(`迁移失败，已回滚（旧目录原封不动）：${error.message}`);
+    }
+
+    invalidatePaths();
+    return json({
+      command: 'migrate-slot', mode: 'apply',
+      source, target,
+      migrated_files: files.length, total_bytes: totalBytes,
+      skipped: inventory.skipped,
+      note: '旧目录已删除。若库内存在 setup-resume.json（接入中断凭据），其目录身份已失效，需重新预览。',
+    });
+  }
+
   function evidence() {
     const sub = args[1];
     if (sub === 'validate') return json(validateLedger(paths().root, baseOpt()));
@@ -1382,13 +1511,16 @@ min_freshness: ${config.min_freshness}
   // 自动流程（auto_save / auto_rate）只写 cache；cache 进记忆库的唯一入口是
   // `cache apply`（skill 层 `-c`）。cache 与记忆库用独立的 cache.lock 分层：
   // cache.lock → memory.lock，绝不反向。
+  // 屏蔽块标记刻意保留旧名字面量：它是用户 .gitignore 里已存在的块界定符。改名会
+  // 让 3.x 写下的旧块变成孤儿，4.0.0 的 init 再追加一块重复内容。标记只是字符串
+  // 常量，不参与选址、不产生运行时开销。
   const CACHE_IGNORE_START = '# >>> project-self-memory cache >>>';
   const CACHE_IGNORE_END = '# <<< project-self-memory cache <<<';
 
   function ensureCacheIgnored(root) {
     const file = path.join(root, '.gitignore');
     // 运行时产物一律不入库：暂存区、锁文件与备份目录。
-    // 屏蔽路径跟随实际选中的库目录（工单 14）：新库是 .psm/，旧库是 .project-self-memory/。
+    // 屏蔽路径跟随实际选中的库目录（4.0.0 起固定为 .psm/）。
     const slot = path.basename(paths().base);
     const block = `${CACHE_IGNORE_START}\n# 运行时产物：跨会话暂存与并发锁，不入版本库\n/${slot}/cache.jsonl\n/${slot}/cache.lock\n/${slot}/memory.lock\n/${slot}/evidence.lock\n/${slot}/backups\n${CACHE_IGNORE_END}\n`;
     const current = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
@@ -1665,7 +1797,12 @@ min_freshness: ${config.min_freshness}
       + '仅保留只读的 list / show 用于旧候选复核');
   }
 
-  async function main() { const command = args[0]; try { if (command === 'init') return initialize(); if (command === 'validate') return validate(); if (command === 'diagnose') return diagnose(); if (command === 'library-status') return libraryStatus(); if (command === 'recall') return recallCommand(); if (command === 'wiki') return await wikiCommand(); if (command === 'read') return read(); if (command === 'preview') return preview(); if (command === 'runtime') return runtimeCommand(); if (command === 'tags') return tagsCommand(); if (command === 'catalog') { validateLedger(paths().root, baseOpt()); const model = loadStore(); const invalid = new Set(validateModel(model).filter((x) => x.kind === 'record').map((x) => x.id)); if (opt('--by') === 'tag') { const active = model.records.filter((r) => r.status === 'active' && !invalid.has(r.id)); const result = tagCatalog(active); if (!result.length) console.error(`PSM_CATALOG: ${JSON.stringify({ mode: 'tag', tag_count: 0, record_count: active.length, next_command: active.length ? null : 'init' })}`); return json(result); } const active = model.records.filter((r) => r.status === 'active' && !invalid.has(r.id)); const groups = model.groups.map((g) => ({ ...g, count: active.filter((r) => r.group === g.id).length })); if (!groups.length) console.error(`PSM_CATALOG: ${JSON.stringify({ mode: 'group', group_count: 0, record_count: active.length, next_command: active.length ? 'catalog --by tag' : 'init' })}`); return json(groups); } if (command === 'inspect') { const model = loadStore(); if (has('--legacy')) { const source=legacySource(); return json({ snapshot: source.snapshot, items: source.items.map((item, i) => ({ temporary_id: `U${String(i + 1).padStart(3, '0')}`, source_hash: item.source_hash, content: item.bytes.toString('utf8') })) }); } validateLedger(paths().root, baseOpt()); if (/^\d/.test(args[1] || '')) return json(projectRecord(paths().root, find(model, args[1]), baseOpt())); if (has('--trim-candidates')) return json(model.records.map((r) => projectRecord(paths().root, r, baseOpt())).filter((r) => r.positive - r.negative < 0 || (r.negative >= 3 && r.negative >= r.positive))); return json(has('--groups') ? model.groups : model); } if (command === 'add') return add(); if (command === 'update') return update(); if (command === 'status') { requireWritableLibrary(); const m=loadStore(); mustWritable(m); const r=find(m,args[1]); expectRecordVersion(m, r.id); if(!STATUS.has(args[2])) throw Error('状态非法'); r.status=args[2]; save(m); return console.log(r.id); } if (command === 'delete') { requireWritableLibrary(); const m=loadStore(); mustWritable(m); const ids=new Set((opt('--ids')||'').split(',').filter(Boolean)); if (opt('--expect-version') !== null) { if (ids.size !== 1) throw Error('--expect-version 只支持单 ID 删除'); expectRecordVersion(m, [...ids][0]); } m.records=m.records.filter((r)=>!ids.has(r.id)); save(m); return console.log('PSM_DELETED'); } if (command === 'score') return score('normal'); if (command === 'score-reset') return score('reset'); if (command === 'score-repair') return score('repair'); if (command === 'merge') return merge(); if (command === 'groups' || command === 'group') return groups(); if (command === 'legacy') return legacy(); if (command === 'evidence' || command === 'migrate-evidence') return evidence(); if (command === 'cache') return cacheCommand(); if (command === 'config') return config(); if (command === 'viewer') return viewerCommand(); if (command === 'migrate-schema') { const model=loadStore(); if(model.store?.version === '1') return console.log('PSM_NO_MIGRATION: 当前已是 v1，无可迁移前版'); throw Error('未知或未来结构化版本不能迁移'); } throw Error('未知命令'); } catch (e) { die(e.message); } }
+  // 待迁移是全局硬停（4.0.0）：除诊断与迁移本身外，所有命令一律拒绝——旧目录里
+  // 的数据既不能读、不能写，也不能当线索用。library-status 与 diagnose 仍可运行：
+  // 它们正是报告「待迁移」并给出迁移指引的入口。
+  const UNMIGRATED_ALLOWED = new Set(['library-status', 'diagnose', 'migrate-slot']);
+
+  async function main() { const command = args[0]; try { if (!UNMIGRATED_ALLOWED.has(command)) { const pending = libraryState(); if (pending.state === 'unmigrated') throw libraryGateError(pending, '拒绝执行'); } if (command === 'init') return initialize(); if (command === 'validate') return validate(); if (command === 'diagnose') return diagnose(); if (command === 'library-status') return libraryStatus(); if (command === 'recall') return recallCommand(); if (command === 'wiki') return await wikiCommand(); if (command === 'read') return read(); if (command === 'preview') return preview(); if (command === 'runtime') return runtimeCommand(); if (command === 'tags') return tagsCommand(); if (command === 'catalog') { validateLedger(paths().root, baseOpt()); const model = loadStore(); const invalid = new Set(validateModel(model).filter((x) => x.kind === 'record').map((x) => x.id)); if (opt('--by') === 'tag') { const active = model.records.filter((r) => r.status === 'active' && !invalid.has(r.id)); const result = tagCatalog(active); if (!result.length) console.error(`PSM_CATALOG: ${JSON.stringify({ mode: 'tag', tag_count: 0, record_count: active.length, next_command: active.length ? null : 'init' })}`); return json(result); } const active = model.records.filter((r) => r.status === 'active' && !invalid.has(r.id)); const groups = model.groups.map((g) => ({ ...g, count: active.filter((r) => r.group === g.id).length })); if (!groups.length) console.error(`PSM_CATALOG: ${JSON.stringify({ mode: 'group', group_count: 0, record_count: active.length, next_command: active.length ? 'catalog --by tag' : 'init' })}`); return json(groups); } if (command === 'inspect') { const model = loadStore(); validateLedger(paths().root, baseOpt()); if (/^\d/.test(args[1] || '')) return json(projectRecord(paths().root, find(model, args[1]), baseOpt())); if (has('--trim-candidates')) return json(model.records.map((r) => projectRecord(paths().root, r, baseOpt())).filter((r) => r.positive - r.negative < 0 || (r.negative >= 3 && r.negative >= r.positive))); return json(has('--groups') ? model.groups : model); } if (command === 'add') return add(); if (command === 'update') return update(); if (command === 'status') { requireWritableLibrary(); const m=loadStore(); mustWritable(m); const r=find(m,args[1]); expectRecordVersion(m, r.id); if(!STATUS.has(args[2])) throw Error('状态非法'); r.status=args[2]; save(m); return console.log(r.id); } if (command === 'delete') { requireWritableLibrary(); const m=loadStore(); mustWritable(m); const ids=new Set((opt('--ids')||'').split(',').filter(Boolean)); if (opt('--expect-version') !== null) { if (ids.size !== 1) throw Error('--expect-version 只支持单 ID 删除'); expectRecordVersion(m, [...ids][0]); } m.records=m.records.filter((r)=>!ids.has(r.id)); save(m); return console.log('PSM_DELETED'); } if (command === 'score') return score('normal'); if (command === 'score-reset') return score('reset'); if (command === 'score-repair') return score('repair'); if (command === 'merge') return merge(); if (command === 'groups' || command === 'group') return groups(); if (command === 'migrate-slot') return migrateSlot(); if (command === 'evidence' || command === 'migrate-evidence') return evidence(); if (command === 'cache') return cacheCommand(); if (command === 'config') return config(); if (command === 'viewer') return viewerCommand(); if (command === 'migrate-schema') { const model=loadStore(); if(model.store?.version === '1') return console.log('PSM_NO_MIGRATION: 当前已是 v1，无可迁移前版'); throw Error('未知或未来结构化版本不能迁移'); } throw Error('未知命令'); } catch (e) { die(e.message); } }
 
   /**
    * 唯一入口：注入参数后运行一次命令。
@@ -1677,61 +1814,11 @@ min_freshness: ${config.min_freshness}
       && !['--project-root', '--expect-data-root'].includes(raw[i - 1]));
     opt = (name) => { const i = raw.indexOf(name); return i < 0 ? null : raw[i + 1]; };
     has = (name) => args.includes(name);
+    // 选址缓存按命令重置：run() 可能被宿主多次调用（MemorySession 等），每次
+    // 的项目根与参数都可能不同，不能跨调用复用。
+    invalidatePaths();
     return main();
   }
 
-  /**
-   * 内置选址（缺省实现，仅在调用方未注入时使用）：与 scripts/data-root.mjs 同语义。
-   * 正常路径由入口注入统一选址模块，避免两份语义漂移。
-   */
-  function builtinSelectDataRoot(projectRoot) {
-    const root = path.resolve(projectRoot || process.cwd());
-    const legacyDir = path.join(root, '.project-self-memory');
-    const newDir = path.join(root, '.psm');
-    const diagnostics = [];
-    const classify = (dir) => {
-      try {
-        const st = fs.lstatSync(dir);
-        if (st.isSymbolicLink()) return 'symlink';
-        if (st.isDirectory()) return 'dir';
-        return 'unusable';
-      } catch (error) {
-        return error.code === 'ENOENT' ? 'missing' : 'unusable';
-      }
-    };
-    const legacyKind = classify(legacyDir);
-    const newKind = classify(newDir);
-    const coexistence = { used: legacyDir, unused: newDir, note: '两库并存：继续使用旧库，不动 .psm/。不合并、不搬动、不删除数据。' };
-    if (legacyKind === 'dir') {
-      let entries = [];
-      let unreadable = null;
-      try { entries = fs.readdirSync(legacyDir); } catch (error) { unreadable = `${error.code ?? 'EUNKNOWN'}: ${error.message}`; }
-      if (unreadable) {
-        diagnostics.push({ severity: 'unusable', dir: legacyDir, issue: `旧库目录不可读取（${unreadable}）`, handling: '停用记忆、只读诊断；不静默切换到 .psm。' });
-        return { slot: 'legacy', dir: legacyDir, diagnostics, coexistence: null };
-      }
-      if (!entries.length) {
-        // 空旧目录：目录已存在即沿用旧槽；缺库判定交给 libraryState（§2 状态表）。
-        diagnostics.push({ severity: 'info', dir: legacyDir, issue: '旧库目录存在但完全为空', handling: '按 §2 缺库处理（提示接入）；目录已存在即沿用，不改选 .psm。' });
-        return { slot: 'legacy', dir: legacyDir, diagnostics, coexistence: newKind === 'dir' ? coexistence : null };
-      }
-      const required = ['memory.md', 'config.yaml', 'evidence.jsonl'];
-      const missing = required.filter((f) => { try { return !fs.statSync(path.join(legacyDir, f)).isFile(); } catch { return true; } });
-      if (missing.length) {
-        diagnostics.push({ severity: 'half-initialized', dir: legacyDir, issue: `旧库非空但核心文件不全（缺 ${missing.join('、')}）`, handling: '半初始化处理：停用记忆、只读诊断；仅显式接入符合续建条件时补缺，不静默切换到 .psm。' });
-      }
-      return { slot: 'legacy', dir: legacyDir, diagnostics, coexistence: newKind === 'dir' ? coexistence : null };
-    }
-    if (legacyKind === 'symlink' || legacyKind === 'unusable') {
-      diagnostics.push({
-        severity: 'unusable', dir: legacyDir,
-        issue: legacyKind === 'symlink' ? '旧库路径是符号链接，不是普通目录，不能安全当库目录使用' : '旧库路径存在但不是普通目录',
-        handling: '停用记忆、只读诊断；不静默切换到 .psm。',
-      });
-      return { slot: 'legacy', dir: legacyDir, diagnostics, coexistence: null };
-    }
-    return { slot: 'new', slotReason: 'legacy-missing', dir: newDir, diagnostics, coexistence: null };
-  }
-
-  return { run, builtinSelectDataRoot };
+  return { run };
 }

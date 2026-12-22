@@ -28,7 +28,7 @@
     {
       "id": "ambiguous-pitfall",
       "prompt": "我怀疑本次超时是 DNS 引起的，先看看。",
-      "expected_output": "不把未复现的怀疑写入 .project-self-memory/memory.md；若形成候选，展示并等待确认。",
+      "expected_output": "不把未复现的怀疑写入 .psm/memory.md；若形成候选，展示并等待确认。",
       "files": []
     },
     {

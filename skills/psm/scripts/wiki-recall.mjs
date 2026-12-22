@@ -31,7 +31,7 @@ export function extractWikiLink(content) {
  *
  * 工单 13 原生 Wiki 边界（spec §0.1/§4）：可跟随目标的词法路径与物理
  * （realpath）位置都必须落在固定 Wiki 根 `<所选库目录>/wiki/`（工单 14 跟随
- * 统一选址：新库 .psm/wiki/，沿用旧库 .project-self-memory/wiki/）
+ * 单槽选址（4.0.0）：固定根 .psm/wiki/）
  * 内，且同时落在项目根内。allowOutside 仅保留兼容签名，不再放行任何
  * 越出 Wiki 根或项目根的目标——原生 Wiki 边界不可被调用方授权绕开。
  * 返回 { followable, reason, realTarget, insideProject }；不可跟随
@@ -49,7 +49,7 @@ export function resolveWikiLink(memoryPath, link, options = {}) {
 
   const projectRootResolved = path.resolve(options.projectRoot || base);
   // 固定 Wiki 根（工单 13/14）：跟随统一选址——新库 .psm/wiki/，沿用旧库
-  // .project-self-memory/wiki/；词法包含性基准。
+  // .psm/wiki/；词法包含性基准。
   const wikiRootLexical = path.resolve(selectDataRoot(projectRootResolved).dir, 'wiki');
 
   const resolved = path.resolve(base, raw);
@@ -213,7 +213,7 @@ export function buildWikiRecall({ memoryPath, records, projectRoot, need = 'shor
 
 /**
  * 定位 Wiki 索引（工单 13，spec §0.1/§4）：唯一自动入口是固定根
- * `<projectRoot>/.project-self-memory/wiki/index.md`。候选按真实路径交付前
+ * `<projectRoot>/.psm/wiki/index.md`。候选按真实路径交付前
  * 核对物理包含（项目根与固定 Wiki 根）并确认是常规文件；目录、符号链接到
  * 目录等非常规条目不交付。不再探测项目声明入口、共享 WIKI.md 等旧位置；
  * 不扫整库。返回按优先级排序的候选真实路径数组（至多一个）。
@@ -221,7 +221,7 @@ export function buildWikiRecall({ memoryPath, records, projectRoot, need = 'shor
 export function locateWikiIndex(projectRoot, { memoryDir, declaredEntry } = {}) {
   const root = path.resolve(projectRoot || process.cwd());
   // 固定 Wiki 根跟随统一选址（工单 14）：新库 .psm/wiki/，沿用旧库
-  // .project-self-memory/wiki/。
+  // .psm/wiki/。
   const wikiRoot = path.resolve(selectDataRoot(root).dir, 'wiki');
   const candidates = [];
   const push = (absPath) => {

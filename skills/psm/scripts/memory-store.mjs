@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Shared store core for project-self-memory.
+ * Shared store core for psm.
  *
  * memory.mjs (CLI) and the view-memoery.js builder both consume this module so
  * parsing, validation and serialization never drift between the two writers.
@@ -145,7 +145,7 @@ export function editGuard({ content, type, status }) {
  * Deterministic single-line body contract for newly written content.
  *
  * Applies to every entry point that supplies NEW record text (CLI add/update/
- * merge, legacy migrate, MemorySession auto-save, viewer PATCH). Historical
+ * merge, MemorySession auto-save, viewer PATCH). Historical
  * multiline records stay readable; they are only re-checked when their content
  * actually changes. The contract covers structural constraints only — meaning,
  * voice and one-fact-per-sentence remain host responsibilities, not CLI claims.

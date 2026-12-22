@@ -146,9 +146,9 @@ test('等价提示句已存在时计划跳过根规则写入', () => {
  */
 test('半初始化库的接入只诊断不补写', () => {
   const projectRoot = freshProject('half');
-  fs.mkdirSync(path.join(projectRoot, '.project-self-memory'), { recursive: true });
-  fs.writeFileSync(path.join(projectRoot, '.project-self-memory', 'config.yaml'), 'version: 1\nauto_load: true\nauto_save: true\nauto_rate: true\n');
-  fs.writeFileSync(path.join(projectRoot, '.project-self-memory', 'memory.md'), '<!-- <psm-store version="1" next_id="0001" group_dimension="" /> -->\n');
+  fs.mkdirSync(path.join(projectRoot, '.psm'), { recursive: true });
+  fs.writeFileSync(path.join(projectRoot, '.psm', 'config.yaml'), 'version: 1\nauto_load: true\nauto_save: true\nauto_rate: true\n');
+  fs.writeFileSync(path.join(projectRoot, '.psm', 'memory.md'), '<!-- <psm-store version="1" next_id="0001" group_dimension="" /> -->\n');
   const before = snapshotTree(projectRoot);
 
   const plan = planSetup({ projectRoot });
@@ -306,7 +306,7 @@ test('库目录为项目外联接时预检阻断且零写入', () => {
   const projectRoot = freshProject('junction-lib');
   const outside = path.join(temp(), 'outside-lib-target');
   fs.mkdirSync(outside, { recursive: true });
-  fs.symlinkSync(outside, path.join(projectRoot, '.project-self-memory'), 'junction');
+  fs.symlinkSync(outside, path.join(projectRoot, '.psm'), 'junction');
   const before = snapshotTree(projectRoot);
 
   const plan = planSetup({ projectRoot });

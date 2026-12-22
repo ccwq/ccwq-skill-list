@@ -1,8 +1,11 @@
-// 工单10 切片4：根规则旧名差异预览与确认替换（spec §6.2，工单04 卡 2）。
+// 根规则旧句差异预览与确认替换。
 //
-// 契约：/psm --setup 只对根 AGENTS.md 展示旧名（project-self-memory 时代）规则
-// 替换差异，确认才改；其他位置（项目内脚本、其他文档、全局配置）发现旧名引用
-// 时只在计划里报告位置，不代改。旧名替换差异未确认前整体 blocked（零写入）。
+// 契约：/psm --setup 只对根 AGENTS.md 展示旧时代规则替换差异，确认才改；替换
+// 差异未确认前整体 blocked（零写入）。
+//
+// 4.0.0 起旧名全仓扫描已删除：接入不再递归读项目里的每个文本文件去找旧名引用
+// （那是接入耗时的主要来源）。根规则这一处的替换差异仍然保留——它只读
+// AGENTS.md 一个文件，且是用户升级项目规则的实际需要。
 //
 // 旧句（基线 4325aa4 根 README 同文，用户项目副本照抄两行）：
 //   非简单项目任务开始时，读取相关项目记忆。
@@ -22,14 +25,13 @@ const { planSetup, RULE_SENTENCE } = await import('../scripts/setup-preflight.mj
 const { runSetup } = await import('../scripts/setup-runner.mjs');
 
 const runCli = (root, ...argv) => execFileSync(process.execPath, [cli, '--project-root', root, ...argv], { encoding: 'utf8', env: { ...process.env, PSM_QUIET: '1' } });
-const temp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'psm-oldname-'));
+const temp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'psm-oldrule-'));
 
 const OLD_RULE_LINES = '非简单项目任务开始时，读取相关项目记忆。\n任务结束后，只保存经过验证且可以复用的结论。记录范围包括事实、长期决策和避坑经验。';
 
-/** 旧槽有效库 + 根 AGENTS.md 含旧名规则。 */
-function legacyProjectWithOldRule(extraFiles = {}) {
+/** 有效库 + 根 AGENTS.md 含旧时代规则。 */
+function projectWithOldRule(extraFiles = {}) {
   const root = temp();
-  fs.mkdirSync(path.join(root, '.project-self-memory'));
   runCli(root, 'init');
   fs.writeFileSync(path.join(root, 'AGENTS.md'), `# 项目规则\n${OLD_RULE_LINES}\n`);
   for (const [name, content] of Object.entries(extraFiles)) {
@@ -39,17 +41,17 @@ function legacyProjectWithOldRule(extraFiles = {}) {
   return root;
 }
 
-test('setup previews old-name root rule replacement', async (t) => {
+test('setup previews old root rule replacement', async (t) => {
 
-  await t.test('旧名规则识别为 replace-preview：整体 blocked，确认前零写入', () => {
+  await t.test('旧规则识别为 replace-preview：整体 blocked，确认前零写入', () => {
     /**
-     * Given：旧槽有效库，根 AGENTS.md 只含旧名时代的两行规则（提到「项目记忆」）
+     * Given：有效库，根 AGENTS.md 只含旧时代的两行规则（提到「项目记忆」）
      * When：运行只读预检
      * Then：rootRule.state='old-name'、action='replace'，附差异预览（old/new 文本）；
      *       blocked=true；AGENTS.md 字节不变
-     * 背景：spec §6.2「展示旧名替换差异，确认才改」；未确认前不得写入
+     * 背景：展示替换差异、确认才改；未确认前不得写入
      */
-    const root = legacyProjectWithOldRule();
+    const root = projectWithOldRule();
     const before = fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8');
     const plan = planSetup({ projectRoot: root });
     assert.equal(plan.rootRule.state, 'old-name');
@@ -57,21 +59,21 @@ test('setup previews old-name root rule replacement', async (t) => {
     assert.ok(plan.rootRule.diffPreview, '带差异预览');
     assert.match(plan.rootRule.diffPreview.old, /非简单项目任务开始时，读取相关项目记忆/);
     assert.equal(plan.rootRule.diffPreview.new, RULE_SENTENCE);
-    assert.equal(plan.blocked, true, '旧名替换未确认前阻断接入写入');
+    assert.equal(plan.blocked, true, '替换未确认前阻断接入写入');
     assert.equal(fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8'), before);
   });
 
-  await t.test('旧名替换被确认后：仅根规则换句，其他文件不动', () => {
+  await t.test('替换被确认后：仅根规则换句，其他文件不动', () => {
     /**
      * Given：同一项目，用户已看过预览并批准（approvedPlan 原样传回）
      * When：runSetup confirmed=true
      * Then：ok=true；AGENTS.md 变为含标准提示句（且不再含旧句），除 AGENTS.md 与
      *       凭据区外其他文件字节不变
-     * 背景：确认才改；替换只碰根规则一处
+     * 背景：确认才改；替换只碰根规则一处，不代改项目里的脚本与文档
      */
-    const root = legacyProjectWithOldRule({
-      'scripts/deploy.sh': '#!/bin/sh\necho project-self-memory\n',
-      'docs/notes.md': '见 skills/project-self-memory/。\n',
+    const root = projectWithOldRule({
+      'scripts/deploy.sh': '#!/bin/sh\necho legacy-name\n',
+      'docs/notes.md': '见旧技能目录。\n',
     });
     const plan = runSetup({ projectRoot: root }).plan;
     const filesBefore = Object.fromEntries(
@@ -87,15 +89,14 @@ test('setup previews old-name root rule replacement', async (t) => {
     }
   });
 
-  await t.test('其他位置的旧名引用只报告不代改：计划带 oldNameReferences', () => {
+  await t.test('预检不再扫描项目里的旧名引用（4.0.0 性能边界）', () => {
     /**
      * Given：项目里 scripts/deploy.sh 与 docs/notes.md 引用旧名
      * When：运行只读预检
-     * Then：plan.oldNameReferences 列出两个文件位置；rootRule 之外不产生任何
-     *       写入计划；预检后文件字节不变
-     * 背景：spec §6.2「其他位置仅报告」；不代改脚本/文档/全局设置
+     * Then：计划里没有 oldNameReferences 字段；预检不读这些文件，字节不变
+     * 背景：旧名全仓扫描已随 4.0.0 删除——它是接入耗时的主要来源
      */
-    const root = legacyProjectWithOldRule({
+    const root = projectWithOldRule({
       'scripts/deploy.sh': '#!/bin/sh\necho project-self-memory\n',
       'docs/notes.md': '见 skills/project-self-memory/。\n',
     });
@@ -103,11 +104,7 @@ test('setup previews old-name root rule replacement', async (t) => {
       ['scripts/deploy.sh', 'docs/notes.md', 'AGENTS.md'].map((f) => [f, fs.readFileSync(path.join(root, f), 'utf8')]),
     );
     const plan = planSetup({ projectRoot: root });
-    assert.ok(Array.isArray(plan.oldNameReferences));
-    const reported = plan.oldNameReferences.map((r) => r.path);
-    assert.ok(reported.some((p) => p.endsWith('deploy.sh')), '脚本旧名被报告');
-    assert.ok(reported.some((p) => p.endsWith('notes.md')), '文档旧名被报告');
-    assert.ok(!reported.some((p) => p.endsWith('AGENTS.md')), '根规则走 replace 差异，不在其他位置报告里');
+    assert.equal(plan.oldNameReferences, undefined, '旧名全仓扫描已删除');
     for (const [f, content] of Object.entries(before)) {
       assert.equal(fs.readFileSync(path.join(root, f), 'utf8'), content, `${f} 预检零触碰`);
     }
@@ -120,7 +117,7 @@ test('setup previews old-name root rule replacement', async (t) => {
      * Then：拒绝执行（批准绑定失配），零写入
      * 背景：授权绑定展示内容，现场变化须重新预览
      */
-    const root = legacyProjectWithOldRule();
+    const root = projectWithOldRule();
     const plan = runSetup({ projectRoot: root }).plan;
     fs.appendFileSync(path.join(root, 'AGENTS.md'), '\n新增一行。\n');
     const before = fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8');

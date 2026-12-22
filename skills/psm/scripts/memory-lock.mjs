@@ -15,9 +15,8 @@ export const EVIDENCE_LOCK_FILE = 'evidence.lock';
 
 export function memoryPaths(projectRoot, { baseDir } = {}) {
   const root = path.resolve(projectRoot || process.cwd());
-  // 统一选址（spec §2.1 / 工单 14）：调用方传入选定库目录时锁与备份落在同一库；
-  // 缺省维持旧目录形态，独立调用方行为不变。
-  const base = baseDir ? path.resolve(baseDir) : path.join(root, '.project-self-memory');
+  // 单槽选址（4.0.0）：调用方传入所选库目录时锁与备份落在同一库；缺省即 .psm/。
+  const base = baseDir ? path.resolve(baseDir) : path.join(root, '.psm');
   return {
     root,
     base,

@@ -26,7 +26,7 @@ node <skill-path>/runtime-dist/psm-cli.js <command> [options]
 所有命令与 `preview` 使用同一优先级：
 
 1. 显式 `--project-root`（相对路径按启动 cwd 解析）；
-2. 运行时落在某项目的 `.project-self-memory/` 内时，绑定该项目；
+2. 运行时落在某项目的 `.psm/` 内时，绑定该项目；
 3. 其余安装位置使用当前工作目录。
 
 绑定按运行时文件的真实位置判定：项目里指向全局产品的链接不会被当成项目独立副本。不自动向父目录猜测项目，不创建其它项目的记忆库。
@@ -61,11 +61,11 @@ node <skill-path>/runtime-dist/psm-cli.js runtime status
 node <skill-path>/runtime-dist/psm-cli.js runtime update
 ```
 
-部署目标固定为 `<project-root>/.project-self-memory/psm-cli.js`，只落这一个文件：不复制 skill 指令、参考文档、源码模块、测试或旧查看器产物。消费项目无需额外清单文件，发行信息随运行时内联。
+部署目标固定为 `<project-root>/.psm/psm-cli.js`，只落这一个文件：不复制 skill 指令、参考文档、源码模块、测试或旧查看器产物。消费项目无需额外清单文件，发行信息随运行时内联。
 
 - `runtime install`：目标缺失时部署；目标与当前官方产物字节相同则报告无变化；目标已存在且不是当前官方产物时拒绝覆盖，提示改用 `runtime update` 或人工处理。符号链接一律拒绝。
 - `runtime status`：只读输出稳定 JSON，至少含 `exists`、`official`、`up_to_date` 与可定位的 `diagnostics`，另附 `hash`、`symlink`、`target`、`distribution`、`runtime_version`。不写库、不写运行时。
-- `runtime update`：只替换能被当前发行信息识别的官方旧产物；当前版报告无变化。未知内容、本地修改、符号链接与非普通文件拒绝覆盖，不跟随链接写穿。替换前备份原文件到 `.project-self-memory/backups/`，备份或准备阶段失败保留原文件。升级不修改记忆正文、评分账本、配置或 cache。
+- `runtime update`：只替换能被当前发行信息识别的官方旧产物；当前版报告无变化。未知内容、本地修改、符号链接与非普通文件拒绝覆盖，不跟随链接写穿。替换前备份原文件到 `.psm/backups/`，备份或准备阶段失败保留原文件。升级不修改记忆正文、评分账本、配置或 cache。
 
 官方识别基于发行文件字节哈希：当前官方产物是本次运行的发行文件本身，已发布的历史版本哈希记录在发行信息里。哈希用于识别已知产物字节，不是可独立认证来源的签名机制。
 

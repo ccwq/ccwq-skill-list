@@ -1,6 +1,6 @@
 # Disposable-copy 安装卫生
 
-安装或验证 host adapter 时，应把 Skill 复制到临时目录，再从不同 `cwd` 启动。不要把验证产生的 `.agents`、`skills-lock.json`、`.pid`、`.port`、`.stream` 或 `.project-self-memory` 运行时目录写回 source Skill 或项目根。
+安装或验证 host adapter 时，应把 Skill 复制到临时目录，再从不同 `cwd` 启动。不要把验证产生的 `.agents`、`skills-lock.json`、`.pid`、`.port`、`.stream` 或 `.psm` 运行时目录写回 source Skill 或项目根。
 
 验收至少包括：
 

@@ -3,15 +3,15 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { selectDataRoot } from '../scripts/data-root.mjs';
+import { selectDataRoot, SLOT, UNMIGRATED_SLOT } from '../scripts/data-root.mjs';
 
-// 本文件是工单 14 第一切片的窄测试：只测目录选择模块（纯选址，零写入），
-// 不接线 CLI / setup / viewer / 核心链路。环境变量 TEMP/TMP/TMPDIR 已由运行
-// 脚本指到 worktree 内登记目录 .scratch/14-temp（见 .scratch/14-temp/REGISTRY.md）。
+// 本文件只测目录选择模块（纯选址，零写入），不接线 CLI / setup / viewer / 核心链路。
+// 4.0.0 起库目录唯一为 .psm/；旧目录名只在 .psm/ 缺失时被探测一次，用于区分
+// 「真缺库」与「待迁移」。
 
 /** 创建一个全新空项目根，用完由各用例自行清理。 */
 function newProject() {
-  return fs.mkdtempSync(path.join(os.tmpdir(), 'psm-14-root-'));
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'psm-root-'));
 }
 
 test('新项目：选址选 .psm 且零写入', () => {
@@ -23,122 +23,143 @@ test('新项目：选址选 .psm 且零写入', () => {
     // When 调用 selectDataRoot 做纯选址
     const picked = selectDataRoot(root);
 
-    // Then 选中新槽位 .psm，且项目根内没有创建任何目录（零写入）
+    // Then 选中 .psm，且项目根内没有创建任何目录（零写入）
     assert.equal(picked.slot, 'new');
-    assert.equal(picked.dir, path.join(root, '.psm'));
+    assert.equal(picked.dir, path.join(root, SLOT));
+    assert.equal(picked.legacyDir, null);
+    assert.deepEqual(picked.diagnostics, []);
     assert.deepEqual(fs.readdirSync(root), before);
-    assert.equal(fs.existsSync(path.join(root, '.psm')), false);
+    assert.equal(fs.existsSync(path.join(root, SLOT)), false);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
 
-test('已有旧库：优先沿用旧库，不选 .psm', () => {
-  // Given 一个已有完整旧库 .project-self-memory/ 的项目根
+test('已有 .psm 库：直接使用，旧目录不被探测也不影响选址', () => {
+  // Given 一个已有 .psm/ 库、同时残留旧目录的项目根
   const root = newProject();
   try {
-    fs.mkdirSync(path.join(root, '.project-self-memory'), { recursive: true });
+    fs.mkdirSync(path.join(root, SLOT), { recursive: true });
+    fs.writeFileSync(path.join(root, SLOT, 'memory.md'), '# store\n');
+    fs.mkdirSync(path.join(root, UNMIGRATED_SLOT), { recursive: true });
+    fs.writeFileSync(path.join(root, UNMIGRATED_SLOT, 'memory.md'), '# legacy\n');
+
+    // When 选址
+    const picked = selectDataRoot(root);
+
+    // Then 选 .psm；旧目录既不被选中也不产生诊断（有库项目零兼容开销）
+    assert.equal(picked.slot, 'new');
+    assert.equal(picked.dir, path.join(root, SLOT));
+    assert.equal(picked.legacyDir, null);
+    assert.deepEqual(picked.diagnostics, []);
+    // 两侧数据原样：选址不合并、不搬动、不删除
+    assert.ok(fs.existsSync(path.join(root, SLOT, 'memory.md')));
+    assert.ok(fs.existsSync(path.join(root, UNMIGRATED_SLOT, 'memory.md')));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('只有旧目录、无 .psm：判为待迁移，不当活动库', () => {
+  // Given 一个只有完整旧库、没有 .psm/ 的项目根
+  const root = newProject();
+  try {
+    fs.mkdirSync(path.join(root, UNMIGRATED_SLOT), { recursive: true });
     for (const f of ['memory.md', 'config.yaml', 'evidence.jsonl']) {
-      fs.writeFileSync(path.join(root, '.project-self-memory', f), '# legacy\n');
+      fs.writeFileSync(path.join(root, UNMIGRATED_SLOT, f), '# legacy\n');
     }
 
     // When 选址
     const picked = selectDataRoot(root);
 
-    // Then 选旧槽位旧路径；.psm 不被选中、也不被创建
-    assert.equal(picked.slot, 'legacy');
-    assert.equal(picked.dir, path.join(root, '.project-self-memory'));
-    assert.equal(fs.existsSync(path.join(root, '.psm')), false);
-    // 旧库诊断无半初始化问题
-    assert.ok(!picked.diagnostics.some((d) => d.severity === 'half-initialized'));
+    // Then 判为待迁移：选中路径仍是 .psm（未被创建），旧目录只作为迁移来源报告
+    assert.equal(picked.slot, 'unmigrated');
+    assert.equal(picked.dir, path.join(root, SLOT));
+    assert.equal(picked.legacyDir, path.join(root, UNMIGRATED_SLOT));
+    assert.ok(picked.diagnostics.some((d) => d.severity === 'unmigrated' && d.dir === path.join(root, UNMIGRATED_SLOT)));
+    // 零写入：.psm 不出现，旧目录原样
+    assert.equal(fs.existsSync(path.join(root, SLOT)), false);
+    assert.ok(fs.existsSync(path.join(root, UNMIGRATED_SLOT, 'memory.md')));
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
 
-test('两库并存：仍用旧库，并明示报告未使用的新路径', () => {
-  // Given 旧库完整、.psm/ 也存在的项目根
+test('只有空的旧目录：同样判为待迁移（空目录也是待迁移，不是缺库）', () => {
+  // Given 一个只有空旧目录的项目根
   const root = newProject();
   try {
-    fs.mkdirSync(path.join(root, '.project-self-memory'), { recursive: true });
-    for (const f of ['memory.md', 'config.yaml', 'evidence.jsonl']) {
-      fs.writeFileSync(path.join(root, '.project-self-memory', f), '# legacy\n');
-    }
-    fs.mkdirSync(path.join(root, '.psm'), { recursive: true });
+    fs.mkdirSync(path.join(root, UNMIGRATED_SLOT));
 
     // When 选址
     const picked = selectDataRoot(root);
 
-    // Then 仍选旧库，且并存报告明示所用旧路径与未使用的新路径
-    assert.equal(picked.slot, 'legacy');
-    assert.ok(picked.coexistence, '并存时必须给出报告');
-    assert.equal(picked.coexistence.used, path.join(root, '.project-self-memory'));
-    assert.equal(picked.coexistence.unused, path.join(root, '.psm'));
-    // 不合并、不搬动、不删除：两侧数据原样
-    assert.ok(fs.existsSync(path.join(root, '.project-self-memory', 'memory.md')));
-    assert.ok(fs.existsSync(path.join(root, '.psm')));
+    // Then 待迁移优先于缺库：提示用户迁移而不是引导重新 init 覆盖认知
+    assert.equal(picked.slot, 'unmigrated');
+    assert.equal(picked.legacyDir, path.join(root, UNMIGRATED_SLOT));
+    assert.deepEqual(fs.readdirSync(path.join(root, UNMIGRATED_SLOT)), []);
+    assert.equal(fs.existsSync(path.join(root, SLOT)), false);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
 
-test('旧路径是目录链接：拒绝当库使用、不回退 .psm，诊断固定指向旧路径', () => {
-  // Given .project-self-memory 位置是一个目录链接（junction，指向项目外）
+test('.psm 是目录链接：拒绝当库使用，只诊断不写入', () => {
+  // Given .psm 位置是一个目录链接（junction，指向项目外）
   const root = newProject();
-  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'psm-14-outside-'));
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'psm-outside-'));
   try {
-    fs.symlinkSync(outside, path.join(root, '.project-self-memory'), 'junction');
+    fs.symlinkSync(outside, path.join(root, SLOT), 'junction');
 
     // When 选址
     const picked = selectDataRoot(root);
 
-    // Then 不静默切换到 .psm：选中槽位仍是旧路径（供调用层固定诊断/审批目标），
-    // 并给出 unusable 诊断说明原因
-    assert.notEqual(picked.slot, 'new');
-    assert.equal(picked.dir, path.join(root, '.project-self-memory'));
-    assert.equal(fs.existsSync(path.join(root, '.psm')), false);
-    assert.ok(picked.diagnostics.some((d) => d.severity === 'unusable' && d.dir === path.join(root, '.project-self-memory')));
+    // Then 诊断固定指向 .psm 路径，说明原因；不创建任何目录
+    assert.equal(picked.slot, 'new');
+    assert.equal(picked.dir, path.join(root, SLOT));
+    assert.ok(picked.diagnostics.some((d) => d.severity === 'unusable' && d.dir === path.join(root, SLOT)));
     // 链接目标（项目外目录）原样不动
-    assert.ok(fs.existsSync(path.join(outside)));
+    assert.ok(fs.existsSync(outside));
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
     fs.rmSync(outside, { recursive: true, force: true });
   }
 });
 
-test('旧路径是普通文件：拒绝当库使用、不回退 .psm', () => {
-  // Given .project-self-memory 位置是一个普通文件
+test('.psm 是普通文件：拒绝当库使用，只诊断不写入', () => {
+  // Given .psm 位置是一个普通文件
   const root = newProject();
   try {
-    fs.writeFileSync(path.join(root, '.project-self-memory'), 'not a library');
+    fs.writeFileSync(path.join(root, SLOT), 'not a library');
 
     // When 选址
     const picked = selectDataRoot(root);
 
-    // Then 不选 .psm、不创建 .psm，诊断给出 unusable 说明
-    assert.notEqual(picked.slot, 'new');
-    assert.equal(picked.dir, path.join(root, '.project-self-memory'));
-    assert.equal(fs.existsSync(path.join(root, '.psm')), false);
+    // Then 给出 unusable 诊断；不创建目录、不改写该文件
+    assert.equal(picked.slot, 'new');
     assert.ok(picked.diagnostics.some((d) => d.severity === 'unusable'));
+    assert.equal(fs.readFileSync(path.join(root, SLOT), 'utf8'), 'not a library');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
 
-test('旧目录存在但完全为空：仍沿用旧槽（空是缺库状态，不改选 .psm）', () => {
-  // Given 只有一个空 .project-self-memory/ 目录的项目根
+test('.psm 存在时不再探测旧目录（性能边界）', () => {
+  // Given 一个 .psm/ 已存在、且旧目录路径是一个无法读取的异常形态的项目根
   const root = newProject();
   try {
-    fs.mkdirSync(path.join(root, '.project-self-memory'));
+    fs.mkdirSync(path.join(root, SLOT), { recursive: true });
+    fs.writeFileSync(path.join(root, SLOT, 'memory.md'), '# store\n');
+    // 旧目录位置放一个普通文件：若实现仍去探测它，结果里会出现 legacyDir
+    fs.writeFileSync(path.join(root, UNMIGRATED_SLOT), 'stray file');
 
     // When 选址
     const picked = selectDataRoot(root);
 
-    // Then 目录已存在即沿用旧槽；零写入（空目录原样、.psm 不出现）
-    assert.equal(picked.slot, 'legacy');
-    assert.equal(picked.dir, path.join(root, '.project-self-memory'));
-    assert.equal(fs.existsSync(path.join(root, '.psm')), false);
-    assert.deepEqual(fs.readdirSync(path.join(root, '.project-self-memory')), []);
+    // Then 完全不受旧目录影响：正常路径不做任何旧目录探测
+    assert.equal(picked.slot, 'new');
+    assert.equal(picked.legacyDir, null);
+    assert.deepEqual(picked.diagnostics, []);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

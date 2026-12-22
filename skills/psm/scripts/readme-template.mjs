@@ -1,37 +1,31 @@
-// readme-template.mjs — PSM 库内 README 纯渲染模板（工单 14 README 切片，未接线）。
+// readme-template.mjs — PSM 库内 README 纯渲染模板。
 //
-// 规格 §3.5/§3.6 与工单 14 指针：`/psm --setup` 预览在所选库补缺 README，批准
-// 才新建，已有 README 原样保留；README 是可选说明文档，不替代核心文件，不是
-// 核心库的一部分。实际写入只发生在后续确认接入流程；本模块只做纯渲染。
+// 规格 §3.5/§3.6：`/psm --setup` 预览在所选库补缺 README，批准才新建，已有
+// README 原样保留；README 是可选说明文档，不替代核心文件，不是核心库的一部分。
+// 实际写入只发生在后续确认接入流程；本模块只做纯渲染。
 //
 // 模板内容按派发与规格固定为：
 // - 简述 PSM、文件用途和预览命令；
-// - 预览命令分槽位分支：旧库且已有可信旧查看器 → 从项目根运行
-//   `node .project-self-memory/view-memoery.js`（历史拼写原样保留，不部署、
-//   不升级、不把它当新版查看器）；新库或无旧脚本 →
-//   `node <psm-skill-dir>/runtime-dist/psm-cli.js preview`，解释占位；
+// - 预览命令分两支：库内已有可信旧查看器 → 从项目根运行
+//   `node .psm/view-memoery.js`（历史拼写原样保留，不部署、不升级、不把它当
+//   新版查看器）；否则 → `node <psm-skill-dir>/runtime-dist/psm-cli.js preview`；
 // - 说明单次/会话关闭、移除项目触发规则、卸载保留数据、备份后手动删除。
 
 /**
  * 渲染库内 README 文本。
  * @param {object} ctx 渲染上下文
- * @param {'new'|'legacy'} ctx.slot 选址槽位（来自 data-root.selectDataRoot）
- * @param {boolean} ctx.hasLegacyViewer 项目内已有可信旧查看器文件（调用层判定）
+ * @param {boolean} ctx.hasLegacyViewer 库内已有可信旧查看器文件（调用层判定）
  * @returns {string} 完整 README 文本（UTF-8，LF 换行）
  */
-export function renderLibraryReadme({ slot, hasLegacyViewer }) {
-  const useLegacyViewer = slot === 'legacy' && hasLegacyViewer === true;
+export function renderLibraryReadme({ hasLegacyViewer }) {
+  const useLegacyViewer = hasLegacyViewer === true;
   const previewCmd = useLegacyViewer
-    ? 'node .project-self-memory/view-memoery.js'
+    ? 'node .psm/view-memoery.js'
     : 'node <psm-skill-dir>/runtime-dist/psm-cli.js preview';
 
   const previewNote = useLegacyViewer
-    ? '项目内已有旧独立查看器 `view-memoery.js`，仍可自行运行；新版不部署、不升级它，也不把它当作新版查看器。'
+    ? '库内已有旧独立查看器 `view-memoery.js`，仍可自行运行；新版不部署、不升级它，也不把它当作新版查看器。'
     : '`<psm-skill-dir>` 是 psm 技能安装目录：把占位替换成实际技能目录路径，命令指向该目录下的 `runtime-dist/psm-cli.js`。';
-
-  const coexistence = slot === 'legacy'
-    ? '项目内同时存在旧库 `.project-self-memory/` 与新库 `.psm/` 时：psm 沿用旧库，\n不动未选中的目录；不合并、不搬动、不删除任何一侧数据。'
-    : '本项目使用新库 `.psm/`。';
 
   return [
     '# PSM 记忆库说明',
@@ -71,9 +65,9 @@ export function renderLibraryReadme({ slot, hasLegacyViewer }) {
     '卸载 psm 技能不会删除本库：数据保留原处。要彻底清除数据，先备份，再由用户',
     '手动删除实际使用的库目录。',
     '',
-    '## 并存说明',
+    '## 库目录',
     '',
-    coexistence,
+    '本项目使用 `.psm/`（4.0.0 起唯一的数据目录名）。',
     '',
   ].join('\n');
 }

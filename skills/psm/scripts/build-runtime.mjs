@@ -162,8 +162,8 @@ function build() {
  *   node .psm/psm-cli.js <command> [options]
  *   node psm-cli.js preview [--port N] [--no-open]
  *
- * 记忆库位置（统一选址，工单 14）：显式 --project-root > 运行时所在项目的库
- * 目录（.psm/ 或旧库 .project-self-memory/）绑定 > 当前工作目录。
+ * 记忆库位置（单槽选址，4.0.0）：显式 --project-root > 运行时所在项目的库
+ * 目录（.psm/）绑定 > 当前工作目录。
  */
 'use strict';
 

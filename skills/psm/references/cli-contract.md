@@ -2,7 +2,7 @@
 
 入口：`node <skill-path>/runtime-dist/psm-cli.js <command> [options]`，或 npm 包的 `npx @ccwq/psm <command> [options]`。npm 包内的运行时是本 Skill 的同一份产物，打包时从 Skill 复制，因此两者行为一致。
 
-`<skill-path>` 是本 Skill 自身目录（`SKILL.md` 所在处），与当前工作目录无关；操作哪个项目的记忆库由 `--project-root`、运行时绑定（运行时落在某项目的 `.project-self-memory/` 内）或当前工作目录决定，优先级依次递减。源码入口 `scripts/memory.mjs` 是同一份实现的薄兼容层，行为一致。
+`<skill-path>` 是本 Skill 自身目录（`SKILL.md` 所在处），与当前工作目录无关；操作哪个项目的记忆库由 `--project-root`、运行时绑定（运行时落在某项目的 `.psm/` 内）或当前工作目录决定，优先级依次递减。源码入口 `scripts/memory.mjs` 是同一份实现的薄兼容层，行为一致。
 
 npm 客户端的 `--view-memory` 等同 `preview`。其参数见[根 README](../../../README.md#psm)。
 
@@ -18,7 +18,7 @@ npm 客户端的 `--view-memory` 等同 `preview`。其参数见[根 README](../
 | CRUD | `add`, `update`, `status`, `delete` |
 | 评分 | `score`, `score-reset`, `score-repair` |
 | 缓存（旧候选只读复核） | `cache list`, `cache show`；`cache add`, `cache discard`, `cache apply`, `cache prune` 已退役（退出 1，未执行） |
-| 生命周期 | `merge`（keep 必须较早）, `groups show|apply|rename|move`, `legacy scan|migrate`, `migrate-schema` |
+| 生命周期 | `merge`（keep 必须较早）, `groups show|apply|rename|move`, `migrate-slot`, `migrate-schema` |
 | 配置 | `config show|validate|set|reset|repair` |
 | 预览 | `preview` |
 | 项目运行时 | `runtime install`, `runtime status`, `runtime update` |
@@ -49,7 +49,7 @@ npm 客户端的 `--view-memory` 等同 `preview`。其参数见[根 README](../
 门禁行为：
 
 - 读路径按状态降级。缺库时 `read` 输出 `PSM_LIBRARY_MISSING: <notice>` 并退出 0——任务独立继续，不猜测历史结论。半初始化与核心损坏下 `read` 退出 1，给出只读诊断或失败点。`validate`、`catalog`、`inspect` 在非有效库上退出 1，不创建任何文件。
-- 写路径（`add`、`update`、`status`、`delete`、`score`、`merge`、`groups`、`legacy migrate`、`evidence`、`cache`、`config set`）在缺库、半初始化、损坏库上全部拒绝：退出 1，输出 `PSM_ERROR:` 并说明停用范围与接入方法。拒绝发生在任何落盘动作之前，不留部分提交。
+- 写路径（`add`、`update`、`status`、`delete`、`score`、`merge`、`groups`、`evidence`、`cache`、`config set`）在缺库、半初始化、损坏库上全部拒绝：退出 1，输出 `PSM_ERROR:` 并说明停用范围与接入方法。拒绝发生在任何落盘动作之前，不留部分提交。
 - 显式维护命令（`config set`、`config reset`、`config repair`）额外要求库已存在：它们不随命令顺带建库。
 - 写前复核：真正落盘的入口在写前重新判定状态。库在检查之后被替换或损坏时拒绝写入，正文与账本保持原样。
 - `init` 是显式接入手段：缺库时建库，半初始化时补齐缺失文件，核心损坏时拒绝，不重置。
@@ -87,10 +87,10 @@ npm 客户端的 `--view-memory` 等同 `preview`。其参数见[根 README](../
 
 ## 新正文单行契约与错误行为
 
-提供**新正文**的入口（`add`、显式 `update`、`merge`、`legacy migrate`、收尾确认直写、查看器 PATCH）在写入前经过确定性校验：去除首尾空白后必须单行，不得以标题、列表或代码围栏开头，不得包含 psm 结构标记。文本文件末尾的单个换行会被去除。历史多行正文的读取不受影响；与磁盘一致的 no-op 重提交、纯元数据变更（`status`、`score`、`tags`、`groups`）不触发校验。
+提供**新正文**的入口（`add`、显式 `update`、`merge`、收尾确认直写、查看器 PATCH）在写入前经过确定性校验：去除首尾空白后必须单行，不得以标题、列表或代码围栏开头，不得包含 psm 结构标记。文本文件末尾的单个换行会被去除。历史多行正文的读取不受影响；与磁盘一致的 no-op 重提交、纯元数据变更（`status`、`score`、`tags`、`groups`）不触发校验。
 
 - 校验失败时退出 1，错误带 `PSM_CONTRACT` 前缀并列出可定位原因；发生在任何持久化副作用之前——不追加账本事件、不产生备份、不留部分提交。
-- `legacy migrate` 不整体失败：多行条目在结果中标 `ok: false` 并给出契约原因，合法条目继续迁移。
+- `migrate-slot` 不整体失败：复制或校验任一步出错都整体回滚，旧目录原封不动。
 - 查看器 PATCH 的同一校验返回 400 `error: "CONTRACT"`，磁盘不变；重提交记录自身正文（即使多行）仍然合法，用于元数据维护。
 - CLI 不做语义改写；宿主按 [expression-contract.md](expression-contract.md) 在调用前完成 STE 改写，改写失败时跳过候选而不是原样保存。
 
@@ -113,7 +113,7 @@ npm 客户端的 `--view-memory` 等同 `preview`。其参数见[根 README](../
 
 新分类推荐标签；旧 `group` 保持解析、序列化与哈希兼容，不自动迁移。`groups apply` 计划须含非空 `group_dimension`、完整 `groups`、完整 `assignments`（每个现存记录为 group ID 或 null），且不可删除已有稳定 group ID。
 
-`legacy scan` 返回 SHA-256 snapshot；迁移计划必须回传该 snapshot，且每项含唯一 temporary_id、source_hash、type、content。计划不合法时不修改库。`migrate-schema` 在 v1 输出“无可迁移前版”，未知/未来版本拒绝。
+`migrate-slot` 默认只读预览（源、目标、逐文件 SHA-256、阻断项）；`--apply` 先复制、逐文件核对一致后才删除旧目录，任一步失败都回滚且旧目录原封不动。`migrate-schema` 在 v1 输出“无可迁移前版”，未知/未来版本拒绝。
 
 `viewer` 命令族已弃用。`viewer status` 保持只读兼容，输出既有 `{exists, official, up_to_date}` 字段并附 `deprecated` 与 `diagnostics`；官方识别只依据已知旧查看器产物哈希，无法识别时如实报告。`viewer install` 与 `viewer update` 退出 1，明确说明未执行旧查看器部署或更新，并指向统一 `preview` 与可选的 `runtime install`。旧产物 `view-memoery.js` 原字节保留、仍可自行运行，不会自动获得新功能。
 

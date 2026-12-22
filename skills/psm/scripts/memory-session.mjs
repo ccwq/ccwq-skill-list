@@ -158,7 +158,7 @@ export class MemorySession {
     // 语义一致、token 独立，两类内容分开勾选、分开采纳。
     this.wikiConfirmHandle = null;
     // Wiki 注入 IO（工单 09）：宿主可显式提供 applyWikiPage/verifyWikiPage；
-    // 缺省用项目内 .project-self-memory 同级的真实落盘实现（wikiIoFor）。
+    // 缺省用项目内 .psm/ 同级的真实落盘实现（wikiIoFor）。
     this.wikiIo = typeof options.wikiIo === 'object' && options.wikiIo !== null
       ? options.wikiIo : null;
   }
@@ -411,11 +411,11 @@ export class MemorySession {
 
   /** 记忆正文文件路径（Wiki 链接相对它解析；只读用途）。 */
   memoryPath() {
-    // 跟随统一选址（工单 14）：新库 .psm/memory.md，沿用旧库 .project-self-memory/memory.md。
+    // 单槽选址（4.0.0）：库目录固定为 .psm/。
     return path.join(selectDataRoot(this.projectRoot).dir, 'memory.md');
   }
 
-  /** 所选库目录（工单 14）：锁、账本、缓存、标签与写入都在同一库。 */
+  /** 所选库目录：锁、账本、缓存、标签与写入都在同一库。 */
   get baseDir() {
     return this.confirmLibrary ? JSON.parse(this.confirmLibrary)[0] : selectDataRoot(this.projectRoot).dir;
   }

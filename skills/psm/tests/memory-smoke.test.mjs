@@ -41,14 +41,6 @@ test('isolates malformed records and keeps markdown headings in content', () => 
 test('read is always active-only', () => { const root=temp();init(root);fs.writeFileSync(memory(root),store('0004')+record('0001','可见')+record('0002','审阅','review')+record('0003','禁用','disabled'));for(const command of [['read'],['read','--all']]){const out=run(root,...command);assert.match(out,/可见/);assert.doesNotMatch(out,/审阅|禁用/);}});
 
 /**
- * Given：legacy 来源包含两项文本
- * When：扫描快照后以重复 U001 或错误快照迁移
- * Then：命令拒绝且 legacy 原始顺序不变
- * 防回归：重复迁移或旧计划删除错误内容
- */
-test('legacy validates snapshot and unique temporary IDs', () => { const root=temp();init(root);fs.mkdirSync(path.join(root,'self-memory'));const legacy=path.join(root,'self-memory','memory.md');const raw=Buffer.from('甲  \r\n\r\n乙\r\n','utf8');fs.writeFileSync(legacy,raw);const scan=JSON.parse(run(root,'legacy','scan'));const plan=path.join(root,'p.json');fs.writeFileSync(plan,JSON.stringify({snapshot:scan.snapshot,items:[{temporary_id:'U001',source_hash:scan.items[0].source_hash,type:'fact',content:'甲新'},{temporary_id:'U001',source_hash:scan.items[0].source_hash,type:'fact',content:'重复'}]}));assert.throws(()=>run(root,'legacy','migrate','--plan-file',plan),/temporary_id/);assert.deepEqual(fs.readFileSync(legacy),raw);fs.writeFileSync(plan,JSON.stringify({snapshot:scan.snapshot,items:[{temporary_id:'U001',source_hash:scan.items[0].source_hash,type:'fact',content:'甲新'},{temporary_id:'U002',source_hash:scan.items[1].source_hash,type:'bad',content:'乙新'}]}));assert.match(run(root,'legacy','migrate','--plan-file',plan),/"ok": true/);assert.deepEqual(fs.readFileSync(legacy),Buffer.from('\r\n\r\n乙\r\n'));const after=JSON.parse(run(root,'legacy','scan'));fs.appendFileSync(legacy,'尾部');fs.writeFileSync(plan,JSON.stringify({snapshot:after.snapshot,items:[]}));assert.throws(()=>run(root,'legacy','migrate','--plan-file',plan),/快照/); });
-
-/**
  * Given：活动 memory.md 含未结构化文本
  * When：尝试 add 写入
  * Then：命令拒绝且整个文件逐字节不变

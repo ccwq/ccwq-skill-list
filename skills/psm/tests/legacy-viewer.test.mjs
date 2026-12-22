@@ -11,7 +11,7 @@ const cli = path.resolve(here, '../scripts/memory.mjs');
 const builder = path.resolve(here, '../scripts/build-viewer.mjs');
 const dist = path.resolve(here, '../viewer-dist/view-memoery.js');
 const temp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'psm-legacy-'));
-const memory = (root) => path.join(root, '.project-self-memory', 'memory.md');
+const memory = (root) => path.join(root, '.psm', 'memory.md');
 const record = (id, content, status = 'active') => `<!-- <psm id="${id}" type="fact" status="${status}" positive="0" negative="0" created_at="2026-08-05T00:00:00Z" last_scored_at="" /> -->\n${content}\n`;
 const store = (next = '0002') => `<!-- <psm-store version="1" next_id="${next}" group_dimension="" /> -->\n`;
 
@@ -94,7 +94,7 @@ test('mixed-eol sources build to a byte-stable artifact', () => {
  */
 test('script beside the store wins over the launch cwd, even with spaces', async () => {
   const spaced = fs.mkdtempSync(path.join(os.tmpdir(), 'psm spaced dir '));
-  fs.mkdirSync(path.join(spaced, '.project-self-memory'));
+  fs.mkdirSync(path.join(spaced, '.psm'));
   runCli(spaced, 'init');
   fs.writeFileSync(memory(spaced), store('0002') + record('0001', '带空格路径'));
   fs.copyFileSync(dist, path.join(spaced, 'view-memoery.js'));
@@ -122,9 +122,9 @@ test('script beside the store wins over the launch cwd, even with spaces', async
  */
 test('legacy viewer survives the unified runtime rollout', async () => {
   const root = temp();
-  fs.mkdirSync(path.join(root, '.project-self-memory'));
+  fs.mkdirSync(path.join(root, '.psm'));
   runCli(root, 'init');
-  const legacy = path.join(root, '.project-self-memory', 'view-memoery.js');
+  const legacy = path.join(root, '.psm', 'view-memoery.js');
   fs.copyFileSync(dist, legacy);
   const before = fs.readFileSync(legacy);
   fs.writeFileSync(memory(root), store('0002') + record('0001', '旧查看器仍在'));

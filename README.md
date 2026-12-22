@@ -1007,7 +1007,7 @@ npm 客户端的 `--view-memory` 等同 `preview`。其他命令与下方单文�
 
 讨论量默认预计约 3 轮、复杂时可展开；以结论和具体操作授权为准，详见 [讨论轮次与结束条件](skills/psm/SKILL.md#讨论轮次与结束条件)。
 
-活动目录按统一选址确定：已有 `.project-self-memory/` 就沿用旧库，没有旧目录才用 `.psm/`；两者并存沿用旧库。`self-memory/` 仅能通过 `legacy` 命令只读迁移。所有命令均可附 `--project-root <path>`。不记录凭据、个人数据、易失机器状态或未经验证推断。
+活动目录 4.0.0 起唯一为 `.psm/`。旧目录名 `.project-self-memory/` 已废弃：检测到它且 `.psm/` 不存在时进入「待迁移」状态，读、写与召回全部停用，需用 `migrate-slot` 一次性搬迁（先只读预览，确认后 `--apply`；逐文件校验一致后才删除旧目录）。所有命令均可附 `--project-root <path>`。不记录凭据、个人数据、易失机器状态或未经验证推断。
 
 CLI 随 skill 安装，路径与当前工作目录无关：Codex 装在 `.agents/skills/psm/`，Claude Code 装在 `.claude/skills/psm/`。下面的示例用 `<skill-path>` 表示该目录。
 
@@ -1018,7 +1018,7 @@ node <skill-path>/runtime-dist/psm-cli.js <command> [options]
 npx @ccwq/psm <command> [options]
 ```
 
-记忆库位置按 `--project-root` → 运行时所在项目的库目录（`.psm/` 或旧库 `.project-self-memory/`）绑定 → 启动工作目录依次判定。skill 安装位置与项目记忆库位置互相独立：读取或维护某个项目的记忆，不需要在那个项目里再装一份 skill。
+记忆库位置按 `--project-root` → 运行时所在项目的库目录（`.psm/`）绑定 → 启动工作目录依次判定。skill 安装位置与项目记忆库位置互相独立：读取或维护某个项目的记忆，不需要在那个项目里再装一份 skill。
 
 源码入口 `scripts/memory.mjs` 是同一份实现的薄兼容层，供宿主适配器与源码调试使用。
 
@@ -1040,7 +1040,7 @@ node <skill-path>/runtime-dist/psm-cli.js tags apply --plan-file taxonomy.json
 node <skill-path>/runtime-dist/psm-cli.js tags set 0001 --add component:api --remove host_scope:tenc
 ```
 
-活动目录按统一选址确定：已有 `.project-self-memory/` 就沿用旧库，没有旧目录才用 `.psm/`；两者并存沿用旧库。`self-memory/` 仅能通过 `legacy` 命令只读迁移。所有命令均可附 `--project-root <path>`。不记录凭据、个人数据、易失机器状态或未经验证推断。
+活动目录 4.0.0 起唯一为 `.psm/`。旧目录名 `.project-self-memory/` 已废弃：检测到它且 `.psm/` 不存在时进入「待迁移」状态，读、写与召回全部停用，需用 `migrate-slot` 一次性搬迁（先只读预览，确认后 `--apply`；逐文件校验一致后才删除旧目录）。所有命令均可附 `--project-root <path>`。不记录凭据、个人数据、易失机器状态或未经验证推断。
 
 <details>
 <summary>命令族</summary>
@@ -1048,7 +1048,7 @@ node <skill-path>/runtime-dist/psm-cli.js tags set 0001 --add component:api --re
 | 命令 | 说明 | 默认值 |
 |------|------|--------|
 | `init` / `validate` / `diagnose` | 初始化、严格校验、输出库健康摘要 | 当前项目根目录 |
-| `library-status` | 只读输出库状态：缺库 / 有效库 / 半初始化 / 核心损坏，含失败点与接入方法 | 缺库或空目录时只说明未使用项目记忆，不建库 |
+| `library-status` | 只读输出库状态：缺库 / 待迁移 / 有效库 / 半初始化 / 核心损坏，含失败点与接入方法 | 缺库或空目录时只说明未使用项目记忆，不建库 |
 | `recall [--wiki-need <mode>] [--wiki-page <link>] -- <query>` | 按任务召回；有需要时，以相同查询和模式读取候选页 | 默认 `short`；`procedure` 查步骤，`major-change` 核对重大变更；只读 |
 | `wiki save --proposal-file <file> [--apply <revision>]` | 预览显式 Wiki 写入；用户授权后以同份提案和预览版本写页及索引 | 默认只读预览，不覆盖不同正文 |
 | `read` / `catalog` / `inspect` | 人读的 active 经验、分类目录、维护 JSON | `read` 仅 active；`catalog` 默认返回旧分组数组；无 group 时向 stderr 提示 `catalog --by tag` |
@@ -1058,8 +1058,9 @@ node <skill-path>/runtime-dist/psm-cli.js tags set 0001 --add component:api --re
 | `read --tag <csv>` | 多标签任一匹配；与 ID、类型、旧分组筛选取交集 | 不传时不过滤无标签记录 |
 | `catalog --by tag` | 标签目录 `{name, count}[]`，只统计有效 active 记录 | 不传时保持旧分组数组；无旧分组时向 stderr 提示 `catalog --by tag` |
 | `add` / `update` / `status` / `delete` | 用文件或 stdin 传正文维护记录 | ID 永不复用 |
-| `score` / `merge` / `groups` / `legacy` / `config` | 评分、合并、兼容旧分组与迁移、自动行为配置 | 新分类推荐标签，不自动迁移 group |
+| `score` / `merge` / `groups` / `config` | 评分、合并、兼容旧分组、自动行为配置 | 新分类推荐标签，不自动迁移 group |
 | `cache list` / `cache show <id>` | 旧候选只读复核：列出 pending 分组候选（含失效标记）/ 查看单条与「原基准 vs 现状」快照 | 只读不取锁；`cache add`/`cache apply`/`cache discard`/`cache prune` 已退役 |
+| `migrate-slot` / `migrate-slot --apply` | 旧库目录 `.project-self-memory/` 一次性搬迁到 `.psm/`：先只读预览（源、目标、逐文件哈希、阻断项），确认后应用 | 默认只读预览；复制并逐文件校验一致后才删旧目录，失败即回滚且旧目录原封不动 |
 | `migrate-schema` | v1 明确报告无可迁移前版；未知版本拒绝 | 当前格式为 v1 |
 | `preview` | 启动统一 Web 预览（前台长驻、本机回环、令牌保护） | 不部署任何脚本；缺库只读 |
 | `runtime install` / `runtime status` / `runtime update` | 部署、查询、升级项目运行时副本（所选库目录下的 `psm-cli.js`） | 仅显式要求项目独立运行时执行 |

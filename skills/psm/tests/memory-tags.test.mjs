@@ -32,7 +32,7 @@ test('derives prefixes and project literal rules without changing semantic versi
  */
 test('optional taxonomy fails open without accepting unknown fields', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'psm-tags-'));
-  const base = path.join(root, '.project-self-memory'); fs.mkdirSync(base);
+  const base = path.join(root, '.psm'); fs.mkdirSync(base);
   const file = path.join(base, 'tags.json');
   assert.equal(loadTagTaxonomy(root).enabled, true);
   fs.writeFileSync(file, ''); assert.equal(loadTagTaxonomy(root).enabled, true);

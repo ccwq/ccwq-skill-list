@@ -58,7 +58,7 @@ __tmp*
 /*.engine
 /.planning
 /.scratch
-/.project-self-memory/backups/
-/.project-self-memory/cache.jsonl
+/.psm/backups/
+/.psm/cache.jsonl
 /test-space
 docs/segments.md

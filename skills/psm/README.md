@@ -1,6 +1,6 @@
 # PSM · 项目自记忆
 
-`psm` 把经过筛选的项目结论保存到项目选中的库：新项目用 `.psm/`，已有 `.project-self-memory/` 优先沿用。
+`psm` 把经过筛选的项目结论保存到项目根的 `.psm/`。4.0.0 起数据目录名唯一，不再识别旧目录名 `.project-self-memory/`；检测到旧目录时进入「待迁移」状态，需用 `migrate-slot` 一次性搬迁。
 
 任务通过单文件 CLI 召回相关短记忆。确定零命中时，CLI 从固定 Wiki 索引返回至多三个候选；需要正文时另行读取。普通任务不会主动提议保存或评分。
 
@@ -41,7 +41,7 @@ npx -y skills add https://github.com/ccwq/ccwq-skill-list --agent claude-code --
 
 2026-12-17 起，本 Skill 的名称、安装入口与调用名统一为 `psm`：技能目录是 `skills/psm/`，插件市场条目名是 `psm`，Codex 用 `$psm`、Claude Code 用 `/psm` 调用。
 
-项目侧的既有记忆库不受影响：数据目录仍是 `.project-self-memory/`，库内文件、配置与历史记录保持原样，无需迁移或重建。升级只需重新安装一次本 Skill，旧目录 `skills/project-self-memory/` 不再是安装入口。
+**4.0.0 是破坏性变更**：数据目录名由 `.project-self-memory/` 收敛为唯一的 `.psm/`。既有库需要一次性迁移——先 `migrate-slot` 只读预览计划，确认后 `migrate-slot --apply` 搬迁；校验通过后旧目录才会被删除。升级只需重新安装一次本 Skill，旧目录 `skills/project-self-memory/` 不再是安装入口。
 
 
 ## 快速开始
@@ -91,7 +91,7 @@ $psm -l      # 显式读取
 
 [查看调用与参数](../../README.md#psm)。JSON 输出和退出语义见 [CLI contract](references/cli-contract.md)。
 
-必须通过 CLI 或查看器读写活动文件。分类标准也由 CLI 显式应用；人工可编辑独立计划文件，不直接修改 `.project-self-memory/` 内的文件。
+必须通过 CLI 或查看器读写活动文件。分类标准也由 CLI 显式应用；人工可编辑独立计划文件，不直接修改 `.psm/` 内的文件。
 
 人工浏览或修改正文/类型/状态时，启动统一预览：
 
@@ -107,9 +107,7 @@ node <skill-path>/runtime-dist/psm-cli.js preview
 node <skill-path>/runtime-dist/psm-cli.js runtime install
 ```
 
-部署只落 `.project-self-memory/psm-cli.js` 一个文件，不复制 skill 指令、参考文档或源码模块。已有旧独立查看器 `view-memoery.js` 保留原样、仍可自行运行。运行时部署、升级保护与旧命令兼容见 [runtime.md](references/runtime.md)。
-
-`self-memory/` 是只读 legacy 来源，只能通过 `legacy` 命令迁移，不能直接编辑。
+部署只落 `.psm/psm-cli.js` 一个文件，不复制 skill 指令、参考文档或源码模块。已有旧独立查看器 `view-memoery.js` 保留原样、仍可自行运行。运行时部署、升级保护与旧命令兼容见 [runtime.md](references/runtime.md)。
 
 ## 它如何工作
 
@@ -217,7 +215,7 @@ MemorySession
 
 必须在一次性副本中验证安装。不得把以下运行产物写回源 Skill 目录：
 
-- `.project-self-memory` 与 `.agents`。
+- `.psm` 与 `.agents`。
 - lockfile 与 PID 文件。
 - port 与 stream 文件。
 

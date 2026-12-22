@@ -162,31 +162,6 @@ test('legacy multiline records stay readable and untouched by new writes', () =>
 });
 
 /**
- * Given：legacy 迁移计划同时包含多行与单行条目
- * When：legacy migrate 执行
- * Then：多行条目 ok:false 且原因指向单行契约；单行条目正常迁移
- * 防回归：迁移入口绕过正文契约，把多行 Markdown 批量带入结构化库
- */
-test('legacy migrate applies the contract per plan item', () => {
-  const root = temp(); init(root);
-  fs.mkdirSync(path.join(root, 'self-memory'), { recursive: true });
-  fs.writeFileSync(path.join(root, 'self-memory', 'memory.md'), '多行历史\n第二行\r\n\r\n单行历史\r\n');
-  const scan = JSON.parse(run(root, 'legacy', 'scan'));
-  assert.equal(scan.items.length, 2);
-  const plan = path.join(root, 'plan.json');
-  fs.writeFileSync(plan, JSON.stringify({ snapshot: scan.snapshot, items: [
-    { temporary_id: 'U001', source_hash: scan.items[0].source_hash, type: 'fact', content: '多行历史\n第二行' },
-    { temporary_id: 'U002', source_hash: scan.items[1].source_hash, type: 'fact', content: '单行历史' },
-  ] }));
-  const result = JSON.parse(run(root, 'legacy', 'migrate', '--plan-file', plan));
-  assert.equal(result[0].ok, false);
-  assert.match(result[0].reason, /单行契约/);
-  assert.equal(result[1].ok, true);
-  const stored = JSON.parse(run(root, 'inspect', result[1].id));
-  assert.equal(stored.content, '单行历史');
-});
-
-/**
  * Given：历史多行记录
  * When：仅用 status 命令做元数据变更
  * Then：成功且正文保持多行

@@ -19,13 +19,13 @@ afterEach(() => {
   for (const root of tempRoots) fs.rmSync(root, { recursive: true, force: true });
   tempRoots.clear();
 });
-const library = (root) => path.join(root, '.project-self-memory');
+const library = (root) => path.join(root, '.psm');
 // 选址感知夹具（工单 14）：init 后 CLI 经统一选址选库——新项目落 .psm/、已有
 // 旧目录沿用旧槽。夹具写入必须跟随实际选中目录，不得假设固定路径。
 // 实现：探测两个槽位中实际含 memory.md 的那一个；都不存在时回退旧槽
 // （供「init 之前」布置夹具的用例，此时选址本来就选旧槽）。
 const dataBase = (root) => {
-  const legacy = path.join(root, '.project-self-memory');
+  const legacy = path.join(root, '.psm');
   const fresh = path.join(root, '.psm');
   if (fs.existsSync(path.join(fresh, 'memory.md'))) return fresh;
   return legacy;
@@ -60,7 +60,7 @@ function snapshotTree(dir) {
 }
 
 /**
- * Given：一个还没有 .project-self-memory/ 目录的项目根
+ * Given：一个还没有 .psm/ 目录的项目根
  * When：对它执行一次普通读操作
  * Then：报告「未使用项目记忆」并给出接入方法，目录保持原样，库目录不被隐式创建
  * 防回归：普通读把「查看记忆」变成「隐式建库」
@@ -79,7 +79,7 @@ test('a normal read of a missing library creates nothing and reports no memory i
 });
 
 /**
- * Given：项目根里已有一个空的 .project-self-memory/ 目录
+ * Given：项目根里已有一个空的 .psm/ 目录
  * When：执行一次普通读操作
  * Then：与「目录不存在」同样按未使用项目记忆处理，并给出接入方法；目录仍为空
  * 防回归：空目录被当成已接入的库，或被自动补齐成有效库

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Compact viewer page for project-self-memory.
+ * Compact viewer page for psm.
  *
  * The page is a single HTML string. Record data is never embedded; the page
  * reads the access token from the launch URL fragment, keeps it in memory and
