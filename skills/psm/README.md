@@ -2,7 +2,7 @@
 
 `psm` 把经过筛选的项目结论保存到项目根的 `.psm/`。4.0.0 起数据目录名唯一，不再识别旧目录名 `.project-self-memory/`；检测到旧目录时进入「待迁移」状态，需用 `migrate-slot` 一次性搬迁。
 
-任务通过单文件 CLI 召回相关短记忆。确定零命中时，CLI 从固定 Wiki 索引返回至多三个候选；需要正文时另行读取。普通任务不会主动提议保存或评分。
+任务通过单文件 CLI 召回相关短记忆。5.0.0 起裸 `recall` 默认输出**精简纯文本**，需要正文时另行读取。普通任务不会主动提议保存或评分。
 
 面向日常使用者的[离线 HTML 使用手册](manual.html)：自然语言请求、候选审核、概念边界与折叠维护说明；参数速查仍以根 README 为准。
 
@@ -43,6 +43,8 @@ npx -y skills add https://github.com/ccwq/ccwq-skill-list --agent claude-code --
 
 **4.0.0 是破坏性变更**：数据目录名由 `.project-self-memory/` 收敛为唯一的 `.psm/`。既有库需要一次性迁移——先 `migrate-slot` 只读预览计划，确认后 `migrate-slot --apply` 搬迁；校验通过后旧目录才会被删除。升级只需重新安装一次本 Skill，旧目录 `skills/project-self-memory/` 不再是安装入口。
 
+**5.0.0 是破坏性变更（接口层）**：裸 `recall` 的输出从 JSON 换成精简纯文本。旧脚本与外部消费方须在 `--` 前显式加 `--json` 保留旧 JSON 契约；不要把详细 JSON 送进模型再自行过滤，直接消费默认文本。需要精简首轮的宿主消费默认纯文本，需要候选定位时用 `--list`，需要 Wiki 正文时用同一查询与模式加 `--wiki-page <link>`。`--json` 与 `--list` 是 CLI 输出入口，不是新的斜杠命令参数。数据目录、存储格式与记忆内容不受影响，4.0.0 的 `migrate-slot` 路径不变。
+
 
 ## 快速开始
 
@@ -52,7 +54,18 @@ npx -y skills add https://github.com/ccwq/ccwq-skill-list --agent claude-code --
 node <skill-path>/runtime-dist/psm-cli.js recall -- "zgo的证书怎么续签"
 ```
 
-如果返回 Wiki 候选，只在需要正文时加 `--wiki-page <link>`，并使用同一个查询和模式。CLI 只读核验当前候选；运行参数见[速查](../../README.md#psm)。
+裸 `recall` 输出精简纯文本：每条按 `[编号][类型][+正次数/-负次数] 原文` 排列，末行给出状态（无相关 / 只有弱命中 / 结论冲突 / 已跳过等）。默认 `short` 模式只交付短记忆，不带出 Wiki 候选。
+
+需要正文时加 `--wiki-page <link>`，并使用同一个查询和模式。CLI 只读核验当前候选；运行参数见[速查](../../README.md#psm)。
+
+```sh
+# 旧 JSON 消费方：显式加 --json，字段范围与旧版一致
+node <skill-path>/runtime-dist/psm-cli.js recall --json -- "zgo的证书怎么续签"
+# 缺定位信息时取候选简表：记忆与 Wiki 线索合计至多 5 条，每条至多 60 字符
+node <skill-path>/runtime-dist/psm-cli.js recall --list -- "zgo的证书怎么续签"
+# 定向查 Wiki：procedure 查步骤，major-change 核对取代关系
+node <skill-path>/runtime-dist/psm-cli.js recall --wiki-need procedure -- "zgo以前怎么排查"
+```
 
 从目标项目根目录调用 Skill 随附的运行时。`<skill-path>` 是本 Skill 自身目录（`SKILL.md` 所在处）：Codex 装在 `.agents/skills/psm/`，Claude Code 装在 `.claude/skills/psm/`。
 

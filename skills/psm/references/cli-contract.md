@@ -26,7 +26,31 @@ npm 客户端的 `--view-memory` 等同 `preview`。其参数见[根 README](../
 
 ## 召回与 Wiki 页
 
-`recall` 不建库、不写入。用 `memoryContext` 获取经过相关性与预算筛选的短记忆，用 `selectionAudit` 查看筛选结果；CLI 每次独立运行，不累计会话级 token 提醒。Wiki 的候选页、正文跟读和读取边界见 [Wiki 召回](wiki-recall.md)。`read` 仍是显式读取，不受任务的相关性筛选限制。
+`recall` 不建库、不写入。5.0.0 起裸 `recall` 默认输出**精简纯文本**，不再输出 JSON 包装。
+
+**默认输出（纯文本）**：每条记录一行 `[编号][类型][+正次数/-负次数] 原文`；没有正文时只输出一行状态，有正文时状态行附在末尾。状态取值与含义：
+
+| 状态 | 含义 |
+| --- | --- |
+| （无状态行） | 已交付强命中正文 |
+| `没有相关项目记忆。` | 正常零命中 |
+| `只有弱命中；未交付项目记忆正文。` | 只有主体或泛相关背景，不交付正文 |
+| `相关记忆结论冲突；需要定向详查。` | 结论互相矛盾，不交付争议正文 |
+| `已跳过项目记忆召回。` | `--no-load` 或自动读取被禁 |
+| `缺少项目记忆库；需要时可显式接入。` | 缺库 |
+| `项目记忆读取失败（<失败点>）。` | 库损坏或读取失败 |
+
+**`--json`（旧契约兼容入口）**：在 `--` 前显式加 `--json` 即输出旧版 JSON，字段范围、Wiki 行为与退出语义与 4.x 一致（`status`、`command`、`query`、`wikiNeed`、`library`、`memoryContext`、`selectionAudit`、`wiki`）。该模式下「零命中回退最多三个索引候选」是旧语义（见 [Wiki 召回](wiki-recall.md)）；新版默认纯文本路径不自动检索 Wiki。
+
+**`--list`（候选简表）**：在 `--` 前显式加 `--list`，输出候选线索而不是正文：记忆线索 `[编号] 摘要` 与 Wiki 线索 `Wiki <link> <标题>` 合计至多 5 条，每条至多 60 个 Unicode 码点并以 `…` 标明省略；Wiki 候选与记忆候选共享 5 条上限，记忆不得挤掉已请求的有效 Wiki 线索。`--list` 与 `--json`、`--wiki-page` 互斥，同时出现即整次报停。
+
+`--json` 与 `--list` 是 CLI 输出入口，不是新的 Skill 斜杠命令参数。
+
+**Wiki 定向**：默认 `short` 不检索 Wiki——不查固定索引、不读页，只交付短记忆。`--wiki-need procedure`（查步骤）或 `major-change`（核对取代关系）才带出 Wiki 候选；需要正文时用同一项目、查询与模式加 `--wiki-page <link>` 读取。`--list` 与 `--wiki-page` 会触发 Wiki 定位。Wiki 候选、正文跟读和读取边界见 [Wiki 召回](wiki-recall.md)。
+
+**旧脚本迁移**：既有 JSON 消费方（外部脚本、宿主适配器、自建工具）须在 `--` 前显式加 `--json`；要精简首轮的宿主直接消费默认纯文本，不要先把详细 JSON 送入模型再过滤。`--` 之后的选项样文本只作查询，不当选项解析。
+
+`read` 仍是显式读取，不受任务的相关性筛选限制。CLI 每次独立运行，不累计会话级 token 提醒。
 
 `wiki save` 接受 UTF-8 JSON 提案：`{"path":"procedure.md","content":"# 已验证步骤\n…","evidence":"可核验的来源","indexUpdates":[{"path":"index.md","snippet":"- [步骤](procedure.md) — 适用环境"}]}`。页路径相对固定 Wiki 根，索引只允许追加到 `index.md`。预览零写入；`ready` 返回提案和 `revision`，`already-done` 无需再写，`conflict` 不覆盖不同正文。获得具体授权后，以同份提案和 `revision` 显式应用；失配拒绝，正文已写但索引未完成时报告 `partial-failure`，不得当作保存成功。写入不改变短记忆或证据账本。
 

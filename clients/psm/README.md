@@ -17,6 +17,18 @@ psm --view-memory
 
 也可在 npm 项目中安装依赖（`npm install @ccwq/psm`），再用 `npx psm --view-memory`。在目标项目根运行，或用 `--project-root <目录>` 明确指定。命令与参数见[仓库参数速查](https://github.com/ccwq/ccwq-skill-list#psm)。旧项目级 MCP 不会自动移除，见[旧配置清理](https://github.com/ccwq/ccwq-skill-list/blob/master/skills/psm/README.md#清理旧-mcp-配置)。
 
+## 5.0.0 迁移说明
+
+`@ccwq/psm` 5.0.0 起，裸 `recall` 默认输出**精简纯文本**，不再输出 JSON 包装。既有脚本与集成须在 `--` 前显式加 `--json` 保留旧 JSON 契约；需要精简首轮时直接消费默认纯文本，不要把详细 JSON 送入模型再自行过滤。需要候选定位用 `--list`（与 `--json`、`--wiki-page` 互斥），需要 Wiki 正文用同一查询与模式加 `--wiki-page <link>`。
+
+```sh
+psm recall -- "zgo的证书怎么续签"        # 5.0.0 默认：精简纯文本
+psm recall --json -- "zgo的证书怎么续签"   # 旧 JSON 契约
+psm recall --list -- "zgo的证书怎么续签"   # 候选简表
+```
+
+存储格式、记忆内容与命令集合不变；本次只变更 `recall` 的输出接口。
+
 ## 与 Skill 的关系
 
 Skill 是唯一源码。`npm --prefix clients/psm run build` 将 Skill 已有的单文件运行时复制到 `vendor/`，不重新编译。`prepack` 自动调用 `build`，`postpack` 清理 `vendor/`。改动 Skill 源码后，先更新 Skill 运行时，再打包。
