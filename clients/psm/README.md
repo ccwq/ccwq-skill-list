@@ -19,7 +19,7 @@ psm --view-memory
 
 ## 5.0.2 召回输出
 
-裸 `recall` 与 `--json` 等价，既有 JSON 调用方无需改命令。`--lean` 输出同一检索选中的正文和必要 Wiki 线索，不重复正文、不附审计；可与 `--wiki-page <link>` 同用。`--list` 只用于定位，与其他输出模式和 `--wiki-page` 互斥。`--lean` 尚未通过真实宿主验收，宿主不默认使用。
+裸 `recall` 默认输出正文纯文本；需要完整结构化数据时显式加 `--json`。`--lean` 是裸命令的同义别名，可与 `--wiki-page <link>` 同用。`--list` 只用于定位，与其他输出模式和 `--wiki-page` 互斥。
 
 ```sh
 psm recall -- "zgo的证书怎么续签"        # 默认：旧 JSON 契约（等价 --json）

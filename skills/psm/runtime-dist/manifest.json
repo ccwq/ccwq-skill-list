@@ -1,6 +1,6 @@
 {
   "name": "psm-cli.js",
-  "runtime_version": "5.0.2",
+  "runtime_version": "5.0.3",
   "hashes": {
     "402db2f5f3cb5dd05188842991108c432ba80d01ba328972f91280497661ce36": {
       "built_from": [
@@ -568,6 +568,42 @@
       ]
     },
     "7cb9653ae8b2bdb01dfea15871ee657b3a71cde6439202b2e02bfd870aa98963": {
+      "built_from": [
+        "memory-store.mjs",
+        "memory-lock.mjs",
+        "evidence-ledger.mjs",
+        "memory-tags.mjs",
+        "memory-cache.mjs",
+        "data-root.mjs",
+        "memory-tokenizer.mjs",
+        "memory-retrieval.mjs",
+        "wiki-recall.mjs",
+        "wiki-io.mjs",
+        "wiki-save.mjs",
+        "viewer-server.mjs",
+        "viewer-page.mjs",
+        "psm-cli-core.mjs"
+      ]
+    },
+    "d880d5885d28c811ea8413e6eac0e1e5b6266438561cf53bf83130cd75ef337d": {
+      "built_from": [
+        "memory-store.mjs",
+        "memory-lock.mjs",
+        "evidence-ledger.mjs",
+        "memory-tags.mjs",
+        "memory-cache.mjs",
+        "data-root.mjs",
+        "memory-tokenizer.mjs",
+        "memory-retrieval.mjs",
+        "wiki-recall.mjs",
+        "wiki-io.mjs",
+        "wiki-save.mjs",
+        "viewer-server.mjs",
+        "viewer-page.mjs",
+        "psm-cli-core.mjs"
+      ]
+    },
+    "d0b54e9d8fdc45933d4f22c099d8c65842d7dcb7f4b113c33fdf31cc7fb89d65": {
       "built_from": [
         "memory-store.mjs",
         "memory-lock.mjs",

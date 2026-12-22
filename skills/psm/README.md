@@ -2,7 +2,7 @@
 
 `psm` 把经过筛选的项目结论保存到项目根的 `.psm/`。4.0.0 起数据目录名唯一，不再识别旧目录名 `.project-self-memory/`；检测到旧目录时进入「待迁移」状态，需用 `migrate-slot` 一次性搬迁。
 
-任务通过单文件 CLI 召回相关短记忆。裸 `recall` 与 `--json` 等价，输出旧版 JSON 契约；精简纯文本须显式加 `--lean`。普通任务不会主动提议保存或评分。
+任务通过单文件 CLI 召回相关短记忆。裸 `recall` 默认输出正文纯文本；需要完整结构化数据时显式加 `--json`。普通任务不会主动提议保存或评分。
 
 面向日常使用者的[离线 HTML 使用手册](manual.html)：自然语言请求、候选审核、概念边界与折叠维护说明；参数速查仍以根 README 为准。
 
@@ -43,9 +43,11 @@ npx -y skills add https://github.com/ccwq/ccwq-skill-list --agent claude-code --
 
 **4.0.0 是破坏性变更**：数据目录名由 `.project-self-memory/` 收敛为唯一的 `.psm/`。既有库需要一次性迁移——先 `migrate-slot` 只读预览计划，确认后 `migrate-slot --apply` 搬迁；校验通过后旧目录才会被删除。升级只需重新安装一次本 Skill，旧目录 `skills/project-self-memory/` 不再是安装入口。
 
-**5.0.1 恢复裸 `recall` 的兼容契约**：沿用 4.0.0 的检索范围、JSON 字段、诊断和 Wiki 读页语义，既有 JSON 调用方无需改动。
+**5.0.1 恢复裸 `recall` 的兼容契约**：沿用 4.0.0 的检索范围、JSON 字段、诊断和 Wiki 读页语义。
 
-**5.0.2 的 `--lean` 只精简输出**：它复用裸命令的检索结果，不再按独立的强命中规则筛掉正文。该模式尚未通过真实宿主验收，不作宿主默认。数据目录、存储格式与 `migrate-slot` 路径不变。
+**5.0.2 的 `--lean` 只精简输出**：它复用裸命令的检索结果，不再按独立的强命中规则筛掉正文。数据目录、存储格式与 `migrate-slot` 路径不变。
+
+**5.0.3 裸 `recall` 默认交付文本**：裸命令改为输出正文纯文本（逐字复用 `memoryContext`，不做筛选）。完整结构化数据改用显式 `--json`；`--lean` 保留为同义别名。
 
 
 ## 快速开始
@@ -56,18 +58,15 @@ npx -y skills add https://github.com/ccwq/ccwq-skill-list --agent claude-code --
 node <skill-path>/runtime-dist/psm-cli.js recall -- "zgo的证书怎么续签"
 ```
 
-裸 `recall` 输出旧版 JSON 契约（等价 `--json`）：字段范围、检索选择、诊断与读页行为与旧版一致，从 `memoryContext` 等字段取正文。
-
-只需要正文和必要线索时显式加 `--lean`。正文按 `memoryContext` 的原顺序和 `[编号][类型] 原文` 格式交付一次；旧 JSON 的审计及重复正文不输出。没有正文时说明没有相关记忆、已跳过、缺库或读取失败。
+裸 `recall` 输出正文纯文本：按 `memoryContext` 的原顺序和 `[编号][类型] 原文` 格式交付一次，不附 JSON 包装与审计。需要完整结构化数据时显式加 `--json`（字段范围、检索选择、诊断与读页行为与旧版一致）；`--lean` 是裸命令的同义别名。没有正文时说明没有相关记忆、已跳过、缺库或读取失败。
 
 需要正文时加 `--wiki-page <link>`，并使用同一个查询和模式。CLI 只读核验当前候选；运行参数见[速查](../../README.md#psm)。
 
 ```sh
-# 默认与 --json 等价：旧 JSON 契约
+# 默认：正文纯文本
 node <skill-path>/runtime-dist/psm-cli.js recall -- "zgo的证书怎么续签"
+# 需要结构化数据：完整 JSON 契约
 node <skill-path>/runtime-dist/psm-cli.js recall --json -- "zgo的证书怎么续签"
-# 显式精简纯文本（可与 --wiki-page 同用）
-node <skill-path>/runtime-dist/psm-cli.js recall --lean -- "zgo的证书怎么续签"
 # 缺定位信息时取候选简表：记忆与 Wiki 线索合计至多 5 条，每条至多 60 字符
 node <skill-path>/runtime-dist/psm-cli.js recall --list -- "zgo的证书怎么续签"
 # 定向查 Wiki：procedure 查步骤，major-change 核对取代关系

@@ -24,38 +24,45 @@ for (const entry of entries) {
   }
 
   // Given：同一主体有多条历史，另有一个仅在固定 Wiki 索引中的主题。
-  // When：分别用旧的裸命令与 --json 查历史（含中英连写）和定向读页。
-  // Then：两种写法输出相同的旧 JSON，历史不会被强命中筛掉，定向页保持 JSON。
-  test(`${entry}: 裸命令保持历史检索和读页兼容`, (t) => {
+  // When：分别用新的裸命令（文本）、显式 --json、--lean 别名查历史，并定向读页。
+  // Then：裸命令与 --lean 输出同一批正文；--json 保留完整旧 JSON；历史不被强命中筛掉。
+  test(`${entry}: 裸命令默认交付正文文本并保留历史`, (t) => {
     const { root, run } = fixture(t, ['quill-gate 续证书前需要切流。', 'quill-gate 历史排障先核对上游。']);
     for (const query of ['quill-gate有哪些历史经验', 'quill-gate 有哪些历史经验']) {
-      const output = run('recall', '--', query);
-      assert.equal(output, run('recall', '--json', '--', query));
-      const result = JSON.parse(output);
-      assert.match(result.memoryContext, /续证书/);
-      assert.match(result.memoryContext, /核对上游/);
+      const bare = run('recall', '--', query);
+      // 文本默认：不是 JSON，且与 --lean 别名完全同义。
+      assert.throws(() => JSON.parse(bare), '裸命令不应再输出 JSON');
+      assert.equal(bare, run('recall', '--lean', '--', query));
+      assert.match(bare, /续证书/);
+      assert.match(bare, /核对上游/);
+      // 显式 --json 仍拿到完整旧契约。
+      const result = JSON.parse(run('recall', '--json', '--', query));
+      assert.equal(result.memoryContext, bare.replace(/\n$/, ''));
       assert.equal(result.selectionAudit.selected_count, 2);
     }
     const wiki = path.join(root, '.psm', 'wiki');
     fs.mkdirSync(wiki);
     fs.writeFileSync(path.join(wiki, 'index.md'), '# Wiki\n- [handover 独立索引条目](handover.md)\n');
     fs.writeFileSync(path.join(wiki, 'handover.md'), '# 历史交接\n');
-    const first = JSON.parse(run('recall', '--', 'handover'));
+    const first = JSON.parse(run('recall', '--json', '--', 'handover'));
     assert.deepEqual(first.wiki.candidates, [{ label: 'handover 独立索引条目', link: 'handover.md' }]);
     const lean = run('recall', '--lean', '--', 'handover');
     assert.match(lean, /没有相关项目记忆/);
     assert.match(lean, /Wiki handover\.md — handover 独立索引条目/);
     assert.doesNotMatch(lean, /# 历史交接|selectionAudit/);
-    const page = run('recall', '--wiki-page', 'handover.md', '--', 'handover');
+    const page = run('recall', '--json', '--wiki-page', 'handover.md', '--', 'handover');
+    // 文本默认：--wiki-page 直接交付页正文并附不授权提示。
+    assert.equal(run('recall', '--wiki-page', 'handover.md', '--', 'handover'),
+      '# 历史交接\n（历史记录，仅供核对；不构成执行授权。）\n');
     assert.equal(page, run('recall', '--json', '--wiki-page', 'handover.md', '--', 'handover'));
     assert.equal(JSON.parse(page).executionAuthorized, false);
     assert.equal(JSON.parse(page).content, '# 历史交接\n');
   });
 
   // Given：同一主体有定义、历史和排障记录；兼容 JSON 会在 Wiki 判断中重复正文。
-  // When：对定义、两种历史问法和具体排障，用相同输入比较裸召回和 --lean。
-  // Then：精简输出逐字保留原检索的全部正文及顺序，不含重复正文或审计包装，且源库不变。
-  test(`${entry}: 精简只减包装不减历史正文`, (t) => {
+  // When：对定义、两种历史问法和具体排障，用相同输入比较裸命令（文本）与显式 --json。
+  // Then：文本输出逐字复用 JSON 的 memoryContext，全部正文及顺序不变，且源库不变。
+  test(`${entry}: 文本默认只减包装不减历史正文`, (t) => {
     const definition = '[area=relay] quill-gate 是内部消息转发器。';
     const history = 'quill-gate 续证书前需要切流。';
     const incident = 'quill-gate 报 502 时先核对上游。';
@@ -66,13 +73,17 @@ for (const entry of entries) {
       ['什么是 quill-gate', [definition]],
       ['quill-gate 报 502', [incident]],
     ]) {
-      const normal = run('recall', '--', query);
+      // 显式 --json 取得完整契约作为对照源。
+      const normal = run('recall', '--json', '--', query);
       const { memoryContext, wiki } = JSON.parse(normal);
+      const text = run('recall', '--', query);
       const lean = run('recall', '--lean', '--', query);
       for (const body of expected) assert.ok(memoryContext.includes(body));
       assert.ok(wiki.judgments.some(({ content }) => content === expected[0]));
-      assert.equal(lean, `${memoryContext}\n`);
-      assert.ok(Buffer.byteLength(lean) < Buffer.byteLength(normal));
+      // 裸命令与 --lean 别名同义，且逐字等于 memoryContext + 换行。
+      assert.equal(text, lean);
+      assert.equal(text, `${memoryContext}\n`);
+      assert.ok(Buffer.byteLength(text) < Buffer.byteLength(normal));
     }
     assert.equal(fs.readFileSync(memory, 'utf8'), contents);
   });
@@ -80,16 +91,18 @@ for (const entry of entries) {
   // Given：两条同主体定义均在旧检索结果中，且正文合计超过旧实验的 800 字符限制。
   // When：对该查询使用 --lean，只改变交付格式。
   // Then：两个原文都保留，不加额外条数、字数限制或自动裁决。
-  test(`${entry}: 精简不删减兼容召回中的相异定义`, (t) => {
+  test(`${entry}: 文本默认不删减兼容召回中的相异定义`, (t) => {
     const filler = '补充说明。'.repeat(100);
     const { run, memory, contents } = fixture(t, [
       `quill-gate 是内部消息转发器。${filler}`,
       `quill-gate 是外部流量网关。${filler}`,
     ]);
     const query = '什么是 quill-gate';
-    const { memoryContext } = JSON.parse(run('recall', '--', query));
+    const { memoryContext } = JSON.parse(run('recall', '--json', '--', query));
     assert.match(memoryContext, /内部消息转发器/);
     assert.match(memoryContext, /外部流量网关/);
+    // 裸命令直接给出同一批正文，不筛选、不限额。
+    assert.equal(run('recall', '--', query), `${memoryContext}\n`);
     assert.equal(run('recall', '--lean', '--', query), `${memoryContext}\n`);
     assert.equal(fs.readFileSync(memory, 'utf8'), contents);
   });
@@ -120,7 +133,7 @@ for (const entry of entries) {
     assert.doesNotMatch(run('read', '--ids', '0002'), /检查 0/);
     fs.appendFileSync(path.join(wiki, 'index.md'), '- [handover 检查交接](checks.md)\n');
     const output = run('recall', '--lean', '--wiki-page', 'checks.md', '--', 'handover');
-    const page = JSON.parse(run('recall', '--wiki-page', 'checks.md', '--', 'handover'));
+    const page = JSON.parse(run('recall', '--json', '--wiki-page', 'checks.md', '--', 'handover'));
     assert.equal(output, `${page.content}（历史记录，仅供核对；不构成执行授权。）\n`);
     const stale = result('recall', '--lean', '--wiki-page', 'checks.md', '--', subject);
     assert.equal(stale.status, 1);
@@ -130,9 +143,9 @@ for (const entry of entries) {
   });
 
   // Given：直达页注明取代关系，固定 Wiki 索引也存在。
-  // When：以重大变更模式分别使用裸命令和 --lean 召回。
-  // Then：精简保留同一批候选、索引和取代线索，不交付未请求的页面正文。
-  test(`${entry}: 精简保留重大变更的 Wiki 线索`, (t) => {
+  // When：以重大变更模式分别使用裸命令（文本）和 --json。
+  // Then：文本保留同一批候选、索引和取代线索，不交付未请求的页面正文。
+  test(`${entry}: 文本默认保留重大变更的 Wiki 线索`, (t) => {
     const { root, run } = fixture(t, ['quill-gate 切流先核对上游。 [排障流程](wiki/checks.md)']);
     const wiki = path.join(root, '.psm', 'wiki');
     fs.mkdirSync(wiki);
@@ -140,7 +153,7 @@ for (const entry of entries) {
     fs.writeFileSync(path.join(wiki, 'checks.md'), '# 不在首轮交付的排障步骤\n已被 [新版流程](current.md) 取代。\n');
     fs.writeFileSync(path.join(wiki, 'current.md'), '# 当前步骤\n');
     const args = ['--wiki-need', 'major-change', '--', 'quill-gate 切流'];
-    const normal = JSON.parse(run('recall', ...args));
+    const normal = JSON.parse(run('recall', '--json', ...args));
     const lean = run('recall', '--lean', ...args);
     assert.ok(lean.startsWith(`${normal.memoryContext}\n`));
     assert.ok(normal.wiki.candidates.length > 0);

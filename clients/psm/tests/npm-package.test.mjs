@@ -62,10 +62,12 @@ test('offline npm pack and installed PSM CLI work without a Skill installation',
     run(['add', '--type', 'fact'], { input: 'npmfixture 部署前核对环境。' });
     assert.match(run(['read']), /npmfixture/);
     const bare = run(['recall', '--', 'npmfixture有哪些历史经验']);
-    assert.equal(bare, run(['recall', '--json', '--', 'npmfixture有哪些历史经验']));
-    const { memoryContext } = JSON.parse(bare);
+    // 裸命令默认输出正文文本，不再返回 JSON。
+    assert.throws(() => JSON.parse(bare), '裸命令应为纯文本');
+    const { memoryContext } = JSON.parse(run(['recall', '--json', '--', 'npmfixture有哪些历史经验']));
     assert.match(memoryContext, /部署前核对环境/);
-    assert.equal(run(['recall', '--lean', '--', 'npmfixture有哪些历史经验']), `${memoryContext}\n`);
+    assert.equal(bare, `${memoryContext}\n`);
+    assert.equal(run(['recall', '--lean', '--', 'npmfixture有哪些历史经验']), bare);
     assert.deepEqual(fs.readdirSync(project), ['.psm']);
 
     const viewer = start(bin, '--view-memory', '--no-open', '--project-root', project);

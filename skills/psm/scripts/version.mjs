@@ -7,4 +7,4 @@
  *
  * 升级版本只改这一处；其余位置的版本由构建与校验环节同步，不手写。
  */
-export const VERSION = '5.0.2';
+export const VERSION = '5.0.3';

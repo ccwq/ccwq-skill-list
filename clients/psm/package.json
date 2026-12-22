@@ -1,6 +1,6 @@
 {
   "name": "@ccwq/psm",
-  "version": "5.0.2",
+  "version": "5.0.3",
   "description": "PSM project memory CLI and local Memory viewer",
   "type": "module",
   "bin": {

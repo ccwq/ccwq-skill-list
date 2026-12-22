@@ -852,7 +852,8 @@ min_freshness: ${config.min_freshness}
   }
 
   // --- recall（任务召回，只读；CLI 版 MemorySession.beginTask 投影）---------
-  // 裸命令和 --json 保留旧检索与 JSON；--lean 与 --list 是显式入口。
+  // 裸命令默认输出正文文本；只有显式 --json 走旧 JSON 契约。
+  // --lean 与裸命令同义，保留为兼容别名；--list 仍是候选简表入口。
   // 定向读页每次按所选模式重算候选，不复用旧的读取资格。
   const RECALL_WIKI_NEEDS = new Set(['short', 'procedure', 'major-change']);
   const RECALL_WIKI_PAGES = 3;
@@ -866,7 +867,7 @@ min_freshness: ${config.min_freshness}
    */
   function parseRecallArgs() {
     const sentinel = args.indexOf('--');
-    if (sentinel < 0) throw Error('recall 需要 `--` 哨兵与任务正文：recall [--json | --lean | --list] [--wiki-need …] [--no-load] -- <正文>');
+    if (sentinel < 0) throw Error('recall 需要 `--` 哨兵与任务正文：recall [--json | --list] [--wiki-need …] [--no-load] -- <正文>');
     // 选项解析用 args 剥去命令名（'recall'）后的前缀；正文用 raw 哨兵后
     // 原样拼接，保证 flag 样正文不经任何二次解析。
     const flags = args.slice(1, sentinel);
@@ -887,11 +888,12 @@ min_freshness: ${config.min_freshness}
     if (!RECALL_WIKI_NEEDS.has(wikiNeed)) throw Error('--wiki-need 只能是 short、procedure 或 major-change');
     const wikiPage = values.get('--wiki-page') ?? null;
     const list = values.has('--list');
-    const lean = values.has('--lean');
     const explicitJson = values.has('--json');
-    if (list && (explicitJson || lean || wikiPage !== null)) throw Error('--list 不与 --json、--lean 或 --wiki-page 组合');
-    if (lean && explicitJson) throw Error('--lean 不与 --json 组合');
-    return { wikiNeed, wikiPage, noLoad: values.has('--no-load'), list, lean, query: body };
+    const explicitLean = values.has('--lean');
+    if (explicitJson && explicitLean) throw Error('--json 不与 --lean 组合；文本已是默认，无需 --lean');
+    if (list && (explicitJson || explicitLean || wikiPage !== null)) throw Error('--list 不与 --json、--lean 或 --wiki-page 组合');
+    // 默认文本；仅显式 --json 走 JSON。--lean 保留为兼容别名。
+    return { wikiNeed, wikiPage, noLoad: values.has('--no-load'), list, lean: !explicitJson, query: body };
   }
 
   /** 只读有界读页（64 KiB；超限/读不完整返回 null，不截断交付）。 */
