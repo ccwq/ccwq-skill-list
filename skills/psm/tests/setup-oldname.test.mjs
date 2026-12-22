@@ -82,7 +82,7 @@ test('setup previews old root rule replacement', async (t) => {
     const result = runSetup({ projectRoot: root, confirmed: true, approvedPlan: plan });
     assert.equal(result.ok, true, `执行应成功：${result.errors.join('；')}`);
     const rule = fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8');
-    assert.match(rule, /开始非简单任务时，使用 `psm` 读取相关项目经验/);
+    assert.ok(rule.includes(RULE_SENTENCE), '替换后为当前标准提示句');
     assert.ok(!rule.includes('非简单项目任务开始时，读取相关项目记忆'), '旧句被替换掉');
     for (const [f, content] of Object.entries(filesBefore)) {
       assert.equal(fs.readFileSync(path.join(root, f), 'utf8'), content, `${f} 不代改`);

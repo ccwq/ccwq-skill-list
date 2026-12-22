@@ -23,6 +23,7 @@ import {
   RESUME_CREDENTIAL_FILE,
   OLD_RULE_TEXT,
   RULE_SENTENCE,
+  LEGACY_RULE_SENTENCES,
 } from './setup-preflight.mjs';
 import { dataRootIdentity } from './data-root.mjs';
 import { renderLibraryReadme } from './readme-template.mjs';
@@ -151,9 +152,14 @@ function writeRootRule(projectRoot, expectAction) {
   if (expectAction === 'append' && current.trim() === '') {
     throw new Error('根规则现场与计划不符：计划为追加但文件已消失，拒绝写入');
   }
-  // 旧名替换（工单10）：只换旧句为标准提示句，其余内容逐字节保留；
-  // 现场已不含旧句时授权不转移（须重新预览）。
+  // 旧名替换（工单10）与旧版提示句迁移（低噪声召回）：只换旧句为标准提示句，
+  // 其余内容逐字节保留；现场已不含旧句时授权不转移（须重新预览）。
   if (expectAction === 'replace') {
+    const legacy = LEGACY_RULE_SENTENCES.find((sentence) => current.includes(sentence));
+    if (legacy) {
+      fs.writeFileSync(file, current.replace(legacy, RULE_SENTENCE));
+      return 'replace';
+    }
     if (!current.includes(OLD_RULE_TEXT)) {
       throw new Error('根规则现场与计划不符：旧名规则已不存在，须重新预览，不沿用替换授权');
     }
@@ -275,14 +281,15 @@ export function runSetup({ projectRoot, lockFiles = [], confirmed = false, appro
         return { ok: false, applied, pending: [], errors, stages };
       }
     }
-    // 旧名替换（工单10）：blocked 只豁免旧名根规则自身的等待确认——replace
-    // 是用户看过差异并批准的动作。其余阻断来源（坏库 diagnose-only、不明半成品、
-    // 包含性/路径门禁失败、冲突规则）一律照常拦截，不被 replace 连带放行。
+    // 旧名替换（工单10）与旧版提示句迁移（低噪声召回）：blocked 只豁免根规则自身
+    // 的等待确认——replace 是用户看过差异并批准的动作。其余阻断来源（坏库
+    // diagnose-only、不明半成品、包含性/路径门禁失败、冲突规则）一律照常拦截，
+    // 不被 replace 连带放行。
     const rootRuleConfirmationOnly = plan.blocked
       && plan.rootRule.action === 'replace'
       && plan.library.action !== 'diagnose-only'
       && (plan.containment || []).length === 0
-      && plan.rootRule.state === 'old-name';
+      && ['old-name', 'legacy-rule'].includes(plan.rootRule.state);
     if (plan.blocked && !rootRuleConfirmationOnly) {
       errors.push('预检判定阻断（库只诊断、包含性失败或根规则冲突），未执行任何写入');
       return { ok: false, applied, pending: [], errors, stages };

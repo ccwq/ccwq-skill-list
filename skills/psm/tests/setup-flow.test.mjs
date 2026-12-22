@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
-import { planSetup } from '../scripts/setup-preflight.mjs';
+import { planSetup, RULE_SENTENCE, LEGACY_RULE_SENTENCES } from '../scripts/setup-preflight.mjs';
 import { runSetup, planSetupWithSnapshot } from '../scripts/setup-runner.mjs';
 
 // 测试隔离根：os.tmpdir() 已由运行环境 TEMP/TMP/TMPDIR 指向本工单登记的
@@ -128,13 +128,60 @@ test('无关规则的根文件计划原样追加提示句', () => {
  */
 test('等价提示句已存在时计划跳过根规则写入', () => {
   const projectRoot = freshProject('rule-equivalent');
-  fs.writeFileSync(path.join(projectRoot, 'AGENTS.md'), `# 规则\n${'开始非简单任务时，使用 `psm` 读取相关项目经验，按需查阅关联 Wiki；任务结束时，检查是否有值得保留的新结论。'}\n`);
+  fs.writeFileSync(path.join(projectRoot, 'AGENTS.md'), `# 规则\n${RULE_SENTENCE}\n`);
 
   const plan = planSetup({ projectRoot });
 
   assert.equal(plan.rootRule.state, 'has-rule');
   assert.equal(plan.rootRule.action, 'skip');
   assert.equal(plan.rootRule.equivalent, true);
+});
+
+/**
+ * Given：根 AGENTS.md 已装旧版「无条件先查」提示句（低噪声召回改造前安装的副本）
+ * When：运行只读预检
+ * Then：rootRule.state=legacy-rule、action=replace、附新旧句差异预览、blocked=true
+ *       ——旧句与新门槛句不等价，必须展示差异获批才替换
+ * 背景：旧句要求「非简单任务一律先召回」，与新门槛（项目历史可能实质改变结果才召回）
+ *       冲突；既不能当作等价跳过（等于让无条件触发规则继续留在项目里），
+ *       也不能静默改写既有项目规则。
+ */
+test('旧版无条件召回提示句按迁移差异处理：获批才替换', () => {
+  const projectRoot = freshProject('rule-legacy');
+  fs.writeFileSync(path.join(projectRoot, 'AGENTS.md'), `# 规则\n${LEGACY_RULE_SENTENCES[0]}\n`);
+  const before = fs.readFileSync(path.join(projectRoot, 'AGENTS.md'), 'utf8');
+
+  const plan = planSetup({ projectRoot });
+
+  assert.equal(plan.rootRule.state, 'legacy-rule');
+  assert.equal(plan.rootRule.action, 'replace');
+  assert.equal(plan.rootRule.equivalent, false);
+  assert.equal(plan.rootRule.diffPreview.new, RULE_SENTENCE);
+  assert.equal(plan.rootRule.diffPreview.old, LEGACY_RULE_SENTENCES[0]);
+  assert.equal(plan.blocked, true, '替换未获批前整体阻断');
+  assert.equal(fs.readFileSync(path.join(projectRoot, 'AGENTS.md'), 'utf8'), before, '预检零写入');
+});
+
+/**
+ * Given：同一项目，用户看过旧句→新句的差异预览并批准
+ * When：runSetup confirmed=true
+ * Then：ok=true；AGENTS.md 旧句被换成新门槛句，且新句恰好出现一次；
+ *       其余内容逐字节保留
+ * 背景：迁移获批才落地，且不重复追加
+ */
+test('旧版提示句迁移获批后替换为新门槛句', () => {
+  const projectRoot = freshProject('rule-legacy-apply');
+  fs.writeFileSync(path.join(projectRoot, 'AGENTS.md'), `# 规则\n${LEGACY_RULE_SENTENCES[0]}\n`);
+  const shown = planSetupWithSnapshot({ projectRoot });
+
+  const outcome = runSetup({ projectRoot, confirmed: true, approvedPlan: shown });
+
+  assert.equal(outcome.ok, true, outcome.errors.join('；'));
+  const ruleText = fs.readFileSync(path.join(projectRoot, 'AGENTS.md'), 'utf8');
+  assert.ok(ruleText.includes(RULE_SENTENCE), '新门槛句已写入');
+  assert.ok(!ruleText.includes(LEGACY_RULE_SENTENCES[0]), '旧句被替换掉');
+  assert.equal(ruleText.split(RULE_SENTENCE).length - 1, 1, '新句恰好出现一次');
+  assert.ok(ruleText.startsWith('# 规则'), '其余内容逐字节保留');
 });
 
 /**
@@ -192,7 +239,7 @@ test('干净项目确认后完成全阶段接入且不创建 .gitignore', () => 
   assert.equal(verify.library.state, 'valid');
   assert.equal(verify.rootRule.action, 'skip', '根规则已写好，重跑应跳过');
   const ruleText = fs.readFileSync(path.join(projectRoot, 'AGENTS.md'), 'utf8');
-  assert.equal(ruleText.split('开始非简单任务时').length - 1, 1, '提示句恰好出现一次');
+  assert.equal(ruleText.split(RULE_SENTENCE).length - 1, 1, '提示句恰好出现一次');
   assert.equal(verify.resume.credential, null, '成功后凭据必须清除');
   assert.equal(fs.existsSync(path.join(projectRoot, '.gitignore')), false, 'setup 不得创建 .gitignore');
   assert.equal(fs.existsSync(path.join(projectRoot, '.wiki')) || fs.existsSync(path.join(projectRoot, 'wiki')), false, '不初始化 Wiki');
@@ -264,7 +311,7 @@ test('init 阶段中断后重跑只补缺且不动用户自装技能', () => {
   assert.ok(libraryValid(projectRoot), '恢复后库应有效');
   assert.equal(fs.readFileSync(userChief, 'utf8'), chiefBefore, '恢复全程不得触碰用户自装技能');
   const ruleText = fs.readFileSync(path.join(projectRoot, 'AGENTS.md'), 'utf8');
-  assert.equal(ruleText.split('开始非简单任务时').length - 1, 1, '恢复不重复追加提示句');
+  assert.equal(ruleText.split(RULE_SENTENCE).length - 1, 1, '恢复不重复追加提示句');
   const final = planSetup({ projectRoot });
   assert.equal(final.resume.credential, null, '恢复成功后清除凭据');
 });
@@ -289,7 +336,7 @@ test('根规则阶段中断后重跑只补规则', () => {
 
   assert.equal(second.ok, true, second.errors.join('；'));
   const ruleText = fs.readFileSync(path.join(projectRoot, 'AGENTS.md'), 'utf8');
-  assert.match(ruleText, /开始非简单任务时/);
+  assert.ok(ruleText.includes(RULE_SENTENCE), '规则句已写入');
   assert.ok(libraryValid(projectRoot), '重跑不重建库');
   const final = planSetup({ projectRoot });
   assert.equal(final.resume.credential, null);
@@ -416,7 +463,7 @@ test('批准后根规则被改写时执行拒绝绑定失配', () => {
   assert.equal(outcome.ok, false, '现场与展示差异不符必须拒绝');
   assert.ok(outcome.errors.some((e) => /展示|不符|漂移|不一致/.test(e)), `应报绑定失配：${outcome.errors.join('；')}`);
   const ruleText = fs.readFileSync(path.join(projectRoot, 'AGENTS.md'), 'utf8');
-  assert.ok(!ruleText.includes('开始非简单任务时'), '未批准的改写不得触发写入');
+  assert.ok(!ruleText.includes(RULE_SENTENCE), '未批准的改写不得触发写入');
 });
 
 /**
