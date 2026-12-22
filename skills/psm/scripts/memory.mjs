@@ -27,7 +27,7 @@ import { dataRootIdentity, selectDataRoot } from './data-root.mjs';
 import { knownRuntimeHashes, knownViewerHashes, runtimeVersion } from './release-info.mjs';
 // recall 依赖（同一份 selection 语义）：检索、分词与 Wiki 召回模块直传核心，
 // 保证 CLI 召回与 MemorySession.beginTask 用同一实现，不出现第二套排序或边界。
-import { selectMemoryContext, parseStructuredStore } from './memory-retrieval.mjs';
+import { selectMemoryContext, selectLeanMemoryContext, parseStructuredStore } from './memory-retrieval.mjs';
 import { compileQuery } from './memory-tokenizer.mjs';
 import { extractWikiLink, resolveWikiLink, locateWikiIndex, buildWikiRecall } from './wiki-recall.mjs';
 // 显式 Wiki 写入依赖（CLI wiki save）：提案绑定与落盘 IO 直传核心，
@@ -44,7 +44,7 @@ await createCli({
   selfPath,
   // 统一选址（工单 14）：注入 data-root 模块，避免核心内再存一份语义副本。
   selectDataRoot, dataRootIdentity,
-  recall: { selectMemoryContext, parseStructuredStore, compileQuery, extractWikiLink, resolveWikiLink, locateWikiIndex, buildWikiRecall },
+  recall: { selectMemoryContext, selectLeanMemoryContext, parseStructuredStore, compileQuery, extractWikiLink, resolveWikiLink, locateWikiIndex, buildWikiRecall },
   wikiSave: { createWikiSave },
 }).run(process.argv.slice(2)).catch((error) => {
   console.error('PSM_ERROR: ' + (error && error.message ? error.message : String(error)));

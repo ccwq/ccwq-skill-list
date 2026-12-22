@@ -187,22 +187,8 @@ export function selectMemoryContext(records, options = {}, task = {}, now = Date
     return { records: [], memoryContext: '', audit };
   }
 
-  const relevance = compileQuery(taskText(task));
-  const candidates = [];
-  for (const record of sourceRecords) {
-    if (!isObject(record) || !record.id || !record.type || typeof record.content !== 'string' || !record.content.trim()) {
-      countReason(excluded, 'invalid-record'); continue;
-    }
-    if (record.status !== 'active') { countReason(excluded, `status-${record.status || 'unknown'}`); continue; }
-    const calculated = metrics(record, task, now, relevance(record));
-    if (config.load_mode === 'relevant' && calculated.hasTask && calculated.score <= 0) { countReason(excluded, 'low-relevance'); continue; }
-    if (calculated.confidence < config.min_confidence) { countReason(excluded, 'low-confidence'); continue; }
-    if (calculated.utility < config.min_utility) { countReason(excluded, 'low-utility'); continue; }
-    if (calculated.freshness < config.min_freshness) { countReason(excluded, 'stale'); continue; }
-    candidates.push({ record, calculated, line: contextLine(record) });
-  }
+  const candidates = rankedCandidates(sourceRecords, config, task, now, excluded);
   audit.eligible_count = candidates.length;
-  candidates.sort((a, b) => b.calculated.rank - a.calculated.rank || String(a.record.id).localeCompare(String(b.record.id)));
 
   const groups = new Map();
   for (const candidate of candidates) {
@@ -255,6 +241,159 @@ export function selectMemoryContext(records, options = {}, task = {}, now = Date
     }));
   }
   return { records: output, memoryContext: selected.map((candidate) => candidate.line).join('\n\n'), audit };
+}
+
+function rankedCandidates(sourceRecords, config, task, now, excluded, relevanceText) {
+  const relevance = compileQuery(relevanceText ?? taskText(task));
+  const candidates = [];
+  for (const record of sourceRecords) {
+    if (!isObject(record) || !record.id || !record.type || typeof record.content !== 'string' || !record.content.trim()) {
+      countReason(excluded, 'invalid-record'); continue;
+    }
+    if (record.status !== 'active') { countReason(excluded, `status-${record.status || 'unknown'}`); continue; }
+    const calculated = metrics(record, task, now, relevance(record));
+    if (config.load_mode === 'relevant' && calculated.hasTask && calculated.score <= 0) { countReason(excluded, 'low-relevance'); continue; }
+    if (calculated.confidence < config.min_confidence) { countReason(excluded, 'low-confidence'); continue; }
+    if (calculated.utility < config.min_utility) { countReason(excluded, 'low-utility'); continue; }
+    if (calculated.freshness < config.min_freshness) { countReason(excluded, 'stale'); continue; }
+    candidates.push({ record, calculated, line: contextLine(record) });
+  }
+  return candidates.sort((a, b) => b.calculated.rank - a.calculated.rank || String(a.record.id).localeCompare(String(b.record.id)));
+}
+
+// 自动交付采用保守的句面证据；不确定的自然语言仍可通过候选简表定位。
+// 定义问句分三支命名捕获，便于按语言分支取主体，避免英文疑问词被当成主体。
+const DEFINITION_QUERY = /^(?:什么(?:叫|是)\s*(?<zhLead>.+?)|(?<zhTail>.+?)\s*(?:是什么|指什么|是什么意思|的定义(?:是什么)?)|(?:what(?:'s|\s+is|\s+are)?|define|definition\s+of)\s+(?<en>.+?))[?？。.!！\s]*$/iu;
+const DEFINITION_CLAIM = /^\s*(?:[:：]\s*|(?:并非|不是|不指|is\s+not\b|does\s+not\s+mean\b)\s*|(?:是|指的是|指|代表|用于|is\b|are\b|means\b|refers to\b)\s*)(.+)/iu;
+const INCIDENT = /(?:报(?:错)?|错误|故障|失败|超时|连不上|异常|崩溃|卡住|error|fail(?:ed|ure)?|timeout|not working|crash)/iu;
+const ACTION = /(?:先|核对|检查|确认|验证|查看|排查|不要|应|可(?:以|能)|因为|导致|则|若|如果|需要|须|建议|通过|表示|说明|不(?:能|代表)|check|verify|inspect|requires?|caus(?:es|ed)|means|should|try|restart|use|avoid)/iu;
+const NEXT_STEP = /(?:先|核对|检查|确认|验证|查看|排查|不要|需要|须|建议|check|verify|inspect|requires?|should|try|restart|use|avoid)/iu;
+const SCOPE = /(?:^|\s|[，,;；])(?:仅适用(?:于)?|只适用(?:于)?|适用(?:环境|版本)|仅限|only (?:on|in))\s*[:：]?\s*([^\s，,;；。]+)/iu;
+const VERSION_TOKEN = /\bv?\d+(?:\.\d+)+\b/giu;
+const ENV_TOKEN = /生产环境|测试环境|预发环境|开发环境|\b(?:prod(?:uction)?|staging|development)\b/giu;
+const REPLACEMENT = /(?:取代|替代|替换|supersedes?|replaces?)\s*[#[]?(\d{4,})|(?:已)?被\s*[#[]?(\d{4,})\]?\s*(?:取代|替代|替换)|superseded by\s*[#[]?(\d{4,})/giu;
+
+const plain = (text) => text.replace(/^(?:\[[^\]\n]+=[^\]\n]+\]\s*)+/u, '').replace(/[`*]/gu, '').normalize('NFKC').toLowerCase().trim();
+const escapePattern = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const tokenPattern = (value) => new RegExp(`(?<![a-z0-9_.-])${escapePattern(value)}(?![a-z0-9_.-])`, 'iu');
+const normalizedClaim = (text) => text.replace(/\[[^\]]+\]\([^)]*\)/gu, '').replace(/[\p{P}\p{Z}\s]+/gu, '');
+const identifiers = (text) => (text.match(/[a-z0-9_]+(?:[.-][a-z0-9_]+)*/giu) || [])
+  .filter((word) => !/^(?:what|the|is|are|on|in|for|at|with|and|how|why|to|a|an|error|failed|failure|timeout|crash)$/iu.test(word));
+
+function applies(query, body) {
+  const scope = body.match(SCOPE)?.[1];
+  if (scope && !tokenPattern(scope).test(query)) return false;
+  for (const expression of [VERSION_TOKEN, ENV_TOKEN]) {
+    const requested = query.match(expression);
+    const stated = body.match(expression);
+    if (requested?.length && stated?.length && !requested.some((value) => stated.includes(value))) return false;
+  }
+  return true;
+}
+
+function supersededIds(candidates) {
+  const existing = new Set(candidates.map(({ record }) => String(record.id)));
+  const old = new Set();
+  for (const { record } of candidates) {
+    for (const [, replaces, replacedBy, english] of plain(record.content).matchAll(REPLACEMENT)) {
+      if (replaces && replaces !== record.id && existing.has(replaces)) old.add(replaces);
+      if ((replacedBy || english) !== record.id && existing.has(replacedBy || english)) old.add(record.id);
+    }
+  }
+  return old;
+}
+
+function definitionEvidence(subject, body) {
+  const start = new RegExp(`^(?:在[^，,:：]{1,24}[，,:：]\\s*)?(?:${escapePattern(subject)})\\s*`, 'iu');
+  const match = body.match(start);
+  if (!match) return null;
+  const definition = body.slice(match[0].length).match(DEFINITION_CLAIM);
+  if (!definition) return null;
+  const [sentence, predicate] = definition;
+  const claim = normalizedClaim(predicate.split(/[。；;]|，(?:用于|可|支持)|,\s+(?:which|used)/iu)[0]);
+  if (!claim) return null;
+  return { claim, negative: /^(?:并非|不是|不指|is\s+not\b|does\s+not\s+mean\b)/iu.test(sentence.trim()) };
+}
+
+function incidentEvidence(query, body) {
+  const ids = identifiers(query);
+  const codes = ids.filter((id) => /^(?:[45]\d\d|e[a-z][a-z0-9_]+|[a-z]+[-_]\d+)$/iu.test(id));
+  const subjects = ids.filter((id) => !codes.includes(id));
+  if (!subjects.every((id) => tokenPattern(id).test(body)) || !codes.every((code) => tokenPattern(code).test(body))) return null;
+  const symptoms = query.match(/连不上|超时|失败|崩溃|卡住|拒绝连接|断连|timeout|crash/giu) || [];
+  if (!codes.length && symptoms.length && !symptoms.some((symptom) => body.includes(symptom))) return null;
+  if (!codes.length && !symptoms.length && !INCIDENT.test(body)) return null;
+  if (!subjects.length && !codes.length && compileQuery(query)({ content: body }).score < 0.6) return null;
+  const clause = body.split(/[。；;\n]/u).find((part) => NEXT_STEP.test(part))
+    || body.split(/[。；;\n]/u).find((part) => ACTION.test(part));
+  if (!clause) return null;
+  const marker = clause.match(/(?:不要|不应|禁止|不得|do not|never|avoid|应(?:当|先)?|需要|必须|先|should|must)\s*(.{2,})/iu);
+  const actionText = marker?.[1] || clause;
+  const claim = normalizedClaim(actionText.split(/[，,：:]|\s+(?:because|before|after)\b/iu)[0]);
+  if (!claim) return null;
+  return { claim, negative: /^(?:不要|不应|禁止|不得|do not|never|avoid)/iu.test(marker?.[0] || '') };
+}
+
+function equivalentClaim(a, b) {
+  if (a === b) return true;
+  const [short, long] = a.length <= b.length ? [a, b] : [b, a];
+  return short.length >= 4 && long.includes(short);
+}
+
+// --list 的线索长度上限（Unicode 码点），省略必须标明。
+const EXCERPT_LIMIT = 60;
+const excerptOf = (content) => {
+  const chars = [...String(content ?? '')];
+  return chars.length <= EXCERPT_LIMIT ? chars.join('') : `${chars.slice(0, EXCERPT_LIMIT - 1).join('')}…`;
+};
+
+export function selectLeanMemoryContext(records, options = {}, task = {}, now = Date.now()) {
+  const config = normaliseRetrievalOptions(options);
+  if (config.load_mode === 'off') return { records: [], candidates: [], status: 'skipped' };
+  const query = plain(taskText(task));
+  const definition = query.match(DEFINITION_QUERY);
+  const subject = (definition?.groups?.zhLead || definition?.groups?.zhTail || definition?.groups?.en || '')
+    .trim().replace(/^(?:请问|the\s+)/iu, '');
+  // 强命中以主体为焦点打分：英文疑问词（what/define）不进入相关性分母，
+  // 否则「What is X」会因为疑问词拉低主体得分而被当成弱命中。
+  const focus = subject || query;
+  const ranked = rankedCandidates(Array.isArray(records) ? records : [], config, task, now, {}, focus);
+  const toRecord = ({ record }) => ({ id: String(record.id), type_label: TYPE_LABEL[record.type] || record.type,
+    content: record.content, positive: record.positive || 0, negative: record.negative || 0 });
+  const candidates = ranked.filter(({ calculated }) => calculated.score > 0)
+    .map(({ record }) => ({ id: String(record.id), type_label: TYPE_LABEL[record.type] || record.type,
+      excerpt: excerptOf(record.content) }));
+  const incident = INCIDENT.test(query) || /\b[45]\d\d\b/u.test(query);
+  const applicable = ranked.filter(({ record, calculated }) => calculated.score > 0 && applies(query, plain(record.content)));
+  const old = supersededIds(applicable);
+  const strong = applicable.flatMap((candidate) => {
+    if (old.has(candidate.record.id)) return [];
+    const body = plain(candidate.record.content);
+    const evidence = subject ? definitionEvidence(subject, body) : incident ? incidentEvidence(query, body) : null;
+    return evidence ? [{ candidate, ...evidence }] : null;
+  }).filter(Boolean);
+  // 冲突须在任何排名裁剪或预算之前检查。同一主张的正负相反，或同一术语
+  // 出现不能判为同义的肯定定义，都留给宿主定向核实。
+  for (const [i, a] of strong.entries()) {
+    if (strong.slice(i + 1).some((b) => {
+      const same = equivalentClaim(a.claim, b.claim);
+      return same ? a.negative !== b.negative : Boolean(subject && !a.negative && !b.negative);
+    })) return { records: [], candidates, status: 'conflict' };
+  }
+
+  const selected = [];
+  let size = 0;
+  for (const item of strong) {
+    if (subject && item.negative) continue;
+    if (selected.some((prev) => equivalentClaim(prev.claim, item.claim))) continue;
+    const length = [...item.candidate.record.content].length;
+    if (selected.length && size + length > 800) continue;
+    selected.push(item);
+    size += length;
+    if (subject || selected.length >= 5 || size >= 800) break;
+  }
+  return { records: selected.map(({ candidate }) => toRecord(candidate)), candidates,
+    status: selected.length ? 'ok' : candidates.length ? 'weak' : 'no-hit' };
 }
 
 export const retrieveMemoryContext = selectMemoryContext;

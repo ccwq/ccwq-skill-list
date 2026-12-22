@@ -1480,22 +1480,8 @@ function selectMemoryContext(records, options = {}, task = {}, now = Date.now())
     return { records: [], memoryContext: '', audit };
   }
 
-  const relevance = compileQuery(taskText(task));
-  const candidates = [];
-  for (const record of sourceRecords) {
-    if (!isObject(record) || !record.id || !record.type || typeof record.content !== 'string' || !record.content.trim()) {
-      countReason(excluded, 'invalid-record'); continue;
-    }
-    if (record.status !== 'active') { countReason(excluded, `status-${record.status || 'unknown'}`); continue; }
-    const calculated = metrics(record, task, now, relevance(record));
-    if (config.load_mode === 'relevant' && calculated.hasTask && calculated.score <= 0) { countReason(excluded, 'low-relevance'); continue; }
-    if (calculated.confidence < config.min_confidence) { countReason(excluded, 'low-confidence'); continue; }
-    if (calculated.utility < config.min_utility) { countReason(excluded, 'low-utility'); continue; }
-    if (calculated.freshness < config.min_freshness) { countReason(excluded, 'stale'); continue; }
-    candidates.push({ record, calculated, line: contextLine(record) });
-  }
+  const candidates = rankedCandidates(sourceRecords, config, task, now, excluded);
   audit.eligible_count = candidates.length;
-  candidates.sort((a, b) => b.calculated.rank - a.calculated.rank || String(a.record.id).localeCompare(String(b.record.id)));
 
   const groups = new Map();
   for (const candidate of candidates) {
@@ -1550,13 +1536,166 @@ function selectMemoryContext(records, options = {}, task = {}, now = Date.now())
   return { records: output, memoryContext: selected.map((candidate) => candidate.line).join('\n\n'), audit };
 }
 
+function rankedCandidates(sourceRecords, config, task, now, excluded, relevanceText) {
+  const relevance = compileQuery(relevanceText ?? taskText(task));
+  const candidates = [];
+  for (const record of sourceRecords) {
+    if (!isObject(record) || !record.id || !record.type || typeof record.content !== 'string' || !record.content.trim()) {
+      countReason(excluded, 'invalid-record'); continue;
+    }
+    if (record.status !== 'active') { countReason(excluded, `status-${record.status || 'unknown'}`); continue; }
+    const calculated = metrics(record, task, now, relevance(record));
+    if (config.load_mode === 'relevant' && calculated.hasTask && calculated.score <= 0) { countReason(excluded, 'low-relevance'); continue; }
+    if (calculated.confidence < config.min_confidence) { countReason(excluded, 'low-confidence'); continue; }
+    if (calculated.utility < config.min_utility) { countReason(excluded, 'low-utility'); continue; }
+    if (calculated.freshness < config.min_freshness) { countReason(excluded, 'stale'); continue; }
+    candidates.push({ record, calculated, line: contextLine(record) });
+  }
+  return candidates.sort((a, b) => b.calculated.rank - a.calculated.rank || String(a.record.id).localeCompare(String(b.record.id)));
+}
+
+// 自动交付采用保守的句面证据；不确定的自然语言仍可通过候选简表定位。
+// 定义问句分三支命名捕获，便于按语言分支取主体，避免英文疑问词被当成主体。
+const DEFINITION_QUERY = /^(?:什么(?:叫|是)\s*(?<zhLead>.+?)|(?<zhTail>.+?)\s*(?:是什么|指什么|是什么意思|的定义(?:是什么)?)|(?:what(?:'s|\s+is|\s+are)?|define|definition\s+of)\s+(?<en>.+?))[?？。.!！\s]*$/iu;
+const DEFINITION_CLAIM = /^\s*(?:[:：]\s*|(?:并非|不是|不指|is\s+not\b|does\s+not\s+mean\b)\s*|(?:是|指的是|指|代表|用于|is\b|are\b|means\b|refers to\b)\s*)(.+)/iu;
+const INCIDENT = /(?:报(?:错)?|错误|故障|失败|超时|连不上|异常|崩溃|卡住|error|fail(?:ed|ure)?|timeout|not working|crash)/iu;
+const ACTION = /(?:先|核对|检查|确认|验证|查看|排查|不要|应|可(?:以|能)|因为|导致|则|若|如果|需要|须|建议|通过|表示|说明|不(?:能|代表)|check|verify|inspect|requires?|caus(?:es|ed)|means|should|try|restart|use|avoid)/iu;
+const NEXT_STEP = /(?:先|核对|检查|确认|验证|查看|排查|不要|需要|须|建议|check|verify|inspect|requires?|should|try|restart|use|avoid)/iu;
+const SCOPE = /(?:^|\s|[，,;；])(?:仅适用(?:于)?|只适用(?:于)?|适用(?:环境|版本)|仅限|only (?:on|in))\s*[:：]?\s*([^\s，,;；。]+)/iu;
+const VERSION_TOKEN = /\bv?\d+(?:\.\d+)+\b/giu;
+const ENV_TOKEN = /生产环境|测试环境|预发环境|开发环境|\b(?:prod(?:uction)?|staging|development)\b/giu;
+const REPLACEMENT = /(?:取代|替代|替换|supersedes?|replaces?)\s*[#[]?(\d{4,})|(?:已)?被\s*[#[]?(\d{4,})\]?\s*(?:取代|替代|替换)|superseded by\s*[#[]?(\d{4,})/giu;
+
+const plain = (text) => text.replace(/^(?:\[[^\]\n]+=[^\]\n]+\]\s*)+/u, '').replace(/[`*]/gu, '').normalize('NFKC').toLowerCase().trim();
+const escapePattern = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const tokenPattern = (value) => new RegExp(`(?<![a-z0-9_.-])${escapePattern(value)}(?![a-z0-9_.-])`, 'iu');
+const normalizedClaim = (text) => text.replace(/\[[^\]]+\]\([^)]*\)/gu, '').replace(/[\p{P}\p{Z}\s]+/gu, '');
+const identifiers = (text) => (text.match(/[a-z0-9_]+(?:[.-][a-z0-9_]+)*/giu) || [])
+  .filter((word) => !/^(?:what|the|is|are|on|in|for|at|with|and|how|why|to|a|an|error|failed|failure|timeout|crash)$/iu.test(word));
+
+function applies(query, body) {
+  const scope = body.match(SCOPE)?.[1];
+  if (scope && !tokenPattern(scope).test(query)) return false;
+  for (const expression of [VERSION_TOKEN, ENV_TOKEN]) {
+    const requested = query.match(expression);
+    const stated = body.match(expression);
+    if (requested?.length && stated?.length && !requested.some((value) => stated.includes(value))) return false;
+  }
+  return true;
+}
+
+function supersededIds(candidates) {
+  const existing = new Set(candidates.map(({ record }) => String(record.id)));
+  const old = new Set();
+  for (const { record } of candidates) {
+    for (const [, replaces, replacedBy, english] of plain(record.content).matchAll(REPLACEMENT)) {
+      if (replaces && replaces !== record.id && existing.has(replaces)) old.add(replaces);
+      if ((replacedBy || english) !== record.id && existing.has(replacedBy || english)) old.add(record.id);
+    }
+  }
+  return old;
+}
+
+function definitionEvidence(subject, body) {
+  const start = new RegExp(`^(?:在[^，,:：]{1,24}[，,:：]\\s*)?(?:${escapePattern(subject)})\\s*`, 'iu');
+  const match = body.match(start);
+  if (!match) return null;
+  const definition = body.slice(match[0].length).match(DEFINITION_CLAIM);
+  if (!definition) return null;
+  const [sentence, predicate] = definition;
+  const claim = normalizedClaim(predicate.split(/[。；;]|，(?:用于|可|支持)|,\s+(?:which|used)/iu)[0]);
+  if (!claim) return null;
+  return { claim, negative: /^(?:并非|不是|不指|is\s+not\b|does\s+not\s+mean\b)/iu.test(sentence.trim()) };
+}
+
+function incidentEvidence(query, body) {
+  const ids = identifiers(query);
+  const codes = ids.filter((id) => /^(?:[45]\d\d|e[a-z][a-z0-9_]+|[a-z]+[-_]\d+)$/iu.test(id));
+  const subjects = ids.filter((id) => !codes.includes(id));
+  if (!subjects.every((id) => tokenPattern(id).test(body)) || !codes.every((code) => tokenPattern(code).test(body))) return null;
+  const symptoms = query.match(/连不上|超时|失败|崩溃|卡住|拒绝连接|断连|timeout|crash/giu) || [];
+  if (!codes.length && symptoms.length && !symptoms.some((symptom) => body.includes(symptom))) return null;
+  if (!codes.length && !symptoms.length && !INCIDENT.test(body)) return null;
+  if (!subjects.length && !codes.length && compileQuery(query)({ content: body }).score < 0.6) return null;
+  const clause = body.split(/[。；;\n]/u).find((part) => NEXT_STEP.test(part))
+    || body.split(/[。；;\n]/u).find((part) => ACTION.test(part));
+  if (!clause) return null;
+  const marker = clause.match(/(?:不要|不应|禁止|不得|do not|never|avoid|应(?:当|先)?|需要|必须|先|should|must)\s*(.{2,})/iu);
+  const actionText = marker?.[1] || clause;
+  const claim = normalizedClaim(actionText.split(/[，,：:]|\s+(?:because|before|after)\b/iu)[0]);
+  if (!claim) return null;
+  return { claim, negative: /^(?:不要|不应|禁止|不得|do not|never|avoid)/iu.test(marker?.[0] || '') };
+}
+
+function equivalentClaim(a, b) {
+  if (a === b) return true;
+  const [short, long] = a.length <= b.length ? [a, b] : [b, a];
+  return short.length >= 4 && long.includes(short);
+}
+
+// --list 的线索长度上限（Unicode 码点），省略必须标明。
+const EXCERPT_LIMIT = 60;
+const excerptOf = (content) => {
+  const chars = [...String(content ?? '')];
+  return chars.length <= EXCERPT_LIMIT ? chars.join('') : `${chars.slice(0, EXCERPT_LIMIT - 1).join('')}…`;
+};
+
+function selectLeanMemoryContext(records, options = {}, task = {}, now = Date.now()) {
+  const config = normaliseRetrievalOptions(options);
+  if (config.load_mode === 'off') return { records: [], candidates: [], status: 'skipped' };
+  const query = plain(taskText(task));
+  const definition = query.match(DEFINITION_QUERY);
+  const subject = (definition?.groups?.zhLead || definition?.groups?.zhTail || definition?.groups?.en || '')
+    .trim().replace(/^(?:请问|the\s+)/iu, '');
+  // 强命中以主体为焦点打分：英文疑问词（what/define）不进入相关性分母，
+  // 否则「What is X」会因为疑问词拉低主体得分而被当成弱命中。
+  const focus = subject || query;
+  const ranked = rankedCandidates(Array.isArray(records) ? records : [], config, task, now, {}, focus);
+  const toRecord = ({ record }) => ({ id: String(record.id), type_label: TYPE_LABEL[record.type] || record.type,
+    content: record.content, positive: record.positive || 0, negative: record.negative || 0 });
+  const candidates = ranked.filter(({ calculated }) => calculated.score > 0)
+    .map(({ record }) => ({ id: String(record.id), type_label: TYPE_LABEL[record.type] || record.type,
+      excerpt: excerptOf(record.content) }));
+  const incident = INCIDENT.test(query) || /\b[45]\d\d\b/u.test(query);
+  const applicable = ranked.filter(({ record, calculated }) => calculated.score > 0 && applies(query, plain(record.content)));
+  const old = supersededIds(applicable);
+  const strong = applicable.flatMap((candidate) => {
+    if (old.has(candidate.record.id)) return [];
+    const body = plain(candidate.record.content);
+    const evidence = subject ? definitionEvidence(subject, body) : incident ? incidentEvidence(query, body) : null;
+    return evidence ? [{ candidate, ...evidence }] : null;
+  }).filter(Boolean);
+  // 冲突须在任何排名裁剪或预算之前检查。同一主张的正负相反，或同一术语
+  // 出现不能判为同义的肯定定义，都留给宿主定向核实。
+  for (const [i, a] of strong.entries()) {
+    if (strong.slice(i + 1).some((b) => {
+      const same = equivalentClaim(a.claim, b.claim);
+      return same ? a.negative !== b.negative : Boolean(subject && !a.negative && !b.negative);
+    })) return { records: [], candidates, status: 'conflict' };
+  }
+
+  const selected = [];
+  let size = 0;
+  for (const item of strong) {
+    if (subject && item.negative) continue;
+    if (selected.some((prev) => equivalentClaim(prev.claim, item.claim))) continue;
+    const length = [...item.candidate.record.content].length;
+    if (selected.length && size + length > 800) continue;
+    selected.push(item);
+    size += length;
+    if (subject || selected.length >= 5 || size >= 800) break;
+  }
+  return { records: selected.map(({ candidate }) => toRecord(candidate)), candidates,
+    status: selected.length ? 'ok' : candidates.length ? 'weak' : 'no-hit' };
+}
+
 const retrieveMemoryContext = selectMemoryContext;
 const estimateTokenCount = estimateTokens;
 const validateRetrievalConfig = normaliseRetrievalOptions;
 
 
 
-  return { RETRIEVAL_VERSION, DEFAULT_RETRIEVAL, normaliseRetrievalOptions, parseStructuredStore, estimateTokens, selectMemoryContext, retrieveMemoryContext, estimateTokenCount, validateRetrievalConfig };
+  return { RETRIEVAL_VERSION, DEFAULT_RETRIEVAL, normaliseRetrievalOptions, parseStructuredStore, estimateTokens, selectMemoryContext, selectLeanMemoryContext, retrieveMemoryContext, estimateTokenCount, validateRetrievalConfig };
 };
 
 const wikirecallFactory = (deps, fs, path) => {
@@ -1714,7 +1853,7 @@ function safeRead(absPath) {
  *   - supersession: 页内取代记录线索（不自动改写链接、不自动换页）。
  * 永不执行历史步骤、永不写入。
  */
-function buildWikiRecall({ memoryPath, records, projectRoot, need = 'short', allowOutside = false, skipped = false, declaredEntry = null } = {}) {
+function buildWikiRecall({ memoryPath, records, projectRoot, need = 'short', allowOutside = false, skipped = false, declaredEntry = null, readPage = safeRead } = {}) {
   const judgments = [];
   let linkTarget = null;
   // --no-load 硬零 Wiki 工作：不解析判断、不查索引，任何 need 都不产生文件系统读取。
@@ -1762,7 +1901,7 @@ function buildWikiRecall({ memoryPath, records, projectRoot, need = 'short', all
   if (need === 'major-change') {
     // 重大变更即使已有直达页也查索引，核对取代记录、回退条件与现场。
     result.index = findIndex();
-    const superseded = safeRead(resolution.realTarget).match(/被\s*\[([^\]]+)\]\(([^)]+)\)\s*取代/);
+    const superseded = readPage(resolution.realTarget)?.match(/被\s*\[([^\]]+)\]\(([^)]+)\)\s*取代/);
     if (superseded) {
       result.supersession = {
         label: superseded[1], target: superseded[2],
@@ -3257,7 +3396,7 @@ function createCli(deps) {
   // 调用方注入 memory-retrieval / wiki-recall / memory-tokenizer 的组合，源码
   // 入口与单文件产物各自接线，保证 CLI 召回不出现第二套排序或边界实现。
   const {
-    selectMemoryContext, parseStructuredStore, compileQuery,
+    selectMemoryContext, selectLeanMemoryContext, parseStructuredStore, compileQuery,
     extractWikiLink, resolveWikiLink, locateWikiIndex, buildWikiRecall,
   } = deps.recall || {};
   // 显式 Wiki 写入（wiki save 命令）：提案绑定与落盘 IO 由调用方注入，
@@ -4077,10 +4216,9 @@ min_freshness: ${config.min_freshness}
   }
 
   // --- recall（任务召回，只读；CLI 版 MemorySession.beginTask 投影）---------
-  // 契约（references/cli-contract.md）：`recall [flags] -- <query>` 纯 JSON 输出；
-  // candidates 至多 3 个 Wiki 候选（label+link，无正文）；读页是同命令第二次
-  // 调用（--wiki-page <link>），每次重跑同一 selection 并校验成员资格；无写、
-  // 无子进程递归（selection 由注入的同源函数完成，不 spawn CLI）。
+  // 裸命令默认输出正文文本；只有显式 --json 走旧 JSON 契约。
+  // --lean 与裸命令同义，保留为兼容别名；--list 仍是候选简表入口。
+  // 定向读页每次按所选模式重算候选，不复用旧的读取资格。
   const RECALL_WIKI_NEEDS = new Set(['short', 'procedure', 'major-change']);
   const RECALL_WIKI_PAGES = 3;
   const RECALL_PAGE_MAX_BYTES = 64 * 1024;
@@ -4093,21 +4231,33 @@ min_freshness: ${config.min_freshness}
    */
   function parseRecallArgs() {
     const sentinel = args.indexOf('--');
-    if (sentinel < 0) throw Error('recall 需要 `--` 哨兵与任务正文：recall [--wiki-need …] [--no-load] -- <正文>');
+    if (sentinel < 0) throw Error('recall 需要 `--` 哨兵与任务正文：recall [--json | --list] [--wiki-need …] [--no-load] -- <正文>');
     // 选项解析用 args 剥去命令名（'recall'）后的前缀；正文用 raw 哨兵后
     // 原样拼接，保证 flag 样正文不经任何二次解析。
     const flags = args.slice(1, sentinel);
     const body = raw.slice(raw.indexOf('--') + 1).join(' ').trim();
     if (!body) throw Error('`--` 之后必须有非空任务正文');
-    const wikiNeed = flags.includes('--wiki-need') ? flags[flags.indexOf('--wiki-need') + 1] : 'short';
+    const values = new Map();
+    for (let i = 0; i < flags.length; i++) {
+      const flag = flags[i];
+      if (values.has(flag)) throw Error(`重复 recall 选项: ${flag}`);
+      if (['--wiki-need', '--wiki-page'].includes(flag)) {
+        const value = flags[++i];
+        if (!value || value.startsWith('--')) throw Error(`${flag} 需要取值`);
+        values.set(flag, value);
+      } else if (['--no-load', '--json', '--lean', '--list'].includes(flag)) values.set(flag, true);
+      else throw Error(`未知 recall 选项: ${flag}`);
+    }
+    const wikiNeed = values.get('--wiki-need') ?? 'short';
     if (!RECALL_WIKI_NEEDS.has(wikiNeed)) throw Error('--wiki-need 只能是 short、procedure 或 major-change');
-    const wikiPage = flags.includes('--wiki-page') ? flags[flags.indexOf('--wiki-page') + 1] : null;
-    const noLoad = flags.includes('--no-load');
-    // 未知选项只查旗标位（选项值不在旗标位扫描范围内）。
-    const unknown = flags.filter((flag, index) => !['--wiki-need', '--no-load', '--wiki-page'].includes(flag)
-      && !(index > 0 && ['--wiki-need', '--wiki-page'].includes(flags[index - 1])));
-    if (unknown.length) throw Error(`未知 recall 选项: ${unknown.join(' ')}`);
-    return { wikiNeed, wikiPage, noLoad, query: body };
+    const wikiPage = values.get('--wiki-page') ?? null;
+    const list = values.has('--list');
+    const explicitJson = values.has('--json');
+    const explicitLean = values.has('--lean');
+    if (explicitJson && explicitLean) throw Error('--json 不与 --lean 组合；文本已是默认，无需 --lean');
+    if (list && (explicitJson || explicitLean || wikiPage !== null)) throw Error('--list 不与 --json、--lean 或 --wiki-page 组合');
+    // 默认文本；仅显式 --json 走 JSON。--lean 保留为兼容别名。
+    return { wikiNeed, wikiPage, noLoad: values.has('--no-load'), list, lean: !explicitJson, query: body };
   }
 
   /** 只读有界读页（64 KiB；超限/读不完整返回 null，不截断交付）。 */
@@ -4124,7 +4274,9 @@ min_freshness: ${config.min_freshness}
         if (!read) break;
         offset += read;
       }
-      return offset === stat.size ? bytes.toString('utf8') : null;
+      const end = fs.fstatSync(fd);
+      if (offset !== stat.size || end.size !== stat.size || end.mtimeMs !== stat.mtimeMs) return null;
+      return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
     } catch {
       return null;
     } finally {
@@ -4170,7 +4322,7 @@ min_freshness: ${config.min_freshness}
    * 全部如实报告，不猜、不建库、不修复。零命中回退条件与 claude-host 旧
    * wikiFallbackAvailable 同语义。
    */
-  function runRecallSelection(query, wikiNeed, noLoad) {
+  function runRecallSelection(query, wikiNeed, noLoad, { list, lean }) {
     const p = paths();
     const memoryPath = path.join(p.base, 'memory.md');
     const base = {
@@ -4178,7 +4330,6 @@ min_freshness: ${config.min_freshness}
       selectionAudit: null,
       library: null,
       wiki: { need: wikiNeed, skipped: false, candidates: [], index: null, supersession: null },
-      records: [],
     };
     if (noLoad) {
       // --no-load：跳过库探测与召回（与 beginTask probeSkipped 同语义），无库状态声明。
@@ -4210,6 +4361,7 @@ min_freshness: ${config.min_freshness}
       // 配置损坏：fail-closed（与 resolvePolicy 失败路径同语义）；同样仅在
       // 显式 procedure / major-change 时给按需候选。
       policy.auto_load = false;
+      base.recallReadFailed = true;
       base.wiki = { need: wikiNeed, skipped: false, candidates: [], index: null, supersession: null, reason: '配置无效，停用短记忆召回' };
       const onDemand = wikiNeed !== 'short' ? onDemandWikiCandidates(query, p) : [];
       base.wiki.candidates = onDemand.map(({ label, link }) => ({ label, link }));
@@ -4220,41 +4372,72 @@ min_freshness: ${config.min_freshness}
     // 零命中回退与索引排名都不触发（「read-only requiring no-load/config-disabled
     // to suppress automatic Wiki」）。
     const loadEnabled = retrieval.auto_load !== false && policy.auto_load;
-    let records = [];
     let selection = { records: [], memoryContext: '', audit: null };
+    let listed = { candidates: [], status: loadEnabled ? 'read-failed' : 'skipped' };
+    let listedRecords = [];
     if (loadEnabled) {
       try {
-        const model = withBaseline(parseStore(fs.readFileSync(memoryPath, 'utf8')));
-        // 与 CLI read 同口径过滤：结构化校验不过的记录（invalid-record 类）不得
-        // 进入召回候选（read 命令同样把 validateModel 报错记录排除在输出外）。
-        const fatal = validateModel(model).filter((x) => x.impact === 'fatal');
+        const model = parseStore(fs.readFileSync(memoryPath, 'utf8'));
+        // 与 CLI read 同口径过滤：结构化校验不过的记录不得进入候选。
+        const issues = validateModel(model);
+        const fatal = issues.filter((x) => x.impact === 'fatal');
         if (fatal.length) throw Error(fatal.map((x) => x.message).join('；'));
-        const invalid = new Set(validateModel(model).filter((x) => x.kind === 'record').map((x) => x.id));
+        const invalid = new Set(issues.filter((x) => x.kind === 'record').map((x) => x.id));
         const usable = model.records.filter((x) => !invalid.has(x.id));
         const tagged = tagRecords(usable, loadTagTaxonomy(p.root, baseOpt()));
-        selection = selectMemoryContext(tagged, {
+        const options = {
           load_mode: retrieval.load_mode, max_context_tokens: retrieval.max_context_tokens,
           max_records: retrieval.max_records, min_confidence: retrieval.min_confidence,
           min_utility: retrieval.min_utility, min_freshness: retrieval.min_freshness,
-        }, query);
-        records = selection.records;
+        };
+        if (list) {
+          listed = selectLeanMemoryContext(tagged, options, query);
+          const byId = new Map(tagged.map((record) => [record.id, record]));
+          listedRecords = listed.candidates.map(({ id }) => byId.get(id)).filter(Boolean);
+        } else {
+          selection = selectMemoryContext(tagged, options, query);
+        }
       } catch {
-        // 读库/校验失败：停用短记忆，如实空交付（与 beginTask 的 fail-closed 一致）。
-        records = [];
-        selection = { records: [], memoryContext: '', audit: null };
+        // 读库/校验失败：停用短记忆，不回退为全库读取。
       }
     }
+    if (list) {
+      base.listed = listed;
+      if (['skipped', 'read-failed'].includes(listed.status)) return { payload: base, candidates: [] };
+      // 简表只定位，不展开候选页来提取取代关系。
+      const wiki = buildWikiRecall({ memoryPath, records: listedRecords, projectRoot: p.root, need: wikiNeed, readPage: () => null });
+      const candidates = needCandidates(wiki, p);
+      if (wikiNeed === 'short') {
+        const seen = new Set();
+        for (const record of listedRecords) {
+          const link = extractWikiLink(record.content);
+          const resolved = link && resolveWikiLink(memoryPath, link.link, { projectRoot: p.root });
+          if (!resolved?.followable || seen.has(resolved.realTarget)) continue;
+          seen.add(resolved.realTarget);
+          candidates.push({ label: link.text, link: link.link, realTarget: resolved.realTarget });
+          if (candidates.length >= RECALL_WIKI_PAGES) break;
+        }
+        for (const item of indexFallbackCandidates(query, p)) {
+          if (candidates.length >= RECALL_WIKI_PAGES) break;
+          if (!seen.has(item.realTarget)) candidates.push(item);
+        }
+      }
+      base.wiki = wiki;
+      return { payload: base, candidates };
+    }
+    const { records, audit } = selection;
     base.memoryContext = selection.memoryContext;
-    base.selectionAudit = selection.audit;
-    base.records = records;
+    base.selectionAudit = audit;
+    // 文本与 JSON 使用相同候选。文本模式有界读取重大变更的取代线索。
     base.wiki.psmUsed = true;
-    // Wiki 线索：复用 buildWikiRecall（need 语义、断链回退、取代记录全套保留）。
-    const wiki = buildWikiRecall({ memoryPath, records, projectRoot: p.root, need: wikiNeed });
+    const wiki = buildWikiRecall({ memoryPath, records, projectRoot: p.root, need: wikiNeed,
+      readPage: lean ? readBoundedWikiPage : undefined });
     wiki.onDemand = true;
     // 零命中回退：有效库 + relevant 召回 + 零相关记录（质量门槛拦截不算）；
     // 自动 Wiki 被禁（--no-load / auto_load=false / 读取失败）时不触发。
-    const audit = selection.audit;
     const readFailed = loadEnabled && !audit;
+    base.recallSkipped = !loadEnabled || audit?.mode === 'off';
+    base.recallReadFailed = readFailed;
     const zeroHit = loadEnabled && !readFailed && wikiNeed === 'short'
       && audit && audit.mode === 'relevant' && audit.eligible_count === 0
       && Object.keys(audit.excluded || {}).every((reason) => ['low-relevance', 'status-review', 'status-disabled'].includes(reason));
@@ -4310,25 +4493,56 @@ min_freshness: ${config.min_freshness}
     return rankRecallWikiIndex(query, index, content, p.root);
   }
 
-  /**
-   * recall 命令主体：第一次调用出候选；`--wiki-page <link>` 是同命令的读页
-   * 调用——重跑同一 selection（同 query/need/config）校验成员资格后交付正文。
-   */
-  function recallCommand() {
-    const { wikiNeed, wikiPage, noLoad, query } = parseRecallArgs();
-    lastQuery = query;
-    // 待迁移是硬停：旧目录里的记忆既不能读也不能当线索用。--no-load 之外一律
-    // 直接失败并给出迁移指引，不降级成「未使用项目记忆」——那会让用户以为
-    // 记忆丢了，进而可能重新 init 出一份空库。
-    if (!noLoad) {
-      const pending = libraryState();
-      if (pending.state === 'unmigrated') throw libraryGateError(pending, '拒绝召回');
+  function recallStatus(payload) {
+    if (payload.wiki.skipped || payload.recallSkipped || payload.listed?.status === 'skipped') return '已跳过项目记忆召回。';
+    if (payload.library?.state === 'missing') return '缺少项目记忆库；需要时可显式接入。';
+    if (payload.library?.state !== 'valid' || payload.recallReadFailed || payload.listed?.status === 'read-failed') {
+      const point = payload.library?.failure_point;
+      return `项目记忆读取失败${point ? `（${point}）` : ''}。`;
     }
+    if (payload.memoryContext) return null;
+    if (payload.selectionAudit?.eligible_count > 0) return '有相关候选，但未在当前召回预算内选入正文。';
+    return '没有相关项目记忆。';
+  }
+
+  function wikiClue({ link, label }) {
+    const chars = [...label.replace(/\s+/gu, ' ')];
+    return `Wiki ${link} ${chars.length > 60 ? `${chars.slice(0, 59).join('')}…` : chars.join('')}`;
+  }
+
+  function recallText(payload, candidates, { list }) {
+    const status = recallStatus(payload);
+    if (list) {
+      const wiki = candidates.slice(0, 5).map(wikiClue);
+      const memory = (payload.listed?.candidates || []).slice(0, 5 - wiki.length)
+        .map(({ id, excerpt }) => `[${id}] ${excerpt.replace(/\s+/gu, ' ')}`);
+      return console.log([...memory, ...wiki].join('\n') || status || '没有可用候选。');
+    }
+    // 直接投影兼容正文，不再筛选或重复渲染 Wiki judgments。
+    const lines = [payload.memoryContext || status];
+    for (const { link, label } of candidates) lines.push(`Wiki ${link} — ${label.replace(/\s+/gu, ' ')}`);
+    if (payload.wiki.index?.length) lines.push('Wiki 索引：wiki/index.md。');
+    if (payload.wiki.supersession) {
+      const { label, target } = payload.wiki.supersession;
+      lines.push(`Wiki 取代线索：${target} — ${label}。须核对适用环境与取代关系。`);
+    }
+    if (payload.wiki.reason && !payload.recallReadFailed) lines.push(`Wiki：${payload.wiki.reason}`);
+    return console.log(lines.join('\n'));
+  }
+
+  function recallCommand() {
+    // 保留旧版迁移门禁的优先级；停读时只检查目录，不打开活动库文件。
+    if (paths().dataRootDiagnostics.some(({ severity }) => severity === 'unmigrated')) {
+      throw libraryGateError(libraryState(), '拒绝执行');
+    }
+    const { wikiNeed, wikiPage, noLoad, list, lean, query } = parseRecallArgs();
+    lastQuery = query;
     // 读页前先钉住库根身份：selection 与正文读取之间库目录被换掉（junction 换指、
     // 同名替换）时按冲突拒绝，不用旧 realTarget 读新现场。
     const expectedRoot = noLoad ? null : opt('--expect-data-root') ?? (deps.dataRootIdentity ? deps.dataRootIdentity(paths().root) : null);
-    const { payload, candidates } = runRecallSelection(query, wikiNeed, noLoad);
+    const { payload, candidates } = runRecallSelection(query, wikiNeed, noLoad, { list, lean });
     if (wikiPage === null) {
+      if (lean || list) return recallText(payload, candidates, { list });
       return json({
         status: 'ok',
         command: 'recall',
@@ -4357,6 +4571,7 @@ min_freshness: ${config.min_freshness}
     if (content === null) {
       throw Error(`PSM_ERROR: 候选 ${wikiPage} 超过 64 KiB 读取上限或读取不完整，拒绝截断交付（超限）`);
     }
+    if (lean) return console.log(`${content}${content.endsWith('\n') ? '' : '\n'}（历史记录，仅供核对；不构成执行授权。）`);
     return json({ status: 'read', command: 'recall', query, wikiNeed, path: wikiPage, content, executionAuthorized: false });
   }
 
@@ -5025,7 +5240,7 @@ min_freshness: ${config.min_freshness}
   // 待迁移是全局硬停（4.0.0）：除诊断与迁移本身外，所有命令一律拒绝——旧目录里
   // 的数据既不能读、不能写，也不能当线索用。library-status 与 diagnose 仍可运行：
   // 它们正是报告「待迁移」并给出迁移指引的入口。
-  const UNMIGRATED_ALLOWED = new Set(['library-status', 'diagnose', 'migrate-slot']);
+  const UNMIGRATED_ALLOWED = new Set(['library-status', 'diagnose', 'migrate-slot', 'recall']);
 
   async function main() { const command = args[0]; try { if (!UNMIGRATED_ALLOWED.has(command)) { const pending = libraryState(); if (pending.state === 'unmigrated') throw libraryGateError(pending, '拒绝执行'); } if (command === 'init') return initialize(); if (command === 'validate') return validate(); if (command === 'diagnose') return diagnose(); if (command === 'library-status') return libraryStatus(); if (command === 'recall') return recallCommand(); if (command === 'wiki') return await wikiCommand(); if (command === 'read') return read(); if (command === 'preview') return preview(); if (command === 'runtime') return runtimeCommand(); if (command === 'tags') return tagsCommand(); if (command === 'catalog') { validateLedger(paths().root, baseOpt()); const model = loadStore(); const invalid = new Set(validateModel(model).filter((x) => x.kind === 'record').map((x) => x.id)); if (opt('--by') === 'tag') { const active = model.records.filter((r) => r.status === 'active' && !invalid.has(r.id)); const result = tagCatalog(active); if (!result.length) console.error(`PSM_CATALOG: ${JSON.stringify({ mode: 'tag', tag_count: 0, record_count: active.length, next_command: active.length ? null : 'init' })}`); return json(result); } const active = model.records.filter((r) => r.status === 'active' && !invalid.has(r.id)); const groups = model.groups.map((g) => ({ ...g, count: active.filter((r) => r.group === g.id).length })); if (!groups.length) console.error(`PSM_CATALOG: ${JSON.stringify({ mode: 'group', group_count: 0, record_count: active.length, next_command: active.length ? 'catalog --by tag' : 'init' })}`); return json(groups); } if (command === 'inspect') { const model = loadStore(); validateLedger(paths().root, baseOpt()); if (/^\d/.test(args[1] || '')) return json(projectRecord(paths().root, find(model, args[1]), baseOpt())); if (has('--trim-candidates')) return json(model.records.map((r) => projectRecord(paths().root, r, baseOpt())).filter((r) => r.positive - r.negative < 0 || (r.negative >= 3 && r.negative >= r.positive))); return json(has('--groups') ? model.groups : model); } if (command === 'add') return add(); if (command === 'update') return update(); if (command === 'status') { requireWritableLibrary(); const m=loadStore(); mustWritable(m); const r=find(m,args[1]); expectRecordVersion(m, r.id); if(!STATUS.has(args[2])) throw Error('状态非法'); r.status=args[2]; save(m); return console.log(r.id); } if (command === 'delete') { requireWritableLibrary(); const m=loadStore(); mustWritable(m); const ids=new Set((opt('--ids')||'').split(',').filter(Boolean)); if (opt('--expect-version') !== null) { if (ids.size !== 1) throw Error('--expect-version 只支持单 ID 删除'); expectRecordVersion(m, [...ids][0]); } m.records=m.records.filter((r)=>!ids.has(r.id)); save(m); return console.log('PSM_DELETED'); } if (command === 'score') return score('normal'); if (command === 'score-reset') return score('reset'); if (command === 'score-repair') return score('repair'); if (command === 'merge') return merge(); if (command === 'groups' || command === 'group') return groups(); if (command === 'migrate-slot') return migrateSlot(); if (command === 'evidence' || command === 'migrate-evidence') return evidence(); if (command === 'cache') return cacheCommand(); if (command === 'config') return config(); if (command === 'viewer') return viewerCommand(); if (command === 'migrate-schema') { const model=loadStore(); if(model.store?.version === '1') return console.log('PSM_NO_MIGRATION: 当前已是 v1，无可迁移前版'); throw Error('未知或未来结构化版本不能迁移'); } throw Error('未知命令'); } catch (e) { die(e.message); } }
 
@@ -5035,9 +5250,12 @@ min_freshness: ${config.min_freshness}
    */
   async function run(argv) {
     raw = Array.isArray(argv) ? argv.slice() : [];
-    args = raw.filter((v, i) => !['--project-root', '--expect-data-root'].includes(v)
-      && !['--project-root', '--expect-data-root'].includes(raw[i - 1]));
-    opt = (name) => { const i = raw.indexOf(name); return i < 0 ? null : raw[i + 1]; };
+    const sentinel = raw.indexOf('--');
+    const prefix = sentinel < 0 ? raw : raw.slice(0, sentinel);
+    args = prefix.filter((v, i) => !['--project-root', '--expect-data-root'].includes(v)
+      && !['--project-root', '--expect-data-root'].includes(prefix[i - 1]));
+    if (sentinel >= 0) args.push(...raw.slice(sentinel));
+    opt = (name) => { const i = prefix.indexOf(name); return i < 0 ? null : prefix[i + 1]; };
     has = (name) => args.includes(name);
     // 选址缓存按命令重置：run() 可能被宿主多次调用（MemorySession 等），每次
     // 的项目根与参数都可能不同，不能跨调用复用。
@@ -5068,7 +5286,7 @@ const core = coreFactory({});
 
 // 发行信息随产物内联：消费项目不需要额外的清单文件。
 const release = {
-  runtimeVersion: "4.0.0",
+  runtimeVersion: "5.0.3",
   knownRuntimeHashes: ["402db2f5f3cb5dd05188842991108c432ba80d01ba328972f91280497661ce36"],
   knownViewerHashes: ["0ecad1b05ee551947cb909bd37c2483857c639e0c464be298992755c3047816c","92926da30ab989988db85f33ec1d3a985989303fff664fe0097e8afe17b14ac4","6bbf63e788262f8815caa0665afb8ba089edf50986dccd49c58983e4fd228353","e73c089a2fe16d938ae977ab305b41a0d9713a00fbe6ba0c79fe3c3af3fe5485","bf9cfb7b9599cee24ed506ae47f69d955e6d7e3e45425db4dac3eb20ab2938b7","40589187a693e4d2a4328bc563887ebf51df6797e6ff09c1041fbd8f57cacadc","f11f86a6c3a7af76747adb53f75fb4dd84a1acc96dce01f51e6008f4a1f5bc37","79f9a7ab5fe8b7b56258b04a01542a3a91dcaa53ac3e14b6fdf985b6cb065ab8","16d6d8f05783d156fdbca5a38033bd3756aa61c581a1d96788de5a8cbeff08c2","4303683b6d96a35b8c4b76958a3eebf30d76166be63619c97c06f0824e7a0e16","7ad7d0dcdbfc01b7a82b24f7508a7ebb5ebb07ed9052eaae41c06061db9712f7","f95284a950a7cec1b35f1e847bf94ec88fff509f27805c41eda55ff6a59704c3","37394fac5db93becbb3b2b221dcfd260e794c971f372a2b31f4281e8a512207b","6152aa7efe83efe12cff86168e19652d144964767aa2305f3f44faf1b9fcff35","f785748a59931a0edf1b3b80050e0267c28ea92aab08432f83e08aa9ab218d27","92c487d98b8618395c489a3ed26a2236d59f7cea3893251efbb22601ceaa54ba","67ee78bf9f79f7c7fcf22051822e53201bac603d20ad360ae5d2334c43f7434f","9798a7b7c324fa2dde7b03d283075eae51590f9f3627e8b42652d8602b54947c","4baca30ab4532dc9da74480b1d6316055524a5a385af51904330d4e378a87902","88137cb4b053f329d3234b47c9f4ccc12717fd089995d06bdc292f37d9c4ef8f","9c6bec1f3d67bd7a699f77e92cab76e4fbdad648c9dca62b7d3eb91c381c92f9","286679e52510622dbf5e9a363f32b233145a3b0b3016de4cc5d75a255c9e6b4e","d193207e49ef04e700ebaa368f10d0cd2d076867c5a0b052c132e436730f05cc","436cc1c497ff8ec90c8139a0355d884fa27d53952a45885e16571d3048bd49d4","e9379af28d5aabb9061b263e6ff760fd109c1334a6305605202535d05757c267","2f293ef7748e3d0eecc743622181345f8a264c5ebc3792bda4db929d33ef1e87","c4f9467beb7dae37dff55a7f8eb70e2acb94019e6f8c2a1a6782b46caf8ff10e","4fcfc56f9ef032f12c59b6c198ac5add31de69372c77cdb1d2f20cd80c5a7658","cdc43635bbaa01149747f145a0debdf6f0d6e58c3031d07ce6efa8d868a1b7df","0201445aa16e4267179695d28e41467c99eeeb7b5e4ace4740c8c2f9848dcadf","9e2cf0e401e3cfd0c5b9ca445bb3af01d2db6465c7b1ce15380b97c9479a9780","c22d59bb6d3d6e9f5567368f2e0ae295b0ac94c80d477bec0daa90ba19e16537","11387c49bc22408c363ee8286957d9163d8947713fc8bdb6ca269ca06301ba5a"],
 };
@@ -5085,6 +5303,7 @@ await core.createCli({
   // 任务召回（CLI recall）：与源码入口接同一份检索/分词/Wiki 召回实现。
   recall: {
     selectMemoryContext: retrieval.selectMemoryContext,
+    selectLeanMemoryContext: retrieval.selectLeanMemoryContext,
     parseStructuredStore: retrieval.parseStructuredStore,
     compileQuery: tokenizer.compileQuery,
     extractWikiLink: wikirecall.extractWikiLink,

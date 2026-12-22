@@ -28,9 +28,21 @@ function libraryBase(projectRoot) {
   return selectDataRoot(projectRoot).dir;
 }
 
-/** 新接入只提示召回；已部署的上一版提示保留原样。 */
-export const RULE_SENTENCE = '开始非简单任务时，使用 `psm` 读取相关项目经验，按需查阅关联 Wiki；仅当用户明确要求并授权具体操作时保存或评分。';
-const PREVIOUS_RULE_SENTENCE = '开始非简单任务时，使用 `psm` 读取相关项目经验，按需查阅关联 Wiki；任务结束时，检查是否有值得保留的新结论。';
+/**
+ * 当前标准提示句：门槛改写为「项目历史可能实质改变答案或下一步时才读取」。
+ * 新接入写入本句；已部署的旧句不在此列（见 LEGACY_RULE_SENTENCES）。
+ */
+export const RULE_SENTENCE = '当项目历史可能实质改变答案或下一步时，使用 `psm` 读取相关项目经验，按需查阅关联 Wiki；用户明确要求查历史时直接详查；仅当用户明确要求并授权具体操作时保存或评分。';
+
+/**
+ * 已安装副本里逐字存在的旧版提示句（低噪声召回改造前的「无条件先查」规则）。
+ * 迁移到新门槛提示句须展示差异、获批才替换——不静默改写既有项目规则，
+ * 也不把旧句当作与新句等价（等价会跳过迁移，等于让旧的无条件触发规则留在项目里）。
+ */
+export const LEGACY_RULE_SENTENCES = [
+  '开始非简单任务时，使用 `psm` 读取相关项目经验，按需查阅关联 Wiki；仅当用户明确要求并授权具体操作时保存或评分。',
+  '开始非简单任务时，使用 `psm` 读取相关项目经验，按需查阅关联 Wiki；任务结束时，检查是否有值得保留的新结论。',
+];
 
 /**
  * 旧名时代的根规则句（工单10，spec §6.2）：基线 4325aa4 根 README 同文，
@@ -155,9 +167,19 @@ function inspectRootRule(projectRoot) {
     return { path: file, state: 'missing', action: 'create', equivalent: false, conflict: false };
   }
   const text = fs.readFileSync(file, 'utf8');
-  const hasSentence = text.split(/\r?\n/).some((line) => [RULE_SENTENCE, PREVIOUS_RULE_SENTENCE].includes(line.trim()));
-  if (hasSentence) {
+  const lines = text.split(/\r?\n/);
+  if (lines.some((line) => line.trim() === RULE_SENTENCE)) {
     return { path: file, state: 'has-rule', action: 'skip', equivalent: true, conflict: false };
+  }
+  // 旧版单句提示（低噪声召回改造前的「无条件先查」规则）：与新句不等价，
+  // 展示替换差异，获批才改——不能让旧的无条件触发规则继续留在项目里。
+  const legacy = lines.map((line) => line.trim()).find((line) => LEGACY_RULE_SENTENCES.includes(line));
+  if (legacy) {
+    return {
+      path: file, state: 'legacy-rule', action: 'replace', equivalent: false, conflict: true,
+      diffPreview: { old: legacy, new: RULE_SENTENCE },
+      diffHint: '根规则仍是旧版无条件召回提示句；确认后整句替换为 psm 标准提示句',
+    };
   }
   // 旧名时代整段规则（工单10）：展示替换差异，确认才改；确认前整体阻断。
   if (text.includes(OLD_RULE_TEXT)) {

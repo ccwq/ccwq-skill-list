@@ -71,6 +71,7 @@ npx -y skills add https://github.com/ccwq/ccwq-skill-list --agent claude-code --
 | `git-history-cleaner` | 清理 Git 历史中的特定文件或目录 | [速查](#git-history-cleaner) · [SKILL](skills/git-history-cleaner/SKILL.md) |
 | `git-up` | Git 提交与 `.gitignore` 维护；默认按文件规划，`-r` 可限定范围并在同会话校验后提交原计划，`-d/--deep` 增强语义拆分，支持计划审查、合回主分支、委派与受控 push | [速查](#git-up) · [README](skills/git-up/README.md) |
 | `handoff-portable` | 把当前任务交接给普通聊天 AI，生成可粘贴的单个 Markdown 文件并做结构校验与语义体检 | [速查](#handoff-portable) · [SKILL](skills/handoff-portable/SKILL.md) |
+| `cc-hud-cfg` | 导出与导入 claude-hud 状态栏配置：主配置、覆盖层与 statusLine 段打包成 zip，或从 zip 恢复并备份原文件 | [速查](#cc-hud-cfg) · [SKILL](skills/cc-hud-cfg/SKILL.md) |
 | `lite-team` | 轻量多 Agent 协作，用协作板在不同 Agent / session 间手动交接 | [速查](#lite-team) · [README](skills/lite-team/README.md) |
 | `nano-prompt` | AI 图像提示词生成，输出分层 YAML 结构 | [速查](#nano-prompt) · [SKILL](skills/nano-prompt/SKILL.md) |
 | `network-debug` | 证据驱动定位 DNS、路由、TCP/UDP、HTTP/TLS、代理与 overlay 故障 | [速查](#network-debug) · [SKILL](skills/network-debug/SKILL.md) |
@@ -79,7 +80,7 @@ npx -y skills add https://github.com/ccwq/ccwq-skill-list --agent claude-code --
 | `pro-grilling` | 手动逐层厘清复杂决策，在共同理解前保持只读 | [速查](#pro-grilling) · [SKILL](skills/pro-grilling/SKILL.md) |
 | `progressive-doc` | 用渐进式披露结构创建、改写或审查中文技术文章 | [速查](#progressive-doc) · [SKILL](skills/progressive-doc/SKILL.md) |
 | `prompt-refine` | 仅显式调用的提示词优化器：语义去重、分层归并、结构重构与深度文言凝练，默认保义，支持 `--l1/--l2/--l3/--l-full` 分级输出 | [速查](#prompt-refine) · [SKILL](skills/prompt-refine/SKILL.md) |
-| `psm` | 用单文件 CLI 维护项目结论与固定根 Wiki，支持中英连写召回和短记忆零命中回退 Wiki；附 Web 预览与离线手册 | [速查](#psm) · [README](skills/psm/README.md) · [手册](skills/psm/manual.html) |
+| `psm` | 用单文件 CLI 维护项目结论与固定根 Wiki；召回默认沿用旧 JSON 契约（`--lean` 显式出精简文本、`--list` 出候选简表），Wiki 按需定向读取；附 Web 预览与离线手册 | [速查](#psm) · [README](skills/psm/README.md) · [手册](skills/psm/manual.html) |
 | `rd-mode` | 远程开发模式规则，统一通过 `abc` 命令操作 host 浏览器 | [速查](#rd-mode) · [README](skills/rd-mode/README.md) |
 | `reptlite` | 显式调用的轻量任务简报：周期简报、立即简报与状态查询，含耗时与子 Agent 状态 | [速查](#reptlite) · [SKILL](skills/reptlite/SKILL.md) |
 | `skill-to-prompt` | 把技能源文提炼为文言式执行提示词，删除低频分支并以 `agent-skill` 标签封装 | [速查](#skill-to-prompt) · [SKILL](skills/skill-to-prompt/SKILL.md) |
@@ -794,6 +795,47 @@ python <skill-dir>/scripts/portable.py check manifest.json
 
 ---
 
+### cc-hud-cfg
+
+导出与导入 claude-hud 状态栏配置。把主配置、覆盖层与 `settings.json` 的 `statusLine` 段打包成 zip，或从 zip 恢复配置。
+
+```text
+$cc-hud-cfg 导出我的状态栏配置
+$cc-hud-cfg 从 ./hud.zip 导入配置
+```
+
+```text
+node <skill-dir>/scripts/hud_cfg.mjs export --out <zip路径>
+node <skill-dir>/scripts/hud_cfg.mjs import --zip <zip路径>
+node <skill-dir>/scripts/hud_cfg.mjs inspect --zip <zip路径>
+```
+
+配置根默认取 `$CLAUDE_CONFIG_DIR`，未设时用 `~/.claude`。导入前先 `inspect` 看包内容，再用 `--dry-run` 预演，确认后才正式导入。导入会先备份被覆盖的文件到 `<配置根>/plugins/claude-hud/backup-<时间戳>/`。导入后下一次渲染即生效，无需重启 Claude Code。
+
+<details>
+<summary>参数</summary>
+
+| 参数 | 说明 | 默认值 |
+|------|------|--------|
+| `--export <zip路径>` | 导出当前配置到 zip | 不导出 |
+| `--import <zip路径>` | 从 zip 导入配置 | 不导入 |
+| `--inspect <zip路径>` | 只列出包内条目与 manifest，不改文件 | 不检查 |
+| `--dry-run` | 导入时只列将写入的文件，不落盘 | 关闭 |
+
+脚本命令行参数：`--out`（导出目标 zip）、`--zip`（导入或检查的 zip 路径）、`--config-dir`（配置根目录）、`--dry-run`。`--out` 与 `--zip` 按子命令取其一。
+
+- 导出剔除 `display.externalUsagePath` 与 `display.externalUsageWritePath` 两个本机绝对路径键，并在 manifest 里记下剔除事实。
+- 导入只替换 `settings.json` 的 `statusLine` 键，其余键原样保留；包内没有 `statusline.json` 就不动 `settings.json`。
+- 导入是整体覆盖 `config.json`，不按键合并；要保留目标机部分设置，先手工合并。
+- 只认四个固定条目名，包内多塞的路径不会写入磁盘。
+- 备份目录不自动清理，用毕由用户自行删除。
+
+</details>
+
+详情见 [SKILL.md](skills/cc-hud-cfg/SKILL.md)。
+
+---
+
 ### lite-team
 
 手动角色协作，按需用 BBS 协作板交接；不自动编排、不自动读取。调用全用自然语言：
@@ -982,11 +1024,17 @@ npx @ccwq/psm read
 
 装到本机后命令名为 `psm`：`npm install -g @ccwq/psm`。npm 客户端提供本机 Memory 查看器和全部 CLI 命令。
 
-`/psm`（或只有空白）显示帮助，可只读检查库，不召回、不启动任务。只解析任务正文之前的开关：首个普通词起均为任务正文（`/psm 解释 --setup` 是任务）；独立 `--` 后必须有非空正文（`/psm -- -x 报错`）。未知开关、非法组合与旧暂存开关在选项位置整次报停，不执行附带任务、不写入。项目规则触发的非简单任务走同一任务路径，不因没有斜杠参数进入帮助。
+`/psm`（或只有空白）显示帮助，可只读检查库，不召回、不启动任务。只解析任务正文之前的开关：首个普通词起均为任务正文（`/psm 解释 --setup` 是任务）；独立 `--` 后必须有非空正文（`/psm -- -x 报错`）。未知开关、非法组合与旧暂存开关在选项位置整次报停，不执行附带任务、不写入。项目历史可能影响答案或下一步的任务走同一任务路径，不因没有斜杠参数进入帮助。
 
 普通任务不自动接入记忆库：项目还没有记忆库时，任务说明「未使用项目记忆」并给出接入方法（显式 `init`），本次任务独立继续，不猜测历史结论；库损坏时整库停读停写，只报告失败点。
 
-CLI 按任务正文排序，支持中文与技术标识符连写（如 `zgo-proxy-hy的证书怎么续签`）。短记忆零命中时，按[回退规则](skills/psm/references/wiki-recall.md#零命中回退)从固定 Wiki 索引返回最多三个候选，不自动读取正文。
+CLI 按任务正文排序，支持中文与技术标识符连写（如 `zgo-proxy-hy的证书怎么续签`）。裸 `recall` 默认输出正文纯文本（逐字复用 `memoryContext`，不做筛选）；需要完整结构化数据时显式加 `--json`。JSON 契约的字段范围、检索选择、诊断与读页行为与旧版一致，含「短记忆零命中时从固定 Wiki 索引返回最多三个候选」的旧语义（详见 [零命中回退](skills/psm/references/wiki-recall.md#零命中回退)）。
+
+- `--lean` 显式输出同一检索结果的纯文本：原文保留一次，省略 JSON 包装、审计和重复正文，保留必要状态与 Wiki 候选。可与 `--wiki-page` 同用。尚未通过真实宿主验收，宿主不默认启用。
+- `--list` 单独用于定位：输出候选简表，记忆与 Wiki 线索合计至多 5 条，每条至多 60 字符并标明省略；与 `--json`、`--lean`、`--wiki-page` 互斥。
+- Wiki 定向：用 `--wiki-need procedure` 查步骤，或用 `major-change` 核对取代关系。需要候选页正文再用同一查询与模式加 `--wiki-page <link>`。
+
+`--json`、`--lean` 与 `--list` 是 CLI 输出入口，不是新的斜杠命令参数。既有 JSON 消费方（外部脚本、宿主适配器）无需改动；需要精简首轮时显式加 `--lean`。
 
 | 参数 | 说明 | 默认值 |
 |------|------|--------|
@@ -1025,6 +1073,10 @@ npx @ccwq/psm <command> [options]
 ```text
 node <skill-path>/runtime-dist/psm-cli.js library-status
 node <skill-path>/runtime-dist/psm-cli.js init
+node <skill-path>/runtime-dist/psm-cli.js recall -- "zgo的证书怎么续签"
+node <skill-path>/runtime-dist/psm-cli.js recall --json -- "zgo的证书怎么续签"
+node <skill-path>/runtime-dist/psm-cli.js recall --list -- "zgo的证书怎么续签"
+node <skill-path>/runtime-dist/psm-cli.js recall --wiki-need major-change -- "zgo 网关切流量"
 node <skill-path>/runtime-dist/psm-cli.js read --type pitfall
 node <skill-path>/runtime-dist/psm-cli.js add --type fact --content-file conclusion.txt
 node <skill-path>/runtime-dist/psm-cli.js --project-root E:\repo diagnose
@@ -1049,7 +1101,7 @@ node <skill-path>/runtime-dist/psm-cli.js tags set 0001 --add component:api --re
 |------|------|--------|
 | `init` / `validate` / `diagnose` | 初始化、严格校验、输出库健康摘要 | 当前项目根目录 |
 | `library-status` | 只读输出库状态：缺库 / 待迁移 / 有效库 / 半初始化 / 核心损坏，含失败点与接入方法 | 缺库或空目录时只说明未使用项目记忆，不建库 |
-| `recall [--wiki-need <mode>] [--wiki-page <link>] -- <query>` | 按任务召回；有需要时，以相同查询和模式读取候选页 | 默认 `short`；`procedure` 查步骤，`major-change` 核对重大变更；只读 |
+| `recall [--wiki-need <mode>] [--wiki-page <link>] [--json] [--lean] [--list] -- <query>` | 按任务召回；默认输出正文纯文本，`--json` 出完整旧契约，`--lean` 为裸命令同义别名，`--list` 出候选简表；需要正文时以相同查询和模式读取候选页 | 默认 `short`；`procedure` 查步骤，`major-change` 核对重大变更；`--json` 与 `--lean` 互斥；`--list` 与 `--json`/`--lean`/`--wiki-page` 互斥；只读 |
 | `wiki save --proposal-file <file> [--apply <revision>]` | 预览显式 Wiki 写入；用户授权后以同份提案和预览版本写页及索引 | 默认只读预览，不覆盖不同正文 |
 | `read` / `catalog` / `inspect` | 人读的 active 经验、分类目录、维护 JSON | `read` 仅 active；`catalog` 默认返回旧分组数组；无 group 时向 stderr 提示 `catalog --by tag` |
 | `tags show` / `tags suggest` / `tags stats` | 只读查看分类标准、生成前缀与词频提案、统计覆盖率 | 不联网、不自动采纳提案 |

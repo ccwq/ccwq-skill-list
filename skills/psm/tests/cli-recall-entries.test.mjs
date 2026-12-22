@@ -44,7 +44,7 @@ function harness(cli) {
   };
   const env = { ...process.env, PSM_QUIET: '1' };
   const run = (root, ...argv) => execFileSync(process.execPath, [cli, '--project-root', root, ...argv], { encoding: 'utf8', env });
-  const json = (root, ...argv) => JSON.parse(run(root, ...argv));
+  const json = (root, command, ...argv) => JSON.parse(run(root, command, '--json', ...argv));
   const fail = (root, ...argv) => {
     const result = spawnSync(process.execPath, [cli, '--project-root', root, ...argv], { encoding: 'utf8', env });
     assert.equal(result.status, 1, `应退出 1：${result.stdout}${result.stderr}`);
@@ -81,7 +81,7 @@ for (const entry of CLI_ENTRIES) {
 
   /**
    * Given：有效库，任务正文经 `--` 哨兵安全传入（正文含开关样词）
-   * When：`recall -- <query>` 执行只读召回
+   * When：`recall --json -- <query>` 执行只读召回
    * Then：stdout 为纯 JSON；memoryContext 含相关短记忆；相关命中时零命中回退不触发
    * 防回归：入口漏接召回链路（无 recall 命令 / 非 JSON 输出），或正文被当选项解析
    */
@@ -89,7 +89,7 @@ for (const entry of CLI_ENTRIES) {
     t.after(h.cleanup);
     const root = h.temp();
     h.fixture(root);
-    const out = h.run(root, 'recall', '--', '-g --setup 部署前 smoke');
+    const out = h.run(root, 'recall', '--json', '--', '-g --setup 部署前 smoke');
     assert.doesNotMatch(out, /^PSM_/m, 'stdout 只能是纯 JSON');
     const payload = JSON.parse(out);
     assert.match(payload.memoryContext, /RECALL_SENTINEL_A/);
@@ -100,7 +100,7 @@ for (const entry of CLI_ENTRIES) {
 
   /**
    * Given：有效库但查询与短记忆零相关
-   * When：`recall -- <query>` 完成相关召回
+   * When：`recall --json -- <query>` 完成相关召回
    * Then：wiki.candidates 至多 3 条，每条只有 label 与 link，无正文与真实路径；
    *       相关候选居首
    * 防回归：产物里零命中回退缺失，候选为空或把页正文塞进主输出
@@ -153,13 +153,13 @@ for (const entry of CLI_ENTRIES) {
     const root = h.temp();
     h.fixture(root);
     h.json(root, 'recall', '--', '发布检查单');
-    const message = h.fail(root, 'recall', '--wiki-page', 'rollback.md', '--', '发布检查单');
+    const message = h.fail(root, 'recall', '--json', '--wiki-page', 'rollback.md', '--', '发布检查单');
     assert.match(message, /stale-candidate|候选/);
   });
 
   /**
    * Given：`--no-load` 任务
-   * When：`recall --no-load -- <query>`
+   * When：`recall --json --no-load -- <query>`
    * Then：跳过库探测与自动召回：memoryContext 为空、wiki.skipped 为 true、无候选；缺库不建库
    * 防回归：recall 顺带建库，或对 --no-load 仍做 Wiki 工作
    */
@@ -177,7 +177,7 @@ for (const entry of CLI_ENTRIES) {
 
   /**
    * Given：缺库项目（目录不存在）
-   * When：`recall -- <query>`
+   * When：`recall --json -- <query>`
    * Then：如实报告 library state missing，memoryContext 空，不建任何文件
    * 防回归：recall 把检查变成 init
    */
@@ -209,7 +209,7 @@ for (const entry of CLI_ENTRIES) {
 
   /**
    * Given：短判断直达链接指向固定根内的页，该页带有取代记录
-   * When：`recall --wiki-need major-change -- <query>`
+   * When：`recall --json --wiki-need major-change -- <query>`
    * Then：交付索引线索并保留取代记录线索；正文仍不随候选交付
    * 防回归：产物丢失 major-change 语义（取代线索被吞）
    */

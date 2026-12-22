@@ -13,7 +13,7 @@ const commandArg = (value) => process.platform === 'win32' ? `"${value}"` : valu
 
 // Given：没有 Skill 安装的隔离项目和专用 npm 缓存。
 // When：离线打包并通过本地 tarball 运行 npx；再用安装后的命令读取、召回并打开查看器服务。
-// Then：包只含 wrapper 与单文件运行时；CLI 和查看器都能读取同一库，召回支持中英连写。
+// Then：包只含 wrapper 与单文件运行时；裸召回保留旧 JSON，--lean 保留同一批正文但不输出包装，查看器读取同一库。
 test('offline npm pack and installed PSM CLI work without a Skill installation', { timeout: 30000 }, async () => {
   const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'psm-npm-test-'));
   console.log(`PSM npm test fixture: ${fixture}`);
@@ -58,9 +58,16 @@ test('offline npm pack and installed PSM CLI work without a Skill installation',
     assert.equal(JSON.parse(run(['library-status'])).state, 'missing');
     assert.equal(fs.existsSync(path.join(project, '.psm')), false);
     run(['init', '--no-gitignore']);
-    run(['add', '--type', 'fact'], { input: 'npmfixture 已验证的记忆。' });
+    run(['add', '--type', 'fact'], { input: 'npmfixture 是本地验收夹具。' });
+    run(['add', '--type', 'fact'], { input: 'npmfixture 部署前核对环境。' });
     assert.match(run(['read']), /npmfixture/);
-    assert.match(JSON.parse(run(['recall', '--', 'npmfixture是什么'])).memoryContext, /npmfixture/);
+    const bare = run(['recall', '--', 'npmfixture有哪些历史经验']);
+    // 裸命令默认输出正文文本，不再返回 JSON。
+    assert.throws(() => JSON.parse(bare), '裸命令应为纯文本');
+    const { memoryContext } = JSON.parse(run(['recall', '--json', '--', 'npmfixture有哪些历史经验']));
+    assert.match(memoryContext, /部署前核对环境/);
+    assert.equal(bare, `${memoryContext}\n`);
+    assert.equal(run(['recall', '--lean', '--', 'npmfixture有哪些历史经验']), bare);
     assert.deepEqual(fs.readdirSync(project), ['.psm']);
 
     const viewer = start(bin, '--view-memory', '--no-open', '--project-root', project);

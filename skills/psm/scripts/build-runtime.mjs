@@ -208,6 +208,7 @@ await core.createCli({
   // 任务召回（CLI recall）：与源码入口接同一份检索/分词/Wiki 召回实现。
   recall: {
     selectMemoryContext: retrieval.selectMemoryContext,
+    selectLeanMemoryContext: retrieval.selectLeanMemoryContext,
     parseStructuredStore: retrieval.parseStructuredStore,
     compileQuery: tokenizer.compileQuery,
     extractWikiLink: wikirecall.extractWikiLink,

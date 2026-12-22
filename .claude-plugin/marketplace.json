@@ -120,8 +120,8 @@
     {
       "name": "psm",
       "source": "./skills/psm",
-      "description": "项目级结论记忆与固定根 Wiki；Node 单文件 CLI 支持中英连写召回和短记忆零命中回退 Wiki。普通任务只读，明确授权后才保存。附 Web 预览与离线手册；npm 包 @ccwq/psm 提供同一 CLI，无需安装 Skill。",
-      "version": "4.0.0",
+      "description": "项目级结论记忆与固定根 Wiki；Node 单文件 CLI 的 recall 默认沿用旧 JSON，--lean 用纯文本保留同一批召回正文，--list 出候选简表。普通任务只读，明确授权后才保存。附 Web 预览与离线手册；npm 包 @ccwq/psm 提供同一 CLI，无需安装 Skill。",
+      "version": "5.0.2",
       "category": "devtools"
     },
     {
@@ -214,6 +214,13 @@
       "description": "把当前任务交接给普通聊天 AI：portable 模式提炼任务相关技能约束、全局与项目规则并内嵌必要资料，skill name 模式只列技能名；生成单个 Markdown 交接文件，校验段落配对与顺序并做语义体检，接收方核对理解后等待指示",
       "version": "1.1.0",
       "category": "collaboration"
+    },
+    {
+      "name": "cc-hud-cfg",
+      "source": "./skills/cc-hud-cfg",
+      "description": "导出与导入 claude-hud 状态栏配置：主配置、覆盖层与 statusLine 段打包成 zip，或从 zip 恢复并备份原文件",
+      "version": "1.0.0",
+      "category": "devtools"
     },
     {
       "name": "wechat-headlines",
