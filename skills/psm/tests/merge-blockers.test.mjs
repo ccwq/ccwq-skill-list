@@ -50,7 +50,7 @@ function legacyProjectWithCandidate({ rule } = {}) {
 }
 
 async function startViewer(root) {
-  const child = spawn(process.execPath, [cli, '--project-root', root, 'preview'], {
+  const child = spawn(process.execPath, [cli, '--project-root', root, 'preview', '--no-open'], {
     stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...process.env, PSM_VIEWER_OPEN: '' },
   });
