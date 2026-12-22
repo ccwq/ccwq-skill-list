@@ -494,6 +494,42 @@
         "viewer-page.mjs",
         "psm-cli-core.mjs"
       ]
+    },
+    "336dcd0f850944a9d92b8cf1f965892c84c527889e01665187d46b208cb816b2": {
+      "built_from": [
+        "memory-store.mjs",
+        "memory-lock.mjs",
+        "evidence-ledger.mjs",
+        "memory-tags.mjs",
+        "memory-cache.mjs",
+        "data-root.mjs",
+        "memory-tokenizer.mjs",
+        "memory-retrieval.mjs",
+        "wiki-recall.mjs",
+        "wiki-io.mjs",
+        "wiki-save.mjs",
+        "viewer-server.mjs",
+        "viewer-page.mjs",
+        "psm-cli-core.mjs"
+      ]
+    },
+    "114189eaf309bf8d714928acb0eab528066035a14a310f5e3f60df6c37816ae4": {
+      "built_from": [
+        "memory-store.mjs",
+        "memory-lock.mjs",
+        "evidence-ledger.mjs",
+        "memory-tags.mjs",
+        "memory-cache.mjs",
+        "data-root.mjs",
+        "memory-tokenizer.mjs",
+        "memory-retrieval.mjs",
+        "wiki-recall.mjs",
+        "wiki-io.mjs",
+        "wiki-save.mjs",
+        "viewer-server.mjs",
+        "viewer-page.mjs",
+        "psm-cli-core.mjs"
+      ]
     }
   }
 }

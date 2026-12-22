@@ -1,4 +1,4 @@
-// CLI recall（召回迁移工单）——`recall -- <query>` 只读命令的行为测试。
+// CLI recall（召回迁移工单）——`recall --json -- <query>` 只读命令的行为测试。
 // 契约：纯 JSON stdout；candidates 至多 3 个 Wiki 候选（label+link，无正文）；
 // 正文读取是同命令第二次调用（--wiki-page <link>），每次重跑同一 selection 并
 // 校验成员资格；固定根/realpath 边界/库状态门禁/排名全部复用既有实现。
@@ -28,7 +28,9 @@ const memory = (root) => dataMemory(root);
 const config = (root) => dataConfig(root);
 
 const run = (root, ...argv) => execFileSync(process.execPath, [cli, '--project-root', root, ...argv], { encoding: 'utf8', env: { ...process.env, PSM_QUIET: '1' } });
-const json = (root, ...argv) => JSON.parse(run(root, ...argv));
+// 旧 JSON 契约（工单 07 迁移）：默认输出已改为纯文本，旧 JSON 范围与形态
+// 统一迁移到显式 `--json` 档；助手在命令名后注入 `--json`（选项须在 `--` 前）。
+const json = (root, command, ...argv) => JSON.parse(run(root, command, '--json', ...argv));
 const fail = (root, ...argv) => {
   const result = spawnSync(process.execPath, [cli, '--project-root', root, ...argv], { encoding: 'utf8', env: { ...process.env, PSM_QUIET: '1' } });
   assert.equal(result.status, 1, `应退出 1：${result.stdout}${result.stderr}`);
@@ -63,7 +65,7 @@ function wikiFixture(root) {
 
 /**
  * Given：有效库，任务正文经 `--` 哨兵安全传入（正文含连字符样词）
- * When：`recall -- <query>` 执行只读召回
+ * When：`recall --json -- <query>` 执行只读召回
  * Then：stdout 为纯 JSON（无 PSM_ 前缀行）；memoryContext 含相关短记忆；
  *       selectionAudit 如实交付；零命中时 wiki.candidates 至多 3 条且不含正文
  * 防回归：flag 样正文被当选项解析，或召回把页正文塞进主输出
@@ -72,7 +74,7 @@ test('recall returns pure JSON with memoryContext and bounded wiki candidates', 
   const root = temp();
   wikiFixture(root);
   // 正文以 `-g --setup` 开头：不经 `--` 会被当开关；经 `--` 恒为正文。
-  const out = run(root, 'recall', '--', '-g --setup 部署前 smoke');
+  const out = run(root, 'recall', '--json', '--', '-g --setup 部署前 smoke');
   assert.doesNotMatch(out, /^PSM_/m, 'stdout 只能是纯 JSON');
   const payload = JSON.parse(out);
   assert.match(payload.memoryContext, /RECALL_SENTINEL_A/);
@@ -85,7 +87,7 @@ test('recall returns pure JSON with memoryContext and bounded wiki candidates', 
 
 /**
  * Given：有效库但查询与短记忆零相关（零命中）
- * When：`recall -- <query>` 完成相关召回
+ * When：`recall --json -- <query>` 完成相关召回
  * Then：wiki.candidates 至多 3 条，每条只有 label 与 link，无正文与真实路径；
  *       命中按分词相关性排序
  * 防回归：零命中回退交付索引或页面正文，或不设上限
@@ -141,7 +143,7 @@ test('stale candidate is refused without page content', () => {
   // 并发改写索引：清除所有匹配行，selection 变化后该页不再入选。
   const wiki = wikiBase(root);
   fs.writeFileSync(path.join(wiki, 'index.md'), '# 项目 Wiki 索引\n\n- [无关页](unrelated.md)\n');
-  const message = fail(root, 'recall', '--wiki-page', link, '--', query);
+  const message = fail(root, 'recall', '--json', '--wiki-page', link, '--', query);
   assert.match(message, /stale-candidate|候选/);
 });
 
@@ -156,13 +158,13 @@ test('wiki-page rejects links outside the current candidate set', () => {
   wikiFixture(root);
   const query = '发布检查单';
   json(root, 'recall', '--', query);
-  const message = fail(root, 'recall', '--wiki-page', 'rollback.md', '--', query);
+  const message = fail(root, 'recall', '--json', '--wiki-page', 'rollback.md', '--', query);
   assert.match(message, /stale-candidate|候选/);
 });
 
 /**
  * Given：`--wiki-need procedure` 且短记忆带末尾直达链接
- * When：`recall --wiki-need procedure -- <query>`
+ * When：`recall --json --wiki-need procedure -- <query>`
  * Then：走 procedure 路径：候选来自该直达链接（selection 同一函数，无第二套语义）；
  *       直达链接的 link 保持 memory.md 相对形态（可含 wiki/ 前缀）
  * 防回归：CLI 自造候选规则偏离 buildWikiRecall 既有 need 语义
@@ -209,7 +211,7 @@ test('direct link outside the fixed root is never a candidate', () => {
 
 /**
  * Given：`--no-load` 任务
- * When：`recall --no-load -- <query>`
+ * When：`recall --json --no-load -- <query>`
  * Then：跳过库探测与自动召回：memoryContext 为空、wiki.skipped 为 true、
  *       无候选交付；缺库不建库（无 init 副作用）
  * 防回归：recall 顺带建库或对 --no-load 仍做 Wiki 工作
@@ -227,7 +229,7 @@ test('no-load skips recall work and never initialises a library', () => {
 
 /**
  * Given：缺库项目（目录不存在）
- * When：`recall -- <query>`
+ * When：`recall --json -- <query>`
  * Then：如实报告 library state missing，memoryContext 空，不建任何文件
  * 防回归：recall 把检查变成 init
  */
@@ -242,7 +244,7 @@ test('recall on a missing library reports missing without side effects', () => {
 
 /**
  * Given：固定根存在且索引可匹配，但库核心损坏（memory.md 不可解析）
- * When：`recall -- <query>`
+ * When：`recall --json -- <query>`
  * Then：按库状态停用短记忆召回（fail-closed 语义如实报告），不猜内容
  * 防回归：损坏库被当作空库照常召回
  */
@@ -276,7 +278,7 @@ test('wiki-page honours the physical fixed-root boundary', () => {
   assert.ok(first.wiki.candidates.every((item) => item.link !== 'escape.md'),
     '越出固定根的链接不得成为候选');
   // 按词法 link 请求读取：成员资格（或边界解析）必须拒绝，不交付项目外内容。
-  const message = fail(root, 'recall', '--wiki-page', 'escape.md', '--', query);
+  const message = fail(root, 'recall', '--json', '--wiki-page', 'escape.md', '--', query);
   assert.match(message, /stale-candidate|候选/);
 });
 
@@ -296,7 +298,7 @@ test('oversized wiki page is refused instead of truncated', () => {
   const query = 'big';
   const first = json(root, 'recall', '--', query);
   assert.equal(first.wiki.candidates[0].link, 'big.md');
-  const message = fail(root, 'recall', '--wiki-page', 'big.md', '--', query);
+  const message = fail(root, 'recall', '--json', '--wiki-page', 'big.md', '--', query);
   assert.match(message, /64 KiB|超限|过大/);
 });
 
@@ -330,13 +332,13 @@ test('membership is recomputed per call, not cached', () => {
   init(root, { auto_load: 'false' });
   const second = json(root, 'recall', '--', query);
   assert.equal(second.wiki.candidates.length, 0, '配置变化后不再出候选');
-  const message = fail(root, 'recall', '--wiki-page', link, '--', query);
+  const message = fail(root, 'recall', '--json', '--wiki-page', link, '--', query);
   assert.match(message, /stale-candidate|候选/);
 });
 
 /**
  * Given：有效库，查询与短记忆相关（零命中回退不触发）
- * When：`recall -- <query>` 后带 `--wiki-page` 读索引里某页
+ * When：`recall --json -- <query>` 后带 `--wiki-page` 读索引里某页
  * Then：相关命中时无候选（短判断够用），--wiki-page 同样按成员资格拒绝
  * 防回归：相关命中却仍交付候选，或允许绕过候选直读
  */
@@ -346,13 +348,13 @@ test('relevant hit yields no candidates and no page bypass', () => {
   const query = 'RECALL_SENTINEL_A 部署前 smoke';
   const payload = json(root, 'recall', '--', query);
   assert.deepEqual(payload.wiki.candidates, []);
-  const message = fail(root, 'recall', '--wiki-page', 'deploy-runbook.md', '--', query);
+  const message = fail(root, 'recall', '--json', '--wiki-page', 'deploy-runbook.md', '--', query);
   assert.match(message, /stale-candidate|候选/);
 });
 
 /**
  * Given：核心损坏的库，固定根 Wiki 索引存在
- * When：`recall -- <query>`（short 模式）与 `--wiki-need procedure` 分别调用
+ * When：`recall --json -- <query>`（short 模式）与 `--wiki-need procedure` 分别调用
  * Then：short 不自动搜索索引（onDemand 只在显式 procedure/major-change），
  *       candidates 为空；procedure 才给按需候选；psmUsed 均为 false
  * 防回归：invalid 库借零命中回退自动搜索 Wiki
@@ -390,7 +392,7 @@ test('page read revalidates root identity and refuses on drift', () => {
   const base = dataBase(root);
   fs.rmSync(base, { recursive: true, force: true });
   init(root, { auto_load: 'true' });
-  const message = fail(root, 'recall', '--wiki-page', link, '--', query);
+  const message = fail(root, 'recall', '--json', '--wiki-page', link, '--', query);
   assert.match(message, /stale-candidate|候选|CONFLICT/);
 });
 

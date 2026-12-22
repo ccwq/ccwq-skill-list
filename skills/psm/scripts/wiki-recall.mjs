@@ -152,7 +152,7 @@ function safeRead(absPath) {
  *   - supersession: 页内取代记录线索（不自动改写链接、不自动换页）。
  * 永不执行历史步骤、永不写入。
  */
-export function buildWikiRecall({ memoryPath, records, projectRoot, need = 'short', allowOutside = false, skipped = false, declaredEntry = null } = {}) {
+export function buildWikiRecall({ memoryPath, records, projectRoot, need = 'short', allowOutside = false, skipped = false, declaredEntry = null, readPage = safeRead } = {}) {
   const judgments = [];
   let linkTarget = null;
   // --no-load 硬零 Wiki 工作：不解析判断、不查索引，任何 need 都不产生文件系统读取。
@@ -200,7 +200,7 @@ export function buildWikiRecall({ memoryPath, records, projectRoot, need = 'shor
   if (need === 'major-change') {
     // 重大变更即使已有直达页也查索引，核对取代记录、回退条件与现场。
     result.index = findIndex();
-    const superseded = safeRead(resolution.realTarget).match(/被\s*\[([^\]]+)\]\(([^)]+)\)\s*取代/);
+    const superseded = readPage(resolution.realTarget)?.match(/被\s*\[([^\]]+)\]\(([^)]+)\)\s*取代/);
     if (superseded) {
       result.supersession = {
         label: superseded[1], target: superseded[2],
