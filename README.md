@@ -71,6 +71,7 @@ npx -y skills add https://github.com/ccwq/ccwq-skill-list --agent claude-code --
 | `git-history-cleaner` | 清理 Git 历史中的特定文件或目录 | [速查](#git-history-cleaner) · [SKILL](skills/git-history-cleaner/SKILL.md) |
 | `git-up` | Git 提交与 `.gitignore` 维护；默认按文件规划，`-r` 可限定范围并在同会话校验后提交原计划，`-d/--deep` 增强语义拆分，支持计划审查、合回主分支、委派与受控 push | [速查](#git-up) · [README](skills/git-up/README.md) |
 | `handoff-portable` | 把当前任务交接给普通聊天 AI，生成可粘贴的单个 Markdown 文件并做结构校验与语义体检 | [速查](#handoff-portable) · [SKILL](skills/handoff-portable/SKILL.md) |
+| `hud-cfg` | 导出与导入 claude-hud 状态栏配置：主配置、覆盖层与 statusLine 段打包成 zip，或从 zip 恢复并备份原文件 | [速查](#hud-cfg) · [SKILL](skills/hud-cfg/SKILL.md) |
 | `lite-team` | 轻量多 Agent 协作，用协作板在不同 Agent / session 间手动交接 | [速查](#lite-team) · [README](skills/lite-team/README.md) |
 | `nano-prompt` | AI 图像提示词生成，输出分层 YAML 结构 | [速查](#nano-prompt) · [SKILL](skills/nano-prompt/SKILL.md) |
 | `network-debug` | 证据驱动定位 DNS、路由、TCP/UDP、HTTP/TLS、代理与 overlay 故障 | [速查](#network-debug) · [SKILL](skills/network-debug/SKILL.md) |
@@ -791,6 +792,47 @@ python <skill-dir>/scripts/portable.py check manifest.json
 </details>
 
 详情见 [SKILL.md](skills/handoff-portable/SKILL.md)。
+
+---
+
+### hud-cfg
+
+导出与导入 claude-hud 状态栏配置。把主配置、覆盖层与 `settings.json` 的 `statusLine` 段打包成 zip，或从 zip 恢复配置。
+
+```text
+$hud-cfg 导出我的状态栏配置
+$hud-cfg 从 ./hud.zip 导入配置
+```
+
+```text
+node <skill-dir>/scripts/hud_cfg.mjs export --out <zip路径>
+node <skill-dir>/scripts/hud_cfg.mjs import --zip <zip路径>
+node <skill-dir>/scripts/hud_cfg.mjs inspect --zip <zip路径>
+```
+
+配置根默认取 `$CLAUDE_CONFIG_DIR`，未设时用 `~/.claude`。导入前先 `inspect` 看包内容，再用 `--dry-run` 预演，确认后才正式导入。导入会先备份被覆盖的文件到 `<配置根>/plugins/claude-hud/backup-<时间戳>/`。导入后下一次渲染即生效，无需重启 Claude Code。
+
+<details>
+<summary>参数</summary>
+
+| 参数 | 说明 | 默认值 |
+|------|------|--------|
+| `--export <zip路径>` | 导出当前配置到 zip | 不导出 |
+| `--import <zip路径>` | 从 zip 导入配置 | 不导入 |
+| `--inspect <zip路径>` | 只列出包内条目与 manifest，不改文件 | 不检查 |
+| `--dry-run` | 导入时只列将写入的文件，不落盘 | 关闭 |
+
+脚本命令行参数：`--out`（导出目标 zip）、`--zip`（导入或检查的 zip 路径）、`--config-dir`（配置根目录）、`--dry-run`。`--out` 与 `--zip` 按子命令取其一。
+
+- 导出剔除 `display.externalUsagePath` 与 `display.externalUsageWritePath` 两个本机绝对路径键，并在 manifest 里记下剔除事实。
+- 导入只替换 `settings.json` 的 `statusLine` 键，其余键原样保留；包内没有 `statusline.json` 就不动 `settings.json`。
+- 导入是整体覆盖 `config.json`，不按键合并；要保留目标机部分设置，先手工合并。
+- 只认四个固定条目名，包内多塞的路径不会写入磁盘。
+- 备份目录不自动清理，用毕由用户自行删除。
+
+</details>
+
+详情见 [SKILL.md](skills/hud-cfg/SKILL.md)。
 
 ---
 

@@ -216,6 +216,13 @@
       "category": "collaboration"
     },
     {
+      "name": "hud-cfg",
+      "source": "./skills/hud-cfg",
+      "description": "导出与导入 claude-hud 状态栏配置：主配置、覆盖层与 statusLine 段打包成 zip，或从 zip 恢复配置并备份原文件",
+      "version": "1.0.0",
+      "category": "devtools"
+    },
+    {
       "name": "wechat-headlines",
       "source": "./skills/wechat-headlines",
       "description": "根据文章正文、简短要点、链接或文件生成与优化微信公众号标题，默认六条不同方向候选并首推一条，兼顾点击吸引力与事实边界，支持按反馈迭代",
