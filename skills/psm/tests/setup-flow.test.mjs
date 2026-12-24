@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
-import { planSetup, RULE_SENTENCE, LEGACY_RULE_SENTENCES } from '../scripts/setup-preflight.mjs';
+import { planSetup, RULE_BLOCK, RULE_SENTENCE, LEGACY_RULE_SENTENCES } from '../scripts/setup-preflight.mjs';
 import { runSetup, planSetupWithSnapshot } from '../scripts/setup-runner.mjs';
 
 // 测试隔离根：os.tmpdir() 已由运行环境 TEMP/TMP/TMPDIR 指向本工单登记的
@@ -121,20 +121,63 @@ test('无关规则的根文件计划原样追加提示句', () => {
 });
 
 /**
- * Given：已含等价标准提示句
+ * Given：已含逐字完整的标准标签块
  * When：运行预检
  * Then：rootRule.state=has-rule、action=skip——重跑不重复追加指令
- * 防回归：连续重跑向根规则重复追加同一句（spec「接入不因重跑重复追加指令」）
+ * 防回归：连续重跑向根规则重复追加同一块（spec「接入不因重跑重复追加指令」）
  */
-test('等价提示句已存在时计划跳过根规则写入', () => {
+test('标准标签块已存在时计划跳过根规则写入', () => {
   const projectRoot = freshProject('rule-equivalent');
-  fs.writeFileSync(path.join(projectRoot, 'AGENTS.md'), `# 规则\n${RULE_SENTENCE}\n`);
+  fs.writeFileSync(path.join(projectRoot, 'AGENTS.md'), `# 规则\n${RULE_BLOCK}\n`);
 
   const plan = planSetup({ projectRoot });
 
   assert.equal(plan.rootRule.state, 'has-rule');
   assert.equal(plan.rootRule.action, 'skip');
   assert.equal(plan.rootRule.equivalent, true);
+});
+
+/**
+ * Given：根 AGENTS.md 里的标签块被改动过一个字（内容漂移）
+ * When：运行只读预检
+ * Then：rootRule.state=conflict、action=confirm、blocked=true，且零写入——
+ *       逐字匹配只认完整标准块，漂移不得被当作等价跳过
+ * 防回归：块被手改后重跑静默跳过，漂移内容留在项目里
+ */
+test('标签块被改动时按冲突处理且零写入', () => {
+  const projectRoot = freshProject('rule-block-drift');
+  fs.writeFileSync(path.join(projectRoot, 'AGENTS.md'), `# 规则\n${RULE_BLOCK.replace('不查索引', '不必查索引')}\n`);
+  const before = fs.readFileSync(path.join(projectRoot, 'AGENTS.md'), 'utf8');
+
+  const plan = planSetup({ projectRoot });
+
+  assert.equal(plan.rootRule.state, 'conflict');
+  assert.equal(plan.rootRule.action, 'confirm');
+  assert.equal(plan.blocked, true, '块漂移未确认前整体阻断');
+  assert.equal(fs.readFileSync(path.join(projectRoot, 'AGENTS.md'), 'utf8'), before, '预检零写入');
+});
+
+/**
+ * Given：根 AGENTS.md 装的是 5.0.x 的单行标准提示句（标签块之前的形态）
+ * When：运行只读预检
+ * Then：rootRule.state=legacy-rule、action=replace、附「单行句 → 标签块」差异预览、
+ *       blocked=true——旧句与标准块不等价，展示差异获批才替换
+ * 背景：5.1.0 起根规则是标签块；单行句不能当作等价跳过（等于让旧形态留在项目里）
+ */
+test('5.0.x 单行标准句按迁移差异处理：获批才替换为标签块', () => {
+  const projectRoot = freshProject('rule-single-sentence');
+  fs.writeFileSync(path.join(projectRoot, 'AGENTS.md'), `# 规则\n${RULE_SENTENCE}\n`);
+  const before = fs.readFileSync(path.join(projectRoot, 'AGENTS.md'), 'utf8');
+
+  const plan = planSetup({ projectRoot });
+
+  assert.equal(plan.rootRule.state, 'legacy-rule');
+  assert.equal(plan.rootRule.action, 'replace');
+  assert.equal(plan.rootRule.equivalent, false);
+  assert.equal(plan.rootRule.diffPreview.old, RULE_SENTENCE);
+  assert.equal(plan.rootRule.diffPreview.new, RULE_BLOCK);
+  assert.equal(plan.blocked, true, '替换未获批前整体阻断');
+  assert.equal(fs.readFileSync(path.join(projectRoot, 'AGENTS.md'), 'utf8'), before, '预检零写入');
 });
 
 /**
@@ -156,20 +199,20 @@ test('旧版无条件召回提示句按迁移差异处理：获批才替换', ()
   assert.equal(plan.rootRule.state, 'legacy-rule');
   assert.equal(plan.rootRule.action, 'replace');
   assert.equal(plan.rootRule.equivalent, false);
-  assert.equal(plan.rootRule.diffPreview.new, RULE_SENTENCE);
+  assert.equal(plan.rootRule.diffPreview.new, RULE_BLOCK);
   assert.equal(plan.rootRule.diffPreview.old, LEGACY_RULE_SENTENCES[0]);
   assert.equal(plan.blocked, true, '替换未获批前整体阻断');
   assert.equal(fs.readFileSync(path.join(projectRoot, 'AGENTS.md'), 'utf8'), before, '预检零写入');
 });
 
 /**
- * Given：同一项目，用户看过旧句→新句的差异预览并批准
+ * Given：同一项目，用户看过旧句→标准块的差异预览并批准
  * When：runSetup confirmed=true
- * Then：ok=true；AGENTS.md 旧句被换成新门槛句，且新句恰好出现一次；
+ * Then：ok=true；AGENTS.md 旧句被换成标准标签块，且块恰好出现一次；
  *       其余内容逐字节保留
  * 背景：迁移获批才落地，且不重复追加
  */
-test('旧版提示句迁移获批后替换为新门槛句', () => {
+test('旧版提示句迁移获批后替换为标准标签块', () => {
   const projectRoot = freshProject('rule-legacy-apply');
   fs.writeFileSync(path.join(projectRoot, 'AGENTS.md'), `# 规则\n${LEGACY_RULE_SENTENCES[0]}\n`);
   const shown = planSetupWithSnapshot({ projectRoot });
@@ -178,9 +221,9 @@ test('旧版提示句迁移获批后替换为新门槛句', () => {
 
   assert.equal(outcome.ok, true, outcome.errors.join('；'));
   const ruleText = fs.readFileSync(path.join(projectRoot, 'AGENTS.md'), 'utf8');
-  assert.ok(ruleText.includes(RULE_SENTENCE), '新门槛句已写入');
+  assert.ok(ruleText.includes(RULE_BLOCK), '标准标签块已写入');
   assert.ok(!ruleText.includes(LEGACY_RULE_SENTENCES[0]), '旧句被替换掉');
-  assert.equal(ruleText.split(RULE_SENTENCE).length - 1, 1, '新句恰好出现一次');
+  assert.equal(ruleText.split(RULE_BLOCK).length - 1, 1, '标准块恰好出现一次');
   assert.ok(ruleText.startsWith('# 规则'), '其余内容逐字节保留');
 });
 
@@ -239,10 +282,33 @@ test('干净项目确认后完成全阶段接入且不创建 .gitignore', () => 
   assert.equal(verify.library.state, 'valid');
   assert.equal(verify.rootRule.action, 'skip', '根规则已写好，重跑应跳过');
   const ruleText = fs.readFileSync(path.join(projectRoot, 'AGENTS.md'), 'utf8');
-  assert.equal(ruleText.split(RULE_SENTENCE).length - 1, 1, '提示句恰好出现一次');
+  assert.equal(ruleText.split(RULE_BLOCK).length - 1, 1, '标准块恰好出现一次');
   assert.equal(verify.resume.credential, null, '成功后凭据必须清除');
   assert.equal(fs.existsSync(path.join(projectRoot, '.gitignore')), false, 'setup 不得创建 .gitignore');
   assert.equal(fs.existsSync(path.join(projectRoot, '.wiki')) || fs.existsSync(path.join(projectRoot, 'wiki')), false, '不初始化 Wiki');
+});
+
+/**
+ * Given：根 AGENTS.md 只有无关规则（appendable），用户按已批准计划确认接入
+ * When：运行 runSetup
+ * Then：原有内容逐字节保留在文件头部，标准块追加在末尾且恰好出现一次；重跑预检为 skip
+ * 防回归：追加改写原有规则、块插到文件中间，或重跑重复追加
+ */
+test('无关规则的根文件确认后在末尾追加标准块且原文保留', () => {
+  const projectRoot = freshProject('apply-append');
+  const original = '# 项目\n- 用 TypeScript\n';
+  fs.writeFileSync(path.join(projectRoot, 'AGENTS.md'), original);
+
+  const plan = planSetupWithSnapshot({ projectRoot });
+  assert.equal(plan.rootRule.action, 'append');
+  const outcome = runSetup({ projectRoot, confirmed: true, approvedPlan: plan });
+
+  assert.equal(outcome.ok, true, outcome.errors.join('；'));
+  const ruleText = fs.readFileSync(path.join(projectRoot, 'AGENTS.md'), 'utf8');
+  assert.ok(ruleText.startsWith(original), '原有规则逐字节保留在文件头部');
+  assert.equal(ruleText.split(RULE_BLOCK).length - 1, 1, '标准块恰好出现一次');
+  assert.ok(ruleText.trimEnd().endsWith('</psm>'), '标准块追加在文件末尾');
+  assert.equal(planSetup({ projectRoot }).rootRule.action, 'skip', '重跑不重复追加');
 });
 
 /**
@@ -311,7 +377,7 @@ test('init 阶段中断后重跑只补缺且不动用户自装技能', () => {
   assert.ok(libraryValid(projectRoot), '恢复后库应有效');
   assert.equal(fs.readFileSync(userChief, 'utf8'), chiefBefore, '恢复全程不得触碰用户自装技能');
   const ruleText = fs.readFileSync(path.join(projectRoot, 'AGENTS.md'), 'utf8');
-  assert.equal(ruleText.split(RULE_SENTENCE).length - 1, 1, '恢复不重复追加提示句');
+  assert.equal(ruleText.split(RULE_BLOCK).length - 1, 1, '恢复不重复追加标准块');
   const final = planSetup({ projectRoot });
   assert.equal(final.resume.credential, null, '恢复成功后清除凭据');
 });
@@ -336,7 +402,7 @@ test('根规则阶段中断后重跑只补规则', () => {
 
   assert.equal(second.ok, true, second.errors.join('；'));
   const ruleText = fs.readFileSync(path.join(projectRoot, 'AGENTS.md'), 'utf8');
-  assert.ok(ruleText.includes(RULE_SENTENCE), '规则句已写入');
+  assert.ok(ruleText.includes(RULE_BLOCK), '标准块已写入');
   assert.ok(libraryValid(projectRoot), '重跑不重建库');
   const final = planSetup({ projectRoot });
   assert.equal(final.resume.credential, null);
@@ -463,7 +529,7 @@ test('批准后根规则被改写时执行拒绝绑定失配', () => {
   assert.equal(outcome.ok, false, '现场与展示差异不符必须拒绝');
   assert.ok(outcome.errors.some((e) => /展示|不符|漂移|不一致/.test(e)), `应报绑定失配：${outcome.errors.join('；')}`);
   const ruleText = fs.readFileSync(path.join(projectRoot, 'AGENTS.md'), 'utf8');
-  assert.ok(!ruleText.includes(RULE_SENTENCE), '未批准的改写不得触发写入');
+  assert.ok(!ruleText.includes(RULE_BLOCK), '未批准的改写不得触发写入');
 });
 
 /**

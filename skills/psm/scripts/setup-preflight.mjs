@@ -29,25 +29,49 @@ function libraryBase(projectRoot) {
 }
 
 /**
- * 当前标准提示句：门槛改写为「项目历史可能实质改变答案或下一步时才读取」。
- * 新接入写入本句；已部署的旧句不在此列（见 LEGACY_RULE_SENTENCES）。
+ * 当前标准根规则：一个 `<psm>…</psm>` 标签块（5.1.0 起）。
+ * 块只承担召回门槛与收尾入口，细节仍以 SKILL.md 为准；开闭标签各占一行，
+ * 块内按条分行。新接入写入本块；已部署的单行句与旧名整段不在此列
+ * （见 LEGACY_RULE_SENTENCES / OLD_RULE_TEXT）。
+ */
+export const RULE_BLOCK = [
+  '<psm>',
+  '先判项目历史是否足以改变答案或下一步；否则不召回，不查索引、不读页。',
+  '显式 `/psm <任务正文>` 先召回，用户明言查历史者径详查，余者依门槛自断；信号唯项目内部术语、与既有约定直接相关、可能复发的具体故障，事繁、风险高、仅及项目名皆非信号。',
+  '召回必经 psm（`/psm <任务正文>` 或其 recall），不得以 rg/grep 搜项目或直读 `.psm/memory.md` 代之；库缺或读取失败，则明言未用项目记忆而续事。',
+  '事毕，可请用户以 `/psm -g`、`-r` 盘点与打分。',
+  '</psm>',
+].join('\n');
+
+/**
+ * 5.0.x 的单行标准提示句：门槛改写后的旧形态，5.1.0 起归入 legacy，
+ * 迁移到标准标签块须展示差异、获批才替换。
  */
 export const RULE_SENTENCE = '当项目历史可能实质改变答案或下一步时，使用 `psm` 读取相关项目经验，按需查阅关联 Wiki；用户明确要求查历史时直接详查；仅当用户明确要求并授权具体操作时保存或评分。';
 
 /**
- * 已安装副本里逐字存在的旧版提示句（低噪声召回改造前的「无条件先查」规则）。
- * 迁移到新门槛提示句须展示差异、获批才替换——不静默改写既有项目规则，
- * 也不把旧句当作与新句等价（等价会跳过迁移，等于让旧的无条件触发规则留在项目里）。
+ * 已安装副本里逐字存在的旧版提示句（5.0.x 单行标准句，以及低噪声召回改造前的
+ * 「无条件先查」规则）。迁移到标准标签块须展示差异、获批才替换——不静默改写
+ * 既有项目规则，也不把旧句当作与新块等价（等价会跳过迁移，等于让旧规则留在项目里）。
  */
 export const LEGACY_RULE_SENTENCES = [
   '开始非简单任务时，使用 `psm` 读取相关项目经验，按需查阅关联 Wiki；仅当用户明确要求并授权具体操作时保存或评分。',
   '开始非简单任务时，使用 `psm` 读取相关项目经验，按需查阅关联 Wiki；任务结束时，检查是否有值得保留的新结论。',
+  RULE_SENTENCE,
 ];
+
+/**
+ * 标准标签块是否逐字在场：只容忍 CRLF/LF 行尾差异，任何内容改动都算漂移
+ * （漂移按 conflict 处理、确认前零写入，不静默跳过）。
+ */
+export function hasRuleBlock(text) {
+  return typeof text === 'string' && text.replace(/\r\n/g, '\n').includes(RULE_BLOCK);
+}
 
 /**
  * 旧名时代的根规则句（工单10，spec §6.2）：基线 4325aa4 根 README 同文，
  * 旧版独立安装时代的用户项目副本照抄这两行。识别到整段旧句时按「旧名替换
- * 差异」展示，确认后整段换成标准提示句；其他写法的旧引用仍走 conflict 确认。
+ * 差异」展示，确认后整段换成标准标签块；其他写法的旧引用仍走 conflict 确认。
  */
 export const OLD_RULE_TEXT = '非简单项目任务开始时，读取相关项目记忆。\n任务结束后，只保存经过验证且可以复用的结论。记录范围包括事实、长期决策和避坑经验。';
 
@@ -94,7 +118,7 @@ function checkContainment(projectRoot) {
   return targets.map((t) => containmentViolation(projectRoot, t)).filter((e) => e !== null);
 }
 
-/** 根规则冲突的保守判定：提到 PSM 相关词但不是标准句，视为需人工确认的差异。 */
+/** 根规则冲突的保守判定：提到 PSM 相关词但没有完整标准块，视为需人工确认的差异。 */
 const RULE_CONFLICT_PATTERN = /(psm|project-self-memory|项目经验)/i;
 
 /** 默认 runner：参数数组直调源码入口，无 shell 拼接（与 MemorySession 同一安全边界）。 */
@@ -160,40 +184,41 @@ function inspectLegacyCandidates(projectRoot, libraryState = 'valid') {
   return { ...report, independent: true, count: entries.filter((entry) => entry.status === 'pending').length, reason: null };
 }
 
-/** 只读读取根规则并归类：缺失 / 等价 / 旧名替换 / 可追加 / 需人工确认。 */
+/** 只读读取根规则并归类：缺失 / 等价 / 旧句替换 / 旧名替换 / 可追加 / 需人工确认。 */
 function inspectRootRule(projectRoot) {
   const file = path.join(projectRoot, 'AGENTS.md');
   if (!fs.existsSync(file)) {
     return { path: file, state: 'missing', action: 'create', equivalent: false, conflict: false };
   }
   const text = fs.readFileSync(file, 'utf8');
-  const lines = text.split(/\r?\n/);
-  if (lines.some((line) => line.trim() === RULE_SENTENCE)) {
+  // 标准标签块逐字在场：重跑不重复追加（等价跳过）。
+  if (hasRuleBlock(text)) {
     return { path: file, state: 'has-rule', action: 'skip', equivalent: true, conflict: false };
   }
-  // 旧版单句提示（低噪声召回改造前的「无条件先查」规则）：与新句不等价，
-  // 展示替换差异，获批才改——不能让旧的无条件触发规则继续留在项目里。
+  const lines = text.split(/\r?\n/);
+  // 旧版单句提示（5.0.x 单行标准句与更早的「无条件先查」规则）：与标准块不等价，
+  // 展示替换差异，获批才改——不能让旧规则继续留在项目里。
   const legacy = lines.map((line) => line.trim()).find((line) => LEGACY_RULE_SENTENCES.includes(line));
   if (legacy) {
     return {
       path: file, state: 'legacy-rule', action: 'replace', equivalent: false, conflict: true,
-      diffPreview: { old: legacy, new: RULE_SENTENCE },
-      diffHint: '根规则仍是旧版无条件召回提示句；确认后整句替换为 psm 标准提示句',
+      diffPreview: { old: legacy, new: RULE_BLOCK },
+      diffHint: '根规则仍是旧版单行提示句；确认后整句替换为 psm 标准标签块',
     };
   }
   // 旧名时代整段规则（工单10）：展示替换差异，确认才改；确认前整体阻断。
   if (text.includes(OLD_RULE_TEXT)) {
     return {
       path: file, state: 'old-name', action: 'replace', equivalent: false, conflict: true,
-      diffPreview: { old: OLD_RULE_TEXT, new: RULE_SENTENCE },
-      diffHint: '根规则仍是旧名时代的提示句；确认后整段替换为 psm 标准提示句',
+      diffPreview: { old: OLD_RULE_TEXT, new: RULE_BLOCK },
+      diffHint: '根规则仍是旧名时代的提示句；确认后整段替换为 psm 标准标签块',
     };
   }
   if (RULE_CONFLICT_PATTERN.test(text)) {
-    // 手写规则有缺口、冲突或不能判定等价：展示差异，确认前不写任何文件。
-    return { path: file, state: 'conflict', action: 'confirm', equivalent: false, conflict: true, diffHint: '文件提到 PSM 相关词但缺少标准提示句，需人工核对差异' };
+    // 手写规则有缺口、冲突、块被改动或不能判定等价：展示差异，确认前不写任何文件。
+    return { path: file, state: 'conflict', action: 'confirm', equivalent: false, conflict: true, diffHint: '文件提到 PSM 相关词但缺少逐字完整的标准标签块，需人工核对差异' };
   }
-  // 仅有无关规则：原样追加标准提示句。
+  // 仅有无关规则：原样追加标准标签块。
   return { path: file, state: 'appendable', action: 'append', equivalent: false, conflict: false };
 }
 

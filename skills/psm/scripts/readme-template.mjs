@@ -57,7 +57,7 @@ export function renderLibraryReadme({ hasLegacyViewer }) {
     '',
     '## 移除项目触发规则',
     '',
-    '项目根 `AGENTS.md` 中由接入写入的 psm 提示句，手动删除该行即可移除触发规则；',
+    '项目根 `AGENTS.md` 中由接入写入的 `<psm>…</psm>` 标签块，手动整块删除即可移除触发规则；',
     '记忆库数据不受影响。',
     '',
     '## 卸载与数据保留',

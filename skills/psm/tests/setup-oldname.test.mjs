@@ -21,7 +21,7 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const cli = path.resolve(here, '../scripts/memory.mjs');
-const { planSetup, RULE_SENTENCE } = await import('../scripts/setup-preflight.mjs');
+const { planSetup, RULE_BLOCK } = await import('../scripts/setup-preflight.mjs');
 const { runSetup } = await import('../scripts/setup-runner.mjs');
 
 const runCli = (root, ...argv) => execFileSync(process.execPath, [cli, '--project-root', root, ...argv], { encoding: 'utf8', env: { ...process.env, PSM_QUIET: '1' } });
@@ -58,7 +58,7 @@ test('setup previews old root rule replacement', async (t) => {
     assert.equal(plan.rootRule.action, 'replace');
     assert.ok(plan.rootRule.diffPreview, '带差异预览');
     assert.match(plan.rootRule.diffPreview.old, /非简单项目任务开始时，读取相关项目记忆/);
-    assert.equal(plan.rootRule.diffPreview.new, RULE_SENTENCE);
+    assert.equal(plan.rootRule.diffPreview.new, RULE_BLOCK);
     assert.equal(plan.blocked, true, '替换未确认前阻断接入写入');
     assert.equal(fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8'), before);
   });
@@ -82,7 +82,7 @@ test('setup previews old root rule replacement', async (t) => {
     const result = runSetup({ projectRoot: root, confirmed: true, approvedPlan: plan });
     assert.equal(result.ok, true, `执行应成功：${result.errors.join('；')}`);
     const rule = fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8');
-    assert.ok(rule.includes(RULE_SENTENCE), '替换后为当前标准提示句');
+    assert.ok(rule.includes(RULE_BLOCK), '替换后为当前标准标签块');
     assert.ok(!rule.includes('非简单项目任务开始时，读取相关项目记忆'), '旧句被替换掉');
     for (const [f, content] of Object.entries(filesBefore)) {
       assert.equal(fs.readFileSync(path.join(root, f), 'utf8'), content, `${f} 不代改`);

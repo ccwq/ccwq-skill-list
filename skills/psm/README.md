@@ -49,6 +49,8 @@ npx -y skills add https://github.com/ccwq/ccwq-skill-list --agent claude-code --
 
 **5.0.3 裸 `recall` 默认交付文本**：裸命令改为输出正文纯文本（逐字复用 `memoryContext`，不做筛选）。完整结构化数据改用显式 `--json`；`--lean` 保留为同义别名。
 
+**5.1.0 根规则改为 `<psm>` 标签块**：`/psm --setup` 写入项目根 `AGENTS.md` 的不再是单行提示句，而是一个 `<psm>…</psm>` 标签块（召回门槛 + 收尾可请用户以 `-g`/`-r` 盘点与打分）。已接入项目重跑 `--setup` 会展示「旧单行句 → 标签块」的替换差异，确认后才替换；块被改动过则按冲突处理，确认前零写入。数据目录、存储格式与 CLI 契约不变。
+
 
 ## 快速开始
 

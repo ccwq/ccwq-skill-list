@@ -22,7 +22,8 @@ import {
   planSetup,
   RESUME_CREDENTIAL_FILE,
   OLD_RULE_TEXT,
-  RULE_SENTENCE,
+  RULE_BLOCK,
+  hasRuleBlock,
   LEGACY_RULE_SENTENCES,
 } from './setup-preflight.mjs';
 import { dataRootIdentity } from './data-root.mjs';
@@ -129,7 +130,7 @@ function writeCredential(projectRoot, base, identity, runCli) {
     stage: 'awaiting-library',
     targets: [...EXPECTED_LIBRARY_FILES, 'root-rule'],
     expected: Object.fromEntries(digests),
-    rule_sentence: RULE_SENTENCE,
+    rule_block: RULE_BLOCK,
     library_identity: created,
   }, null, 2), { flag: 'wx' });
   return created;
@@ -144,31 +145,32 @@ function clearCredential(base) {
 function writeRootRule(projectRoot, expectAction) {
   const file = path.join(projectRoot, 'AGENTS.md');
   const current = ruleTextAt(projectRoot) ?? '';
-  const hasSentence = current.split(/\r?\n/).some((line) => line.trim() === RULE_SENTENCE);
-  if (hasSentence) return 'skip';
+  // 标准标签块逐字在场即跳过（重跑不重复追加）。
+  if (hasRuleBlock(current)) return 'skip';
   if (expectAction === 'create' && current.trim() !== '') {
     throw new Error('根规则现场与计划不符：计划为新建但文件已出现，拒绝写入');
   }
   if (expectAction === 'append' && current.trim() === '') {
     throw new Error('根规则现场与计划不符：计划为追加但文件已消失，拒绝写入');
   }
-  // 旧名替换（工单10）与旧版提示句迁移（低噪声召回）：只换旧句为标准提示句，
+  // 旧名替换（工单10）与旧版提示句迁移（低噪声召回）：只换旧句为标准标签块，
   // 其余内容逐字节保留；现场已不含旧句时授权不转移（须重新预览）。
+  // 替换用函数形式，避免块内字符被当作替换模式解释。
   if (expectAction === 'replace') {
     const legacy = LEGACY_RULE_SENTENCES.find((sentence) => current.includes(sentence));
     if (legacy) {
-      fs.writeFileSync(file, current.replace(legacy, RULE_SENTENCE));
+      fs.writeFileSync(file, current.replace(legacy, () => RULE_BLOCK));
       return 'replace';
     }
     if (!current.includes(OLD_RULE_TEXT)) {
       throw new Error('根规则现场与计划不符：旧名规则已不存在，须重新预览，不沿用替换授权');
     }
-    fs.writeFileSync(file, current.replace(OLD_RULE_TEXT, RULE_SENTENCE));
+    fs.writeFileSync(file, current.replace(OLD_RULE_TEXT, () => RULE_BLOCK));
     return 'replace';
   }
   const next = current.trim()
-    ? `${current.replace(/\s*$/, '\n')}${RULE_SENTENCE}\n`
-    : `${RULE_SENTENCE}\n`;
+    ? `${current.replace(/\s*$/, '\n')}${RULE_BLOCK}\n`
+    : `${RULE_BLOCK}\n`;
   fs.writeFileSync(file, next);
   return expectAction;
 }
