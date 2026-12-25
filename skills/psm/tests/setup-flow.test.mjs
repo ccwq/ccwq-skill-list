@@ -23,7 +23,7 @@ afterEach(() => {
 });
 
 const skillRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-// 工单 13（spec §0.1）：原生接入不再依赖随包 chief-of-staff 快照；预检不传
+// 工单 13（spec §0.1）：原生接入不再依赖随包技能快照；预检不传
 // snapshotRoot，无安装步骤。用户自行安装的其他技能入口保持原状、不阻塞 PSM。
 
 /** 造一个空的隔离项目目录，返回绝对路径。 */
@@ -52,18 +52,18 @@ function snapshotTree(root) {
 
 /**
  * Given：项目缺库（目录不存在）、无根规则；项目里已有用户自行安装的
- *     `.claude/skills/chief-of-staff` 入口（工单 13：PSM 不安装其他技能，
+ *     `.claude/skills/ea` 入口（工单 13：PSM 不安装其他技能，
  *     已有入口即使冲突也不阻塞 PSM）
  * When：运行只读预检 planSetup
- * Then：返回计划——install 恒 null（无安装步骤）、order 不含 install、库状态 missing、
+ * Then：返回计划——order 不含 install、库状态 missing、
  *       根规则 create、resume 无凭据、计划未被阻断；且项目树前后完全一致
- *       （零写入、零凭据落盘，已有 chief 入口字节不动）
+ *       （零写入、零凭据落盘，已有用户自装入口字节不动）
  * 防回归：预检阶段偷跑建库，或把其他技能入口当成安装冲突阻塞 PSM（spec §0.1）
  */
 test('缺库项目的只读预检返回计划且零写入', () => {
   const projectRoot = freshProject('absent');
-  fs.mkdirSync(path.join(projectRoot, '.claude', 'skills', 'chief-of-staff'), { recursive: true });
-  fs.writeFileSync(path.join(projectRoot, '.claude', 'skills', 'chief-of-staff', 'SKILL.md'), '# 用户自装的 chief\n');
+  fs.mkdirSync(path.join(projectRoot, '.claude', 'skills', 'ea'), { recursive: true });
+  fs.writeFileSync(path.join(projectRoot, '.claude', 'skills', 'ea', 'SKILL.md'), '# 用户自装的 ea\n');
   const before = snapshotTree(projectRoot);
 
   const plan = planSetup({ projectRoot });
@@ -74,7 +74,6 @@ test('缺库项目的只读预检返回计划且零写入', () => {
   assert.equal(plan.blocked, false, '其他技能入口不阻塞 PSM 原生接入');
   assert.equal(plan.library.state, 'missing');
   assert.equal(plan.library.action, 'init', '缺库时计划只补 init');
-  assert.equal(plan.install, null, '原生接入无安装计划');
   assert.ok(!plan.order.includes('install'), '接入顺序不含安装步骤');
   assert.equal(plan.rootRule.action, 'create', '根 AGENTS.md 不存在时计划创建');
   assert.equal(plan.resume.credential, null, '预检阶段不落任何凭据');
@@ -459,7 +458,7 @@ test('拒绝确认时全流程零写入', () => {
 });
 
 /**
- * Given：项目含用户自行安装的 `.claude/skills/chief-of-staff` 入口（原生接入不碰它），
+ * Given：项目含用户自行安装的 `.claude/skills/ea` 入口（原生接入不碰它），
  *     注入 failAt=init（建库前中断），随后用户确认重跑
  * When：第一次 runSetup 中断，第二次 runSetup
  * Then：中断后现场保留凭据（不回滚）；用户自装入口字节不动（PSM 不安装/卸载/改写
@@ -468,25 +467,24 @@ test('拒绝确认时全流程零写入', () => {
  */
 test('init 阶段中断后重跑只补缺且不动用户自装技能', () => {
   const projectRoot = freshProject('apply-resume');
-  const userChief = path.join(projectRoot, '.claude', 'skills', 'chief-of-staff', 'SKILL.md');
-  fs.mkdirSync(path.dirname(userChief), { recursive: true });
-  fs.writeFileSync(userChief, '# 用户自装内容\n');
-  const chiefBefore = fs.readFileSync(userChief, 'utf8');
+  const userSkillFile = path.join(projectRoot, '.claude', 'skills', 'ea', 'SKILL.md');
+  fs.mkdirSync(path.dirname(userSkillFile), { recursive: true });
+  fs.writeFileSync(userSkillFile, '# 用户自装内容\n');
+  const skillBefore = fs.readFileSync(userSkillFile, 'utf8');
   const shown = planSetupWithSnapshot({ projectRoot });
 
   const first = runSetup({ projectRoot, confirmed: true, approvedPlan: shown, failAt: 'init' });
   assert.equal(first.ok, false, '注入中断应失败');
-  assert.equal(fs.readFileSync(userChief, 'utf8'), chiefBefore, '中断路径不得触碰用户自装技能');
+  assert.equal(fs.readFileSync(userSkillFile, 'utf8'), skillBefore, '中断路径不得触碰用户自装技能');
   assert.ok(fs.existsSync(path.join(projectRoot, '.psm', 'setup-resume.json')), '中断保留凭据');
   const resumeShown = planSetupWithSnapshot({ projectRoot });
   assert.equal(resumeShown.resume.credential.stage, 'awaiting-library');
-  assert.equal(resumeShown.install, null, '原生接入预检无安装计划');
 
   const second = runSetup({ projectRoot, confirmed: true, approvedPlan: resumeShown });
 
   assert.equal(second.ok, true, second.errors.join('；'));
   assert.ok(libraryValid(projectRoot), '恢复后库应有效');
-  assert.equal(fs.readFileSync(userChief, 'utf8'), chiefBefore, '恢复全程不得触碰用户自装技能');
+  assert.equal(fs.readFileSync(userSkillFile, 'utf8'), skillBefore, '恢复全程不得触碰用户自装技能');
   const ruleText = fs.readFileSync(path.join(projectRoot, 'AGENTS.md'), 'utf8');
   assert.equal(ruleText.split(RULE_BLOCK).length - 1, 1, '恢复不重复追加标准块');
   const final = planSetup({ projectRoot });
@@ -644,28 +642,27 @@ test('批准后根规则被改写时执行拒绝绑定失配', () => {
 });
 
 /**
- * Given：项目已有用户自行安装的 `.claude/skills/chief-of-staff` 实体目录
+ * Given：项目已有用户自行安装的 `.claude/skills/ea` 实体目录
  *     （PSM 随包快照已随工单 13 移除，不再产生 entry-migration 冲突）
  * When：预检与按计划执行
  * Then：预检不产出任何安装冲突、计划不被阻断；执行零写入，
  *       用户自装目录字节原样——其他技能入口冲突不阻塞 PSM，也不被 PSM 改写
  * 防回归：把用户自行安装的技能当成安装冲突阻塞接入，或对其做迁移改写（spec §0.1）
  */
-test('用户自装 chief 入口不阻塞接入且保持原样', () => {
-  const projectRoot = freshProject('user-chief');
-  const claudeSkill = path.join(projectRoot, '.claude', 'skills', 'chief-of-staff');
+test('用户自装 ea 入口不阻塞接入且保持原样', () => {
+  const projectRoot = freshProject('user-ea');
+  const claudeSkill = path.join(projectRoot, '.claude', 'skills', 'ea');
   fs.mkdirSync(claudeSkill, { recursive: true });
-  fs.writeFileSync(path.join(claudeSkill, 'SKILL.md'), '# 用户自装的 chief-of-staff\n自有内容保持原样\n');
+  fs.writeFileSync(path.join(claudeSkill, 'SKILL.md'), '# 用户自装的 ea\n自有内容保持原样\n');
 
   const shown = planSetupWithSnapshot({ projectRoot });
-  assert.equal(shown.install, null, '原生接入无安装计划');
   assert.equal(shown.blocked, false, '用户自装技能不阻塞 PSM 接入');
 
   const outcome = runSetup({ projectRoot, confirmed: true, approvedPlan: shown });
   assert.equal(outcome.ok, true, outcome.errors.join('；'));
   assert.equal(
     fs.readFileSync(path.join(claudeSkill, 'SKILL.md'), 'utf8'),
-    '# 用户自装的 chief-of-staff\n自有内容保持原样\n',
+    '# 用户自装的 ea\n自有内容保持原样\n',
     '用户自装技能字节原样',
   );
 });

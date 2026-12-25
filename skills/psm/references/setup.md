@@ -2,7 +2,7 @@
 
 面向宿主接入者的执行细节：预检、执行、恢复三段各自读什么、写什么、停在哪儿。入口分流与注入点见 [SKILL.md](../SKILL.md) 的 Host adapter 段。
 
-原生接入（spec §0.1）：PSM 不安装、查找、加载或调用任何其他技能；接入只做「建库验证 → 补缺库内说明 → 写根规则」，不存在技能安装或验收步骤。其他技能入口（含用户自行安装的 `chief-of-staff`）即使存在也不阻塞 PSM，其字节与链接目标保持原样。
+原生接入（spec §0.1）：PSM 不安装、查找、加载或调用任何其他技能；接入只做「建库验证 → 补缺库内说明 → 写根规则」，不存在技能安装或验收步骤。其他技能入口（用户自行安装）即使存在也不阻塞 PSM，其字节与链接目标保持原样。
 
 ## CLI 入口（高效路径）
 
@@ -33,7 +33,7 @@ node <skill-path>/scripts/setup.mjs apply --project-root <项目根> --plan-id <
 
 ## 预检 `planSetup`（只读，零写入）
 
-`scripts/setup-preflight.mjs`。核对三项并返回 `{ install, library, rootRule, resume, blocked }`（`install` 恒为 `null`，字段保留供宿主展示层兼容）：
+`scripts/setup-preflight.mjs`。核对三项并返回 `{ library, rootRule, resume, blocked }`：
 
 - **库状态**：经 `library-status` 只读探测；缺库计划 `init`，有效库复用，半初始化仅当凭据核对通过（同一次接入中断、目录无凭据之外的不明内容）计划 `resume` 补缺，否则与损坏库同为 `diagnose-only`。
 - **根规则**：缺失计划 `create`；只有无关规则计划原样追加标签块 `append`；已含逐字完整的标准块计划 `skip`（重跑不重复追加）；含旧版单行提示句或旧名整段规则计划 `replace`（展示差异，确认才换成标准块）；提到 PSM 相关词但没有逐字完整的标准块（含块被改动过）视为冲突，`confirm` 并整体 `blocked`——确认前不写任何文件，拒绝则两边均不改。

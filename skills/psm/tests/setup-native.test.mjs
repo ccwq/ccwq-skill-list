@@ -1,4 +1,4 @@
-// 工单 13：原生 Wiki 与独立接入——setup 预检不再依赖随包 chief-of-staff 快照。
+// 工单 13：原生 Wiki 与独立接入——setup 预检不再依赖随包技能快照。
 // 本文件先落「窄红」：接入预检去掉安装范围后，planSetup 必须无快照可用。
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
@@ -40,11 +40,11 @@ function snapshotTree(root) {
 }
 
 /**
- * Given：缺库、无任何 chief 入口、无根规则的隔离项目（原生 Wiki 版无随包快照）
+ * Given：缺库、无任何用户自装技能入口、无根规则的隔离项目（原生 Wiki 版无随包快照）
  * When：运行只读预检 planSetup 且不传 snapshotRoot
- * Then：不抛错；order 不含 install；无 chief 安装计划；library.action=init；
+ * Then：不抛错；order 不含 install；无安装计划；library.action=init；
  *       根规则 create；blocked=false；项目树前后完全一致（零写入）
- * 防回归：接入预检继续强制依赖随包 chief 快照（spec §0.1 已移除该依赖）
+ * 防回归：接入预检继续强制依赖随包快照（spec §0.1 已移除该依赖）
  */
 test('原生接入预检不依赖随包快照，计划无安装步骤', () => {
   const projectRoot = path.join(temp(), 'project');
@@ -58,7 +58,6 @@ test('原生接入预检不依赖随包快照，计划无安装步骤', () => {
   assert.equal(plan.library.state, 'missing');
   assert.equal(plan.library.action, 'init', '缺库时计划只补 init');
   assert.ok(!plan.order.includes('install'), '原生接入计划不含安装步骤');
-  assert.equal(plan.install, null, '不再产出 chief 安装计划');
   assert.equal(plan.rootRule.action, 'create', '根 AGENTS.md 不存在时计划创建');
 });
 

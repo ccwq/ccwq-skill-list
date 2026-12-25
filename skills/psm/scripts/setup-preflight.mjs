@@ -6,7 +6,7 @@
 //   （setup-runner.mjs）；本模块被拒绝或中途停止时现场保持原样。
 //
 // 接入顺序（spec §0.1/§3）：CLI init 建库并验证 → 写根规则。
-// 不存在其他技能安装或验收步骤：PSM 不安装、查找、加载或调用 chief-of-staff，
+// 不存在其他技能安装或验收步骤：PSM 不安装、查找、加载或调用其他技能，
 // 不依赖随包快照；其他技能入口即使冲突也不阻塞 PSM 接入。
 // 半初始化或损坏库只诊断，不补写或重置。
 import { execFileSync } from 'node:child_process';
@@ -323,8 +323,8 @@ function checkResumable(projectRoot, credential) {
 /**
  * 生成 /psm --setup 的完整只读预检计划（原生接入，无技能安装步骤）。
  * options: { projectRoot, lockFiles?, runCli? }（lockFiles 仅保留兼容占位，原生接入不使用）
- * 返回 { version, projectRoot, order, install, library, rootRule, resume, blocked }。
- * install 恒为 null：PSM 不安装任何其他技能，其他技能入口冲突不阻塞 PSM。
+ * 返回 { version, projectRoot, order, library, rootRule, resume, blocked }。
+ * PSM 不安装任何其他技能，其他技能入口冲突不阻塞 PSM。
  * blocked=true 表示库处于只诊断状态或包含性失败，接入停止且不做任何写入。
  * 半初始化库若凭据核对通过（同一次接入中断、无不明内容），library.action 允许
  * 'resume'（补缺）——spec §2「半初始化仅符合续建条件时补缺」。
@@ -364,7 +364,6 @@ export function planSetup({ projectRoot, lockFiles = [], runCli = defaultRunCli 
     version: 2,
     projectRoot,
     order: ['init', 'library-ignore', 'readme', 'root-rule'],
-    install: null,
     // 旧候选报告（工单10）：接入提示未审数量和位置；不以清空为接入条件，
     // 不自动召回、批准、删除或改写旧候选文件，不迁移数据目录。
     legacyCandidates: inspectLegacyCandidates(projectRoot, library.state),
