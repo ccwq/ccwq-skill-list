@@ -1,4 +1,4 @@
-<!-- <psm-store version="1" next_id="0033" group_dimension="" /> -->
+<!-- <psm-store version="1" next_id="0035" group_dimension="" /> -->
 <!-- <psm id="0001" type="pitfall" status="active" positive="0" negative="0" created_at="2026-08-11T15:41:36Z" last_scored_at="" /> -->
 `.env` 的反斜杠续行必须在执行 `KEY=value` 校验前合并物理行。对逗号分隔的清单，续行处仍需保留分隔符，例如 `aria-filedown,\` 后接下一行；否则会拼成错误的单个名称（如 `aria-filedowndeep-investigation`）。
 
@@ -45,7 +45,7 @@ Windows PowerShell 5.1 将含中文或 emoji 的 YAML 通过 here-string 管道�
 已验证：2026-09-30 补齐 rd-mode 的索引断档。rd-mode 此前已存在于磁盘 `skills/rd-mode`（`.env.example`、`CHANGELOG.md`、`README.md`、`SKILL.md` 四个文件均入库，`skill-zips/rd-mode.zip` 也含全部四个文件）、根 README 的「可用 Skill」索引与「参数速查」，唯一缺口是 `.claude-plugin/marketplace.json` 没有对应条目，且 `.env` 的 `MAIN_LIST` 未包含它。已按 CHANGELOG 最新版本 `1.1.0` 与 `category: devtools` 补入 marketplace（plugins 27→28），并把 `rd-mode` 追加进 `MAIN_LIST`（16→17），`plugin.json` 由 `node scripts/sync-main-skill-manifest.mjs` 重新生成而非手工编辑。可复用的索引一致性核对口径：磁盘 `skills/<name>/SKILL.md` 数量、`marketplace.json` 的 plugins 数量、`skill-zips/*.zip` 数量三者必须相等，README 索引不得缺行；`MAIN_LIST` 只决定 `plugin.json` 的主分组，与 marketplace 条目相互独立，容易只补一处。提交 d09191f，`sync-main-skill-manifest.mjs --check` 输出 `MAIN_SKILL_MANIFEST_VALID`。
 
 <!-- <psm id="0016" type="experience" status="active" positive="0" negative="0" created_at="2026-10-22T03:18:55Z" last_scored_at="" /> -->
-维护带模板的 Skill CLI 时，将 assets 中的模板文件作为唯一来源，按脚本安装位置解析路径，缺失时显式报错，避免内联模板与资源文件双份维护。修改输出路径后，同时核对实际路径、README 和 CLI help；argparse 的子命令摘要在父命令 --help 中，应检查正确层级，不能仅检查子命令 --help。来源：findings.md 的 lite-team 改进记录；静态核验 skills/lite-team/scripts/bbs.py 已采用外置模板，实际 BBS 路径与父级 help 已一致。旧 help 与双模板属于已解决的历史问题，不是待修缺陷。
+维护带模板的 Skill CLI 时，将 assets 中的模板文件作为唯一来源，按脚本安装位置解析路径，缺失时显式报错，避免内联模板与资源文件双份维护；并在校验脚本里加机械比对，防止模板/版本等双份来源静默漂移。修改输出路径后，同时核对实际路径、README 和 CLI help；argparse 的子命令摘要在父命令 --help 中，应检查正确层级，不能仅检查子命令 --help。来源：findings.md 的 lite-team 改进记录；静态核验 skills/lite-team/scripts/bbs.py 已采用外置模板，实际 BBS 路径与父级 help 已一致。旧 help 与双模板属于已解决的历史问题，不是待修缺陷。
 
 <!-- <psm id="0017" type="experience" status="active" positive="0" negative="0" created_at="2026-10-22T03:18:55Z" last_scored_at="" /> -->
 Windows 下若初始化契约要求生成文件与模板字节完全一致，优先用 Path.read_bytes()/write_bytes() 复制；默认文本写入可能把 LF 转成 CRLF。字节比较应在 init 完成后、add/archive 等业务修改前进行，否则内容变化会干扰换行问题判断。普通文本编辑并非一律要求 bytes。来源：findings.md 与 progress.md 的历史换行故障记录；静态核验 skills/lite-team/scripts/bbs.py 的模板加载与初始化已使用 bytes。此次未重跑初始化测试，不将历史通过记录当作当前运行证据。
@@ -91,4 +91,10 @@ ccwq-skill-list 中 npx skills add 与 Claude Code plugin marketplace 是两套�
 
 <!-- <psm id="0031" type="fact" status="active" positive="0" negative="0" created_at="2026-11-06T15:17:25Z" last_scored_at="" /> -->
 已验证 2026-11-06：`.claude-plugin/marketplace.json` 修正后共 34 条，即 33 个 skill 加一个 `source` 为 `.` 的整包条目 `ccwq-skill-list`；9 条旧式 `./<name>` source 改为 `./skills/<name>`，移除指向不存在 `./plugins` 的 `metadata.pluginRoot`，因该字段对以 `./` 开头的 source 从不生效；`claude plugin validate .` 零 warning 零 advice 通过，34 条 source 全部指向存在目录。
+
+<!-- <psm id="0033" type="fact" status="active" positive="0" negative="0" created_at="2026-12-25T10:06:20Z" last_scored_at="" /> -->
+skill 版本号统一写在 SKILL.md 的 metadata.version（官方字段，string→string）；顶层 version 为遗留写法禁用。scripts/validate-skill.mjs 机械校验：缺 metadata.version 或与 .claude-plugin/marketplace.json 的 version 不一致报错误，顶层 version 告警；scripts/bump-version.py 原位更新 metadata.version 并同步 marketplace。psm 的 scripts/version.mjs 运行时读取 SKILL.md 的 metadata.version，release-info.mjs/build-runtime.mjs 内联，clients/psm/scripts/stage.mjs 读同源核对 npm 版本。2026-12-25 实测 37 个 skill 0 错误 0 警告。
+
+<!-- <psm id="0034" type="experience" status="active" positive="0" negative="0" created_at="2026-12-25T10:06:20Z" last_scored_at="" /> -->
+给规范类约束做单一来源外置（版本号写 metadata.version、模板放 assets、由脚本读取）时，必须在校验脚本里加机械比对门禁（如缺字段或与 marketplace 副本不一致直接报错），否则双份来源会静默漂移长期无人发现；本次 20 个 skill 缺 metadata.version 而 validate-skill 全绿即为例证。
 

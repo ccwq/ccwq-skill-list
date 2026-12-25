@@ -1,0 +1,1 @@
+- [Agent Skill 版本与校验规范](agent-skill-version-and-validation-rules.md) — ccwq-skill-list 的 metadata.version 唯一来源、bump 与校验门禁、psm 版本链路
