@@ -31,6 +31,7 @@ CHANGE_TYPE_MAP = {
 
 
 def load_skill_meta(skill_dir: Path) -> dict:
+    """读取 SKILL.md frontmatter：顶层键 + metadata 子键（metadata.version 归一为 version）。"""
     skill_md = skill_dir / "SKILL.md"
     if not skill_md.exists():
         raise FileNotFoundError(f"SKILL.md not found in {skill_dir}")
@@ -38,14 +39,28 @@ def load_skill_meta(skill_dir: Path) -> dict:
     fm_match = re.match(r"^---\n(.*?)\n---", text, re.DOTALL)
     meta = {}
     if fm_match:
+        in_metadata = False
         for line in fm_match.group(1).splitlines():
-            if ":" in line:
+            if re.match(r"^metadata:\s*$", line):
+                in_metadata = True
+                continue
+            if in_metadata:
+                if line.strip() and not line[0].isspace():
+                    in_metadata = False
+                else:
+                    sub = re.match(r"^\s+([A-Za-z_][\w-]*):\s*(.*)$", line)
+                    if sub:
+                        key, val = sub.group(1), sub.group(2)
+                        meta.setdefault(key, val.strip().strip('"').strip("'"))
+                        continue
+            if ":" in line and not line[0].isspace():
                 key, _, val = line.partition(":")
-                meta[key.strip()] = val.strip().strip('"').strip("'")
+                meta.setdefault(key.strip(), val.strip().strip('"').strip("'"))
     return meta
 
 
 def update_skill_version(skill_dir: Path, new_version: str) -> None:
+    """更新 SKILL.md 的 metadata.version（缺失则补 metadata 块）。"""
     skill_md = skill_dir / "SKILL.md"
     text = skill_md.read_text(encoding="utf-8")
     fm_match = re.match(r"^(---)(\n.*?)(\n---)", text, re.DOTALL)
@@ -53,16 +68,45 @@ def update_skill_version(skill_dir: Path, new_version: str) -> None:
         raise ValueError("SKILL.md has no valid frontmatter")
 
     frontmatter_block = fm_match.group(2)
-    version_pattern = re.compile(r"^version:\s*.+?$", re.MULTILINE)
-
-    if version_pattern.search(frontmatter_block):
-        new_fm = version_pattern.sub(f"version: {new_version}", frontmatter_block)
+    meta_match = re.search(r"^metadata:\n((?:[ \t]+.*\n?)*)", frontmatter_block, re.MULTILINE)
+    if meta_match:
+        block = meta_match.group(0)
+        if re.search(r"^[ \t]+version:\s*.+?$", block, re.MULTILINE):
+            new_block = re.sub(
+                r"^([ \t]+version:\s*).+?$",
+                lambda m: f'{m.group(1)}"{new_version}"',
+                block,
+                count=1,
+                flags=re.MULTILINE,
+            )
+        else:
+            new_block = block.rstrip() + f'\n  version: "{new_version}"\n'
+        new_fm = frontmatter_block[:meta_match.start()] + new_block + frontmatter_block[meta_match.end():]
+        # 清理紧邻的重复空行
+        new_fm = re.sub(r"\n{3,}", "\n\n", new_fm)
     else:
-        new_fm = frontmatter_block.rstrip() + f"\nversion: {new_version}\n"
+        new_fm = frontmatter_block.rstrip() + f'\nmetadata:\n  version: "{new_version}"\n'
 
     new_text = text[:fm_match.start(2)] + new_fm + text[fm_match.end(2):]
     skill_md.write_text(new_text, encoding="utf-8")
-    print(f"  Updated SKILL.md -> version: {new_version}")
+    print(f"  Updated SKILL.md -> metadata.version: {new_version}")
+
+
+def sync_marketplace_version(skill_name: str, new_version: str) -> None:
+    """把 marketplace.json 中该 skill 条目的 version 同步为新值。"""
+    import json
+    market_path = SKILLS_DIR.parent / ".claude-plugin" / "marketplace.json"
+    data = json.loads(market_path.read_text(encoding="utf-8"))
+    changed = False
+    for plugin in data.get("plugins", []):
+        if plugin.get("name") == skill_name and plugin.get("source", "") == f"./skills/{skill_name}":
+            plugin["version"] = new_version
+            changed = True
+    if not changed:
+        print(f"  Warning: marketplace.json 缺少 {skill_name} 条目，未同步版本")
+        return
+    market_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(f"  Updated marketplace.json -> {skill_name}: {new_version}")
 
 
 def bump_version(current: str, level: str) -> str:
@@ -127,7 +171,8 @@ def git_commit_and_tag(skill_name: str, version: str, change_message: str) -> No
     repo_root = SKILLS_DIR.parent
     rel_skill_path = f"skills/{skill_name}"
 
-    subprocess.run(["git", "add", f"{rel_skill_path}/SKILL.md", f"{rel_skill_path}/CHANGELOG.md"],
+    subprocess.run(["git", "add", f"{rel_skill_path}/SKILL.md", f"{rel_skill_path}/CHANGELOG.md",
+                    ".claude-plugin/marketplace.json"],
                    cwd=repo_root, check=True)
     commit_msg = f"{skill_name}({version}): {change_message}"
     subprocess.run(["git", "commit", "-m", commit_msg], cwd=repo_root, check=True)
@@ -176,6 +221,7 @@ def main():
             print(f"[DRY RUN] Would init '{args.skill}' to 1.0.0")
             sys.exit(0)
         update_skill_version(skill_dir, "1.0.0")
+        sync_marketplace_version(args.skill, "1.0.0")
         ensure_changelog(skill_dir, "1.0.0", args.date)
         if args.git:
             git_commit_and_tag(args.skill, "1.0.0", "feat: initialize skill version 1.0.0")
@@ -192,6 +238,7 @@ def main():
             print(f"[DRY RUN] Would add changelog: {change_msg}")
             sys.exit(0)
         update_skill_version(skill_dir, args.set)
+        sync_marketplace_version(args.skill, args.set)
         prepend_changelog(skill_dir, args.set, args.change_type, change_msg, args.date)
         if args.git:
             git_commit_and_tag(args.skill, args.set, change_msg)
@@ -218,6 +265,7 @@ def main():
         sys.exit(0)
 
     update_skill_version(skill_dir, new_version)
+    sync_marketplace_version(args.skill, new_version)
     prepend_changelog(skill_dir, new_version, args.change_type, change_msg, args.date)
 
     if args.git:

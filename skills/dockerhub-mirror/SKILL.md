@@ -1,6 +1,8 @@
 ---
 name: dockerhub-mirror
 description: Triage Docker Hub pull latency and registry failures. Use when docker pull or the image-download phase of docker run stalls, when Docker Hub returns network, TLS, token, or rate-limit errors, or when the user asks to test, rank, refresh, discover, or manage mirror candidates.
+metadata:
+  version: "0.2.0"
 ---
 
 # Docker Hub Mirror Triage

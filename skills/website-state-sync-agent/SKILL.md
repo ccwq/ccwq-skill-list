@@ -2,6 +2,8 @@
 name: website-state-sync-agent
 description: 通过 Chrome DevTools Protocol 在浏览器页面之间迁移加密的网站 Cookie、localStorage 和 sessionStorage。用户明确提出网站状态导出、导入、同步或 CDP 回环验证时使用。
 disable-model-invocation: true
+metadata:
+  version: "1.0.0"
 ---
 
 # Website State Sync Agent

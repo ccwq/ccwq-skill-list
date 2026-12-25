@@ -37,7 +37,7 @@ npx -y skills add https://github.com/ccwq/ccwq-skill-list --agent claude-code --
 
 ## 升级说明
 
-本 Skill、npm 包和运行时产物共用一个版本号，来源是 `skills/psm/scripts/version.mjs`。升级只改这一处。npm 包打包时核对 `clients/psm/package.json` 的 `version` 与它一致，不一致则中止打包；用 `node clients/psm/scripts/stage.mjs --sync-version` 同步。
+本 Skill、npm 包和运行时产物共用一个版本号，来源是 `skills/psm/SKILL.md` 的 `metadata.version`。升级只改这一处（可用 `scripts/bump-version.py`，它会同步 marketplace.json 的 version）；npm 包打包时核对 `clients/psm/package.json` 的 `version` 与它一致，不一致则中止打包；用 `node clients/psm/scripts/stage.mjs --sync-version` 同步。
 
 2026-12-17 起，本 Skill 的名称、安装入口与调用名统一为 `psm`：技能目录是 `skills/psm/`，插件市场条目名是 `psm`，Codex 用 `$psm`、Claude Code 用 `/psm`、Pi 用 `/skill:psm`（已装 mention-skill 时也可用 `$psm`）调用。
 

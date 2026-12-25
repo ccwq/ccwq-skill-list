@@ -339,14 +339,15 @@ function buildRelease({ version, knownHashes = [] } = {}) {
   }
   const info = path.join(scripts, 'release-info.mjs');
   let source = fs.readFileSync(info, 'utf8');
-  // 版本号的唯一来源是 scripts/version.mjs（release-info 只做转引）：
+  // 版本号的唯一来源是 SKILL.md 的 metadata.version（version.mjs 读取它）：
   // 要构造「已发布的官方旧版」，必须改版本源本身。改在 release-info 里已无效，
   // 否则造出的旧版与当前产物逐字节相同，「未登记旧版须拒绝升级」无从成立。
+  const skillMdCopy = path.join(dir, 'SKILL.md');
+  const skillMdSource = fs.readFileSync(path.resolve(here, '../SKILL.md'), 'utf8');
+  fs.writeFileSync(skillMdCopy, skillMdSource);
   if (version) {
-    const versionFile = path.join(scripts, 'version.mjs');
-    const versionSource = fs.readFileSync(versionFile, 'utf8')
-      .replace(/export const VERSION = '[^']*'/, `export const VERSION = '${version}'`);
-    fs.writeFileSync(versionFile, versionSource);
+    const rewritten = skillMdSource.replace(/(metadata:\s*\r?\n\s+version:\s*")[^"]*(")/, `$1${version}$2`);
+    fs.writeFileSync(skillMdCopy, rewritten);
   }
   if (knownHashes.length) {
     const list = knownHashes.map((hash) => `  '${hash}',`).join('\n');

@@ -254,7 +254,10 @@ function validateSkill(dir) {
       for (const [k, v] of Object.entries(t.metadata.value)) {
         if (/^[[{]/.test(v)) errors.push(`metadata.${k} 是数组/对象，官方要求 string -> string`);
       }
+      if (!t.metadata.value.version) errors.push('缺少 metadata.version（版本统一写在 metadata.version）');
     }
+  } else {
+    errors.push('缺少 metadata.version（版本统一写在 metadata.version）');
   }
 
   if (t.compatibility && t.compatibility.value.length > 500) {
@@ -318,6 +321,15 @@ function validateSync(dirs) {
     const entry = marketBySource.get(`skills/${dir}`);
     if (!entry) errors.push(`marketplace.json 缺少 skills/${dir} 条目`);
     else if (entry.name !== dir) errors.push(`marketplace 条目名 ${entry.name} != 目录名 ${dir}`);
+    else {
+      const parsed = parseFrontmatter(fs.readFileSync(path.join(SKILLS_DIR, dir, 'SKILL.md'), 'utf8'));
+      const rawVersion = parsed.top?.metadata?.value?.version;
+      const skillVersion = rawVersion === undefined ? undefined : rawVersion.trim().replace(/^["']|["']$/g, '');
+      if (!skillVersion) errors.push(`${dir}: SKILL.md 缺少 metadata.version，无法与 marketplace 比对`);
+      else if (skillVersion !== entry.version) {
+        errors.push(`${dir}: metadata.version(${skillVersion}) != marketplace.json version(${entry.version})`);
+      }
+    }
   }
   for (const p of market.plugins) {
     if (p.source === '.' || p.source === './') continue;

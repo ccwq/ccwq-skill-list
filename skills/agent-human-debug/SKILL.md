@@ -6,6 +6,8 @@ description: >-
   用于本机、SSH、容器、CI/CD、服务器、云服务、代码与接口的联调排障。
   Agent 设计最小只读探测，用户在目标环境执行并回传脱敏 debug_report。
   支持执行端切换、长脚本校验、风险分级授权与修改后验证。
+metadata:
+  version: "2.1.0"
 ---
 
 # Agent–人类联调

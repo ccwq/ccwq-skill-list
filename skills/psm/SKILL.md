@@ -2,6 +2,8 @@
 name: psm
 argument-hint: "[--setup] [-g] [-r] [-t] [-l] [--no-load <body>] [--no-save <body>] [--no-rate <body>] [--no-load-session] [--no-save-session] [--no-rate-session] [body]"
 description: 维护项目级结论记忆与固定根 Wiki。当项目历史可能实质改变答案或下一步时（项目内部术语或缩写含义、既有约定、可能复发的具体故障），用 CLI 召回相关经验；普通任务缺上下文信息（项目约定、内部术语、历史决策）且项目历史可能实质改变答案或下一步时也可召回；用户明确要求查历史时直接详查。显式调用（Claude Code `/psm <任务>`、Codex/Pi `$psm <任务>`、Pi `/skill:psm <任务>`）先召回再继续。仅当用户明确要求并授权时保存已验证的可复用结论。用户要求盘点经验时进入逐问 Grilling，要求整理或清理时进入 Trim。
+metadata:
+  version: "5.2.0"
 ---
 
 # 项目自记忆

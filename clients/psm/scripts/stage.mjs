@@ -8,15 +8,25 @@ const vendor = fileURLToPath(new URL('../vendor/', import.meta.url)).replace(/[\
 const manifestPath = fileURLToPath(new URL('../package.json', import.meta.url));
 const files = ['runtime-dist/psm-cli.js'];
 const marker = path.join(vendor, '.psm-generated');
-// 版本号的唯一来源是 Skill 的 scripts/version.mjs。npm 在 prepack 之前就读取了
+// 版本号的唯一来源是 Skill 的 SKILL.md metadata.version。npm 在 prepack 之前就读取了
 // package.json，因此在 prepack 里改写版本只会造出「文件名旧、内容新」的不一致
 // tarball；这里改为核对，不一致就中止打包，由 sync-version 显式同步。
 
 function readSkillVersion() {
-  const source = fs.readFileSync(path.join(skill, 'scripts/version.mjs'), 'utf8');
-  const match = source.match(/export const VERSION = '([^']+)'/);
-  if (!match) throw Error('无法从 skills/psm/scripts/version.mjs 读取版本号');
-  return match[1];
+  const skillMd = path.join(skill, 'SKILL.md');
+  const text = fs.readFileSync(skillMd, 'utf8');
+  const fm = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
+  if (fm) {
+    let inMetadata = false;
+    for (const line of fm[1].split(/\r?\n/)) {
+      if (/^metadata:\s*$/.test(line)) { inMetadata = true; continue; }
+      if (!inMetadata) continue;
+      if (/^\S/.test(line)) { inMetadata = false; continue; }
+      const m = /^\s+version:\s*"?([^"\s#]+)"?\s*$/.exec(line);
+      if (m) return m[1];
+    }
+  }
+  throw Error(`无法从 ${skillMd} 读取 metadata.version`);
 }
 
 function syncVersion({ check }) {

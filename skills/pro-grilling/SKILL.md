@@ -3,6 +3,8 @@ name: pro-grilling
 argument-hint: "[待讨论事项]"
 description: 手动逐层厘清复杂决策，在共同理解前保持只读。
 disable-model-invocation: true
+metadata:
+  version: "1.0.0"
 ---
 
 # Pro Grilling

@@ -2,6 +2,8 @@
 name: gemin-mirror
 description: Gemini/兼容镜像站的多账号会话探针与安全删除。
 disable-model-invocation: true
+metadata:
+  version: "1.0.3"
 ---
 
 # Gemini mirror session management

@@ -1,6 +1,8 @@
 ---
 name: bash-completion
 description: 配置、安装或排查 Bash 补全体验时使用：普通 Tab 候选、fzf 模糊选择与快捷键、ble.sh 实时建议/高亮、zoxide 跳转，以及组件的启动顺序和冲突。适用于“输入命令没提示”“Tab 不补全”“Ctrl-R 失效”；不用于普通 shell 脚本编写、单纯执行命令或默认迁移到 zsh/fish。
+metadata:
+  version: "1.0.0"
 ---
 
 # Bash 补全：先分能力，再验行为

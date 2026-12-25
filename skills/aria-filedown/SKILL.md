@@ -3,6 +3,8 @@ name: aria-filedown
 description: 手动使用 aria2 执行稳定下载。仅当用户明确调用，或普通下载已出现网络错误且用户同意切换时使用；支持大文件、SDK、模型、压缩包、安装器和断点续传。
 argument-hint: "<url> [output-dir]"
 disable-model-invocation: true
+metadata:
+  version: "1.3.0"
 ---
 
 # aria-filedown

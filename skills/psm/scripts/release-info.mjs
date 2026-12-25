@@ -4,7 +4,7 @@ import { VERSION } from './version.mjs';
  * PSM 发行信息（源码维护版，手工维护）。
  *
  * runtimeVersion：当前官方运行时版本号；改动发行内容即应提升版本。
- *   跟随产品版本（scripts/version.mjs），不单独手写。
+ *   跟随产品版本（SKILL.md 的 metadata.version，经 version.mjs 读取），不单独手写。
  * knownRuntimeHashes：已发布的官方运行时产物哈希。用于识别「官方旧版」，
  *   使 runtime update 只升级可识别的旧产物，绝不覆盖本地修改。
  *   本列表只记录**已发布**版本的哈希，因此改动它必须伴随版本提升。

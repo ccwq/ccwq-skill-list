@@ -34,7 +34,7 @@ psm recall --list -- "zgo的证书怎么续签"   # 候选简表
 
 Skill 是唯一源码。`npm --prefix clients/psm run build` 将 Skill 已有的单文件运行时复制到 `vendor/`，不重新编译。`prepack` 自动调用 `build`，`postpack` 清理 `vendor/`。改动 Skill 源码后，先更新 Skill 运行时，再打包。
 
-版本号来源是 `skills/psm/scripts/version.mjs`。打包时核对本目录 `package.json` 的 `version` 与其一致；用 `node clients/psm/scripts/stage.mjs --sync-version` 同步。
+版本号来源是 `skills/psm/SKILL.md` 的 `metadata.version`。打包时核对本目录 `package.json` 的 `version` 与其一致；用 `node clients/psm/scripts/stage.mjs --sync-version` 同步。
 
 npm 包不提供 Skill 提示词。需要 `/psm` 或逐问策展时，安装 [PSM Skill](https://github.com/ccwq/ccwq-skill-list#psm)。
 

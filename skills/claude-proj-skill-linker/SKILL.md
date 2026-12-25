@@ -1,6 +1,8 @@
 ---
 name: claude-proj-skill-linker
 description: 项目级 skill 接入与链接整理：把 .agents/skills 下的项目 skill 通过目录链接接入项目 .claude/skills、迁移 .claude 中的实体 skill 到 .agents、整理链接入口时使用。跨平台（Linux/macOS 符号链接、Windows junction），CLI 提供稳定的 JSON/退出码契约并在 apply 后独立验收入口。只操作指定项目，绝不写入全局 ~/.claude。用户确认前只用预览模式。
+metadata:
+  version: "1.0.1"
 ---
 
 # 项目 Skill 链接器
