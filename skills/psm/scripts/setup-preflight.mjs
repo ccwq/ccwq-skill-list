@@ -15,6 +15,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { dataRootIdentity, selectDataRoot } from './data-root.mjs';
+import { loadInjectTemplate } from './inject-template.mjs';
 import { parseCache } from './memory-cache.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -30,19 +31,13 @@ function libraryBase(projectRoot) {
 
 /**
  * 当前标准根规则：一个 `<psm>…</psm>` 标签块（5.1.0 起）。
- * 块只承担召回门槛与收尾入口，细节仍以 SKILL.md 为准；开闭标签各占一行，
- * 块内按条分行。新接入写入本块；已部署的单行句与旧名整段不在此列
+ * 内容来自模板 assets/psm-inject-tpl.md 的第一个独占行标签块（经
+ * inject-template 归一化与渲染[[var]]）；模板缺失或非法时模块加载即抛错
+ * 阻断接入。块只承担召回门槛与收尾入口，细节仍以 SKILL.md 为准；开闭标签
+ * 各占一行，块内按条分行。已部署的单行句与旧名整段不在此列
  * （见 LEGACY_RULE_SENTENCES / OLD_RULE_TEXT）。
  */
-export const RULE_BLOCK = [
-  '<psm>',
-  '先判项目历史是否足以改变答案或下一步；否则不召回，不查索引、不读页。',
-  '显式调用（`/psm <任务正文>`、`$psm <任务正文>` 或加载本 skill）先召回，用户明言查历史者径详查，余者依门槛自断；信号为项目内部术语或缩写（含「X 是什么」）、与既有约定直接相关、可能复发的具体故障，事繁、风险高、仅及项目名皆非信号。',
-  '召回必经 psm（显式调用或 `psm-cli.js recall -- <任务正文>`）；不得直接读写 `.psm/` 下除 `.psm/wiki/` 外的路径；库缺或读取失败，则明言未用项目记忆而续事。',
-  '召回命中（输出含 `[编号][类型]` 记录头）后直接作答，不再 grep/rg/find 等文本搜索；确需核验时只 read 已知路径的具体文件。',
-  '事毕，可请用户以 `/psm -g`、`-r` 盘点与打分。',
-  '</psm>',
-].join('\n');
+export const RULE_BLOCK = loadInjectTemplate();
 
 /**
  * 历史 <psm> 标准块（5.1.0 版、5.1.1 中间版）：迁移到当前标准块须展示差异、

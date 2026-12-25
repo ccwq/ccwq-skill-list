@@ -4,6 +4,16 @@
 
 原生接入（spec §0.1）：PSM 不安装、查找、加载或调用任何其他技能；接入只做「建库验证 → 补缺库内说明 → 写根规则」，不存在技能安装或验收步骤。其他技能入口（用户自行安装）即使存在也不阻塞 PSM，其字节与链接目标保持原样。
 
+## 根规则注入模板
+
+写入根 `AGENTS.md` 的 `<psm>…</psm>` 块不是硬编码常量，而是取自 [assets/psm-inject-tpl.md](../assets/psm-inject-tpl.md)：
+
+- **只注入标签块**：仅提取模板中第一个独占成行的 `<psm>` 到 `</psm>`（`^<psm>$` … `^</psm>$`）；块外的 Markdown 说明不会写入，行内示例（反引号中的标签写法）不会被误认。
+- **编辑方式**：直接改标签块内部文字即可，开闭标签各占一行；块内文字逐字进入 `RULE_BLOCK`，改动后已接入项目重跑 `--setup` 会按旧版标签块走「展示差异、确认才替换」的迁移流程。
+- **`[[var]]` 占位**：块内占位在渲染时由变量表替换（`scripts/inject-template.mjs` 的 `loadInjectTemplate(file, vars)`）；当前没有内置变量。出现未定义变量或未闭合占位即报错并阻断接入。
+- **异常与归一化**：读取时去 BOM、CRLF→LF、去末尾空白；缺完整标签块、模板不可读、存在未定义变量时，`setup-preflight.mjs` 模块加载即抛错，接入整体阻断、零写入。
+- **运行时产物**：`runtime-dist/psm-cli.js` 不打包 `setup-preflight.mjs` / `inject-template.mjs`，改模板后无需重建运行时，也不需要同步其它常量。
+
 ## CLI 入口（高效路径）
 
 Agent 直接使用 `scripts/setup.mjs`，不要读源码或写临时脚本：
