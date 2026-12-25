@@ -67,7 +67,7 @@ npm 客户端的 `--view-memory` 等同 `preview`。其参数见[根 README](../
 - 显式维护命令（`config set`、`config reset`、`config repair`）额外要求库已存在：它们不随命令顺带建库。
 - 写前复核：真正落盘的入口在写前重新判定状态。库在检查之后被替换或损坏时拒绝写入，正文与账本保持原样。
 - `init` 是显式接入手段：缺库时建库，半初始化时补齐缺失文件，核心损坏时拒绝，不重置。
-- `init` 另有两个 setup 流程专用开关（供 `scripts/setup-runner.mjs` 内部使用，非斜杠/宿主参数）：`--dry-run` 零写入输出拟创建文件的内容与 SHA-256 摘要（setup 凭据的预期摘要来源）；`--no-gitignore` 只建必要库文件、不增删项目根 `.gitignore`（spec §3.4）。
+- `init` 另有两个 setup 流程专用开关（供 `scripts/setup-runner.mjs` 内部使用，非斜杠/宿主参数）：`--dry-run` 零写入输出拟创建文件的内容与 SHA-256 摘要（含 5.1.2 起的 `.gitignore`；setup 凭据的预期摘要来源）；`--no-gitignore` 只建必要库文件（含库内 `.psm/.gitignore`）、不增删项目根 `.gitignore`（spec §3.4）。
 - `diagnose` 的 JSON 增加 `library_state` 与 `library_reasons`；`write_safe` 仅在库状态为 `valid` 且无其它错误时为 `true`。
 
 宿主（`MemorySession`）在每次任务开始时先跑一次 `library-status`：缺库时发一条 `library` audit 事件并关掉自动读、自动存、自动评分（任务继续），半初始化与核心损坏时同样停用并置 `failClosed`。payload 上的 `library` 字段携带本次探测到的状态。宿主接入细节见 [reference-host.md](reference-host.md)。
@@ -127,7 +127,7 @@ npm 客户端的 `--view-memory` 等同 `preview`。其参数见[根 README](../
 
 新分类推荐标签；旧 `group` 保持解析、序列化与哈希兼容，不自动迁移。`groups apply` 计划须含非空 `group_dimension`、完整 `groups`、完整 `assignments`（每个现存记录为 group ID 或 null），且不可删除已有稳定 group ID。
 
-`migrate-slot` 默认只读预览（源、目标、逐文件 SHA-256、阻断项）；`--apply` 先复制、逐文件核对一致后才删除旧目录，任一步失败都回滚且旧目录原封不动。`migrate-schema` 在 v1 输出“无可迁移前版”，未知/未来版本拒绝。
+`migrate-slot` 默认只读预览（源、目标、逐文件 SHA-256、阻断项）；`--apply` 先复制、逐文件核对一致后才删除旧目录，任一步失败都回滚且旧目录原封不动。5.1.2 起源库没有 `.psm/.gitignore` 时迁移会生成标准内容（预览中该条目标记 `generated`，应用结果记 `generated_files`）；源已有则原样搬迁。`migrate-schema` 在 v1 输出“无可迁移前版”，未知/未来版本拒绝。
 
 `viewer` 命令族已弃用。`viewer status` 保持只读兼容，输出既有 `{exists, official, up_to_date}` 字段并附 `deprecated` 与 `diagnostics`；官方识别只依据已知旧查看器产物哈希，无法识别时如实报告。`viewer install` 与 `viewer update` 退出 1，明确说明未执行旧查看器部署或更新，并指向统一 `preview` 与可选的 `runtime install`。旧产物 `view-memoery.js` 原字节保留、仍可自行运行，不会自动获得新功能。
 

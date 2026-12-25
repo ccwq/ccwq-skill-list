@@ -3724,11 +3724,24 @@ min_freshness: ${config.min_freshness}
   // 普通路径既不建库也不修库：判定只读取已存在的文件，不创建目录、不写文件。
   // 状态供读路径降级（说明「未使用项目记忆」或只读诊断）与写路径门禁使用。
   const LIBRARY_CORE_FILES = ['config.yaml', 'memory.md', 'evidence.jsonl'];
+  // 库内 .gitignore（5.1.2）：忽略备份、锁与退役暂存区。setup 通道不碰项目根
+  // .gitignore，故由库内文件自包含地守住运行时产物；已有文件原样保留。
+  const LIBRARY_GITIGNORE_FILE = '.gitignore';
+  const LIBRARY_GITIGNORE = [
+    '# PSM 运行时产物：备份、锁与退役暂存区，不入版本库',
+    'backups/',
+    'cache.jsonl',
+    'cache.lock',
+    'memory.lock',
+    'evidence.lock',
+    '',
+  ].join('\n');
   // 记忆库目录里允许出现的已知产物；其余条目视为「来源不明」。
   const LIBRARY_KNOWN_ENTRIES = new Set([
     'config.yaml', 'memory.md', 'evidence.jsonl', 'tags.json',
     'cache.jsonl', 'cache.lock', 'memory.lock', 'evidence.lock',
     'backups', 'psm-cli.js', 'view-memoery.js',
+    LIBRARY_GITIGNORE_FILE,
     // 库内说明文件（spec §3.5，工单 14）：README 是可选文档，不是核心文件；
     // 它的存在不得把有效库判为来源不明，也不得被当成核心库。
     'README.md',
@@ -3949,6 +3962,15 @@ min_freshness: ${config.min_freshness}
     // 显式初始化只在缺库（接入）或半初始化（补齐缺失文件）时补文件；
     // 核心损坏时拒绝，不补缺、不重置。
     requireRepairableLibrary('init');
+    // 库内 .gitignore：缺失时创建；已存在普通文件原样保留；非普通文件（含链接）
+    // 拒绝写入，避免沿链接写到项目外。dry-run 与真实 init 共用同一判定。
+    const libIgnoreFile = path.join(p.base, LIBRARY_GITIGNORE_FILE);
+    let libIgnoreStat = null;
+    try { libIgnoreStat = fs.lstatSync(libIgnoreFile); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+    if (libIgnoreStat && (!libIgnoreStat.isFile() || libIgnoreStat.isSymbolicLink())) {
+      throw Error(`库内 ${LIBRARY_GITIGNORE_FILE} 已存在但不是普通文件，拒绝写入`);
+    }
     // setup 恢复通道（--dry-run）：输出本次 init 拟创建文件的确定性内容摘要，
     // 零写入；摘要与真正落盘走同一份初始化器字面量，供接入凭据核对用。
     if (has('--dry-run')) {
@@ -3956,6 +3978,7 @@ min_freshness: ${config.min_freshness}
         { path: 'config.yaml', content: configText(CONFIG_DEFAULT) },
         { path: 'memory.md', content: '<!-- <psm-store version="1" next_id="0001" group_dimension="" /> -->\n' },
         { path: 'evidence.jsonl', content: '' },
+        { path: LIBRARY_GITIGNORE_FILE, content: LIBRARY_GITIGNORE },
       ];
       return json({
         command: 'init-plan',
@@ -3967,8 +3990,9 @@ min_freshness: ${config.min_freshness}
       });
     }
     fs.mkdirSync(p.base, { recursive: true }); if (!fs.existsSync(p.config)) fs.writeFileSync(p.config, configText(CONFIG_DEFAULT)); if (!fs.existsSync(p.memory)) fs.writeFileSync(p.memory, '<!-- <psm-store version="1" next_id="0001" group_dimension="" /> -->\n'); initializeLedger(p.root, baseOpt());
-    // setup 通道（--no-gitignore）：只建必要库文件，不增删 .gitignore（spec §3.4
-    // 禁止接入流程改写旧暂存忽略项）；legacy 裸 init 保持写 cache 屏蔽块。
+    if (!libIgnoreStat) fs.writeFileSync(libIgnoreFile, LIBRARY_GITIGNORE);
+    // setup 通道（--no-gitignore）：只建必要库文件，不增删项目根 .gitignore（spec §3.4
+    // 禁止接入流程改写旧暂存忽略项）；库内 .gitignore 照常创建。legacy 裸 init 保持写 cache 屏蔽块。
     if (!has('--no-gitignore')) ensureCacheIgnored(p.root);
     console.log('PSM_INITIALIZED');
   }
@@ -4820,6 +4844,12 @@ min_freshness: ${config.min_freshness}
       const bytes = fs.readFileSync(path.join(source, rel));
       return { path: rel, bytes: bytes.length, sha256: shaBytes(bytes) };
     });
+    // 源库没有库内 .gitignore 时，迁移会生成标准内容（源已有则原样搬迁）。
+    const hasLibraryIgnore = inventory.files.includes(LIBRARY_GITIGNORE_FILE);
+    if (sourceKind === 'dir' && !hasLibraryIgnore) {
+      const bytes = Buffer.from(LIBRARY_GITIGNORE, 'utf8');
+      files.push({ path: LIBRARY_GITIGNORE_FILE, bytes: bytes.length, sha256: shaBytes(bytes), generated: true });
+    }
     const totalBytes = files.reduce((sum, f) => sum + f.bytes, 0);
 
     if (!apply) {
@@ -4845,6 +4875,16 @@ min_freshness: ${config.min_freshness}
       });
       fs.renameSync(staging, target);
       renamed = true;
+      if (!hasLibraryIgnore) {
+        // 生成库内 .gitignore。源里若把同名项做成链接/非常规文件，cpSync 可能把链接
+        // 复制过来：先删链接本体（不跟随）再建普通文件，避免沿链接写到项目外。
+        const ignoreTarget = path.join(target, LIBRARY_GITIGNORE_FILE);
+        const existing = fs.lstatSync(ignoreTarget, { throwIfNoEntry: false });
+        if (existing) {
+          if (existing.isSymbolicLink() || !existing.isFile()) fs.rmSync(ignoreTarget, { force: true });
+        }
+        if (!fs.existsSync(ignoreTarget)) fs.writeFileSync(ignoreTarget, LIBRARY_GITIGNORE, { flag: 'wx' });
+      }
       // rename 之后逐文件核对：目标必须与源逐字节一致，否则整体回滚。
       const mismatched = [];
       for (const f of files) {
@@ -4867,6 +4907,7 @@ min_freshness: ${config.min_freshness}
       command: 'migrate-slot', mode: 'apply',
       source, target,
       migrated_files: files.length, total_bytes: totalBytes,
+      generated_files: hasLibraryIgnore ? [] : [LIBRARY_GITIGNORE_FILE],
       skipped: inventory.skipped,
       note: '旧目录已删除。若库内存在 setup-resume.json（接入中断凭据），其目录身份已失效，需重新预览。',
     });
@@ -5286,7 +5327,7 @@ const core = coreFactory({});
 
 // 发行信息随产物内联：消费项目不需要额外的清单文件。
 const release = {
-  runtimeVersion: "5.1.0",
+  runtimeVersion: "5.1.2",
   knownRuntimeHashes: ["402db2f5f3cb5dd05188842991108c432ba80d01ba328972f91280497661ce36"],
   knownViewerHashes: ["0ecad1b05ee551947cb909bd37c2483857c639e0c464be298992755c3047816c","92926da30ab989988db85f33ec1d3a985989303fff664fe0097e8afe17b14ac4","6bbf63e788262f8815caa0665afb8ba089edf50986dccd49c58983e4fd228353","e73c089a2fe16d938ae977ab305b41a0d9713a00fbe6ba0c79fe3c3af3fe5485","bf9cfb7b9599cee24ed506ae47f69d955e6d7e3e45425db4dac3eb20ab2938b7","40589187a693e4d2a4328bc563887ebf51df6797e6ff09c1041fbd8f57cacadc","f11f86a6c3a7af76747adb53f75fb4dd84a1acc96dce01f51e6008f4a1f5bc37","79f9a7ab5fe8b7b56258b04a01542a3a91dcaa53ac3e14b6fdf985b6cb065ab8","16d6d8f05783d156fdbca5a38033bd3756aa61c581a1d96788de5a8cbeff08c2","4303683b6d96a35b8c4b76958a3eebf30d76166be63619c97c06f0824e7a0e16","7ad7d0dcdbfc01b7a82b24f7508a7ebb5ebb07ed9052eaae41c06061db9712f7","f95284a950a7cec1b35f1e847bf94ec88fff509f27805c41eda55ff6a59704c3","37394fac5db93becbb3b2b221dcfd260e794c971f372a2b31f4281e8a512207b","6152aa7efe83efe12cff86168e19652d144964767aa2305f3f44faf1b9fcff35","f785748a59931a0edf1b3b80050e0267c28ea92aab08432f83e08aa9ab218d27","92c487d98b8618395c489a3ed26a2236d59f7cea3893251efbb22601ceaa54ba","67ee78bf9f79f7c7fcf22051822e53201bac603d20ad360ae5d2334c43f7434f","9798a7b7c324fa2dde7b03d283075eae51590f9f3627e8b42652d8602b54947c","4baca30ab4532dc9da74480b1d6316055524a5a385af51904330d4e378a87902","88137cb4b053f329d3234b47c9f4ccc12717fd089995d06bdc292f37d9c4ef8f","9c6bec1f3d67bd7a699f77e92cab76e4fbdad648c9dca62b7d3eb91c381c92f9","286679e52510622dbf5e9a363f32b233145a3b0b3016de4cc5d75a255c9e6b4e","d193207e49ef04e700ebaa368f10d0cd2d076867c5a0b052c132e436730f05cc","436cc1c497ff8ec90c8139a0355d884fa27d53952a45885e16571d3048bd49d4","e9379af28d5aabb9061b263e6ff760fd109c1334a6305605202535d05757c267","2f293ef7748e3d0eecc743622181345f8a264c5ebc3792bda4db929d33ef1e87","c4f9467beb7dae37dff55a7f8eb70e2acb94019e6f8c2a1a6782b46caf8ff10e","4fcfc56f9ef032f12c59b6c198ac5add31de69372c77cdb1d2f20cd80c5a7658","cdc43635bbaa01149747f145a0debdf6f0d6e58c3031d07ce6efa8d868a1b7df","0201445aa16e4267179695d28e41467c99eeeb7b5e4ace4740c8c2f9848dcadf","9e2cf0e401e3cfd0c5b9ca445bb3af01d2db6465c7b1ce15380b97c9479a9780","c22d59bb6d3d6e9f5567368f2e0ae295b0ac94c80d477bec0daa90ba19e16537","11387c49bc22408c363ee8286957d9163d8947713fc8bdb6ca269ca06301ba5a"],
 };

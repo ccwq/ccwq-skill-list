@@ -77,7 +77,7 @@ test('runtime install deploys exactly one file and is idempotent', () => {
   assert.ok(fs.existsSync(target(root)));
   const base = path.join(root, '.psm');
   const files = fs.readdirSync(base).filter((name) => name !== 'backups');
-  assert.deepEqual(files.sort(), ['config.yaml', 'evidence.jsonl', 'memory.md', 'psm-cli.js']);
+  assert.deepEqual(files.sort(), ['.gitignore', 'config.yaml', 'evidence.jsonl', 'memory.md', 'psm-cli.js']);
   assert.match(run(root, 'runtime', 'install'), /PSM_RUNTIME_CURRENT/);
 });
 

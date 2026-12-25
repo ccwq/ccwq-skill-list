@@ -37,11 +37,54 @@ function libraryBase(projectRoot) {
 export const RULE_BLOCK = [
   '<psm>',
   '先判项目历史是否足以改变答案或下一步；否则不召回，不查索引、不读页。',
-  '显式 `/psm <任务正文>` 先召回，用户明言查历史者径详查，余者依门槛自断；信号唯项目内部术语、与既有约定直接相关、可能复发的具体故障，事繁、风险高、仅及项目名皆非信号。',
-  '召回必经 psm（`/psm <任务正文>` 或其 recall），不得以 rg/grep 搜项目或直读 `.psm/memory.md` 代之；库缺或读取失败，则明言未用项目记忆而续事。',
+  '显式调用（`/psm <任务正文>`、`$psm <任务正文>` 或加载本 skill）先召回，用户明言查历史者径详查，余者依门槛自断；信号为项目内部术语或缩写（含「X 是什么」）、与既有约定直接相关、可能复发的具体故障，事繁、风险高、仅及项目名皆非信号。',
+  '召回必经 psm（显式调用或 `psm-cli.js recall -- <任务正文>`）；不得直接读写 `.psm/` 下除 `.psm/wiki/` 外的路径；库缺或读取失败，则明言未用项目记忆而续事。',
+  '召回命中（输出含 `[编号][类型]` 记录头）后直接作答，不再 grep/rg/find 等文本搜索；确需核验时只 read 已知路径的具体文件。',
   '事毕，可请用户以 `/psm -g`、`-r` 盘点与打分。',
   '</psm>',
 ].join('\n');
+
+/**
+ * 历史 <psm> 标准块（5.1.0 版、5.1.1 中间版）：迁移到当前标准块须展示差异、
+ * 获批才替换（与旧单行句同一迁移机制）。
+ */
+export const LEGACY_RULE_BLOCKS = [
+  [
+    '<psm>',
+    '先判项目历史是否足以改变答案或下一步；否则不召回，不查索引、不读页。',
+    '显式 `/psm <任务正文>` 先召回，用户明言查历史者径详查，余者依门槛自断；信号唯项目内部术语、与既有约定直接相关、可能复发的具体故障，事繁、风险高、仅及项目名皆非信号。',
+    '召回必经 psm（`/psm <任务正文>` 或其 recall），不得以 rg/grep 搜或直读 `.psm/memory.md` 代之；库缺或读取失败，则明言未用项目记忆而续事。',
+    '事毕，可请用户以 `/psm -g`、`-r` 盘点与打分。',
+    '</psm>',
+  ].join('\n'),
+  // 更早的 4 行变体（无「先判…」行），曾在已接入项目中出现。
+  [
+    '<psm>',
+    '显式 `/psm <任务正文>` 先召回，用户明言查历史者径详查，余者依门槛自断；信号唯项目内部术语、与既有约定直接相关、可能复发的具体故障，事繁、风险高、仅及项目名皆非信号。',
+    '召回必经 psm（`/psm <任务正文>` 或其 recall），不得以 rg/grep 搜或直读 `.psm/memory.md` 代之；库缺或读取失败，则明言未用项目记忆而续事。',
+    '事毕，可请用户以 `/psm -g`、`-r` 盘点与打分。',
+    '</psm>',
+  ].join('\n'),
+  // 5.1.1 中间版一（含「术语或缩写含义」与 memory_search 限制，但未拆分命中后规则）。
+  [
+    '<psm>',
+    '先判项目历史是否足以改变答案或下一步；否则不召回，不查索引、不读页。',
+    '显式调用（`/psm <任务正文>`、`$psm <任务正文>` 或加载本 skill）先召回，用户明言查历史者径详查，余者依门槛自断；信号为项目内部术语或缩写（含「X 是什么」）、与既有约定直接相关、可能复发的具体故障，事繁、风险高、仅及项目名皆非信号。',
+    '召回必经 psm（显式调用或 `psm-cli.js recall -- <任务正文>`），不得以 rg/grep 搜项目、直读 `.psm/memory.md` 或用 memory_search 等其它记忆工具代之；库缺或读取失败，则明言未用项目记忆而续事。',
+    '事毕，可请用户以 `/psm -g`、`-r` 盘点与打分。',
+    '</psm>',
+  ].join('\n'),
+  // 5.1.1 中间版二（含「术语或缩写含义」「.psm/wiki 例外」「命中后规则」，仍保留 memory_search 限制）。
+  [
+    '<psm>',
+    '先判项目历史是否足以改变答案或下一步；否则不召回，不查索引、不读页。',
+    '显式调用（`/psm <任务正文>`、`$psm <任务正文>` 或加载本 skill）先召回，用户明言查历史者径详查，余者依门槛自断；信号为项目内部术语或缩写（含「X 是什么」）、与既有约定直接相关、可能复发的具体故障，事繁、风险高、仅及项目名皆非信号。',
+    '召回必经 psm（显式调用或 `psm-cli.js recall -- <任务正文>`）；不得直接读写 `.psm/` 下除 `.psm/wiki/` 外的路径，也不得用 memory_search 等其它记忆工具代替召回；库缺或读取失败，则明言未用项目记忆而续事。',
+    '召回命中（输出含 `[编号][类型]` 记录头）后直接作答，不再 grep/rg/find 等文本搜索；确需核验时只 read 已知路径的具体文件。',
+    '事毕，可请用户以 `/psm -g`、`-r` 盘点与打分。',
+    '</psm>',
+  ].join('\n'),
+];
 
 /**
  * 5.0.x 的单行标准提示句：门槛改写后的旧形态，5.1.0 起归入 legacy，
@@ -81,8 +124,8 @@ export const RESUME_CREDENTIAL_FILE = 'setup-resume.json';
 /** 凭据 targets 里非库文件的目标（根规则）。 */
 const RESUME_NON_LIBRARY_TARGETS = ['root-rule'];
 
-/** 凭据 targets 里拟由 init 创建的核心库文件。 */
-const RESUME_LIBRARY_TARGETS = ['config.yaml', 'memory.md', 'evidence.jsonl'];
+/** 凭据 targets 里拟由 init 创建的库内文件（含 5.1.2 起新增的库内 .gitignore）。 */
+const RESUME_LIBRARY_TARGETS = ['config.yaml', 'memory.md', 'evidence.jsonl', '.gitignore'];
 
 /**
  * 物理包含性复核：目标路径的物理位置必须落在项目根内。
@@ -113,6 +156,7 @@ function checkContainment(projectRoot) {
   const targets = [
     base,
     path.join(base, RESUME_CREDENTIAL_FILE),
+    path.join(base, '.gitignore'),
     path.join(projectRoot, 'AGENTS.md'),
   ];
   return targets.map((t) => containmentViolation(projectRoot, t)).filter((e) => e !== null);
@@ -194,6 +238,16 @@ function inspectRootRule(projectRoot) {
   // 标准标签块逐字在场：重跑不重复追加（等价跳过）。
   if (hasRuleBlock(text)) {
     return { path: file, state: 'has-rule', action: 'skip', equivalent: true, conflict: false };
+  }
+  const normalizedText = text.replace(/\r\n/g, '\n');
+  // 旧版 <psm> 标准块：展示差异，获批后替换为当前标准块。
+  const legacyBlock = LEGACY_RULE_BLOCKS.find((block) => normalizedText.includes(block));
+  if (legacyBlock) {
+    return {
+      path: file, state: 'legacy-rule', action: 'replace', equivalent: false, conflict: true,
+      diffPreview: { old: legacyBlock, new: RULE_BLOCK },
+      diffHint: '根规则仍是旧版 <psm> 标签块；确认后替换为当前标准标签块',
+    };
   }
   const lines = text.split(/\r?\n/);
   // 旧版单句提示（5.0.x 单行标准句与更早的「无条件先查」规则）：与标准块不等价，
@@ -297,9 +351,11 @@ export function planSetup({ projectRoot, lockFiles = [], runCli = defaultRunCli 
   const rootRuleContained = contained || !containment.some((e) => e.includes('AGENTS.md'));
   const rootRuleState = rootRuleContained ? rootRule.state : 'conflict';
   const rootRuleAction = rootRuleContained ? rootRule.action : 'confirm';
+  const libraryIgnore = planLibraryIgnore(projectRoot);
 
   const blocked = containment.length > 0
     || libraryAction === 'diagnose-only'
+    || libraryIgnore.action === 'refuse'
     // 旧名替换（工单10）与冲突规则同为「确认前零写入」的确认类动作。
     || rootRuleAction === 'confirm'
     || rootRuleAction === 'replace';
@@ -307,7 +363,7 @@ export function planSetup({ projectRoot, lockFiles = [], runCli = defaultRunCli 
   return {
     version: 2,
     projectRoot,
-    order: ['init', 'readme', 'root-rule'],
+    order: ['init', 'library-ignore', 'readme', 'root-rule'],
     install: null,
     // 旧候选报告（工单10）：接入提示未审数量和位置；不以清空为接入条件，
     // 不自动召回、批准、删除或改写旧候选文件，不迁移数据目录。
@@ -321,11 +377,31 @@ export function planSetup({ projectRoot, lockFiles = [], runCli = defaultRunCli 
     },
     rootRule: { ...rootRule, state: rootRuleState, action: rootRuleAction },
     resume: { ...resume, check: resumeCheck },
+    // 库内 .gitignore 计划（5.1.2）：缺失才创建；已有普通文件原样保留。
+    libraryIgnore,
     // 库内说明文件计划（spec §3.5/§3.6）：确认后才新建，已有文件不覆盖。
     readme: planReadme(projectRoot),
     containment,
     blocked,
   };
+}
+
+/**
+ * 库内 .gitignore 计划（5.1.2）：
+ * - 缺失 → 计划创建（存量库补写、新库由 init 一并生成）。
+ * - 已存在普通文件 → 计划跳过，原字节保留，不追加、不覆盖。
+ * - 非常规文件（链接等）→ 计划 'refuse'，不得覆盖并阻断接入。
+ * 只读判定，不写任何文件。
+ */
+function planLibraryIgnore(projectRoot) {
+  const file = path.join(libraryBase(projectRoot), '.gitignore');
+  try {
+    if (!fs.lstatSync(file).isFile()) return { path: file, action: 'refuse', reason: '已存在但不是普通文件，不覆盖' };
+  } catch (error) {
+    if (error.code === 'ENOENT') return { path: file, action: 'create' };
+    return { path: file, action: 'refuse', reason: `状态不可读：${error.message}` };
+  }
+  return { path: file, action: 'skip' };
 }
 
 /**

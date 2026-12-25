@@ -58,7 +58,7 @@ test('single file runs every command without the skill directory', () => {
   const files = fs.readdirSync(base)
     .filter((name) => fs.statSync(path.join(base, name)).isFile())
     .sort();
-  assert.deepEqual(files, ['config.yaml', 'evidence.jsonl', 'memory.md']);
+  assert.deepEqual(files, ['.gitignore', 'config.yaml', 'evidence.jsonl', 'memory.md']);
   assert.equal(fs.existsSync(path.join(dir, 'node_modules')), false);
   assert.equal(fs.existsSync(path.join(base, 'view-memoery.js')), false);
 });

@@ -80,7 +80,8 @@ test('预览：只读输出计划，源与目标都零写入', () => {
     assert.equal(plan.target, newBase(root));
     assert.equal(plan.ready, true);
     assert.deepEqual(plan.blockers, []);
-    assert.deepEqual(plan.files.map((f) => f.path).sort(), ['config.yaml', 'evidence.jsonl', 'memory.md', path.join('backups', 'memory-old.md')].sort());
+    assert.deepEqual(plan.files.map((f) => f.path).sort(), ['.gitignore', 'config.yaml', 'evidence.jsonl', 'memory.md', path.join('backups', 'memory-old.md')].sort());
+    assert.equal(plan.files.find((f) => f.path === '.gitignore').generated, true, '源无 .gitignore 时标记为迁移生成');
     for (const f of plan.files) assert.match(f.sha256, /^[0-9a-f]{64}$/);
     assert.deepEqual(snapshotTree(root), before, '预览必须零写入');
     assert.equal(fs.existsSync(newBase(root)), false);
@@ -101,16 +102,46 @@ test('应用：逐字节搬迁，旧目录删除，锁文件不迁移', () => {
 
     // Then 报告搬迁完成；.psm 内容与旧库逐字节一致；旧目录已删除
     assert.equal(result.mode, 'apply');
-    assert.equal(result.migrated_files, 4);
+    assert.equal(result.migrated_files, 5);
+    assert.deepEqual(result.generated_files, ['.gitignore']);
     const migrated = snapshotTree(newBase(root));
     for (const [key, value] of Object.entries(sourceSnapshot)) {
       if (key === 'memory.lock') continue;
       assert.deepEqual(migrated[key], value, `${key} 须逐字节一致`);
     }
+    const generated = migrated['.gitignore'].toString('utf8');
+    assert.match(generated, /^backups\/$/m, '迁移生成的 .gitignore 须忽略 backups/');
     assert.equal(fs.existsSync(legacyBase(root)), false, '校验通过后旧目录才被删除');
     // 锁文件是进程瞬态状态，不迁移
     assert.equal(fs.existsSync(path.join(newBase(root), 'memory.lock')), false);
     assert.ok(result.skipped.some((s) => s.path === 'memory.lock'), '锁文件须在 skipped 里报告');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+/**
+ * Given：旧库里已有用户自己的 .gitignore
+ * When：预览并执行 migrate-slot --apply
+ * Then：预览不标记 generated；迁移后 .psm/.gitignore 与源逐字节一致（不覆盖为默认内容）
+ * 背景：源已有库内忽略文件时迁移必须原样保留
+ */
+test('源已有 .gitignore 时迁移原样保留，不生成默认内容', () => {
+  // Given 旧库内已有自定义 .gitignore
+  const root = temp();
+  try {
+    plantLegacy(root);
+    const custom = 'backups/\n# 旧库自定义\n*.bak\n';
+    fs.writeFileSync(path.join(legacyBase(root), '.gitignore'), custom);
+
+    // When 预览并执行迁移
+    const plan = JSON.parse(run(root, 'migrate-slot'));
+    assert.equal(plan.files.find((f) => f.path === '.gitignore').generated, undefined, '源已有 .gitignore 不得标记 generated');
+    const result = JSON.parse(run(root, 'migrate-slot', '--apply'));
+
+    // Then .psm/.gitignore 与源逐字节一致，generated_files 为空
+    assert.deepEqual(result.generated_files, []);
+    assert.equal(fs.readFileSync(path.join(newBase(root), '.gitignore'), 'utf8'), custom);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

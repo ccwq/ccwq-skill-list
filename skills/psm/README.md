@@ -39,7 +39,7 @@ npx -y skills add https://github.com/ccwq/ccwq-skill-list --agent claude-code --
 
 本 Skill、npm 包和运行时产物共用一个版本号，来源是 `skills/psm/scripts/version.mjs`。升级只改这一处。npm 包打包时核对 `clients/psm/package.json` 的 `version` 与它一致，不一致则中止打包；用 `node clients/psm/scripts/stage.mjs --sync-version` 同步。
 
-2026-12-17 起，本 Skill 的名称、安装入口与调用名统一为 `psm`：技能目录是 `skills/psm/`，插件市场条目名是 `psm`，Codex 用 `$psm`、Claude Code 用 `/psm` 调用。
+2026-12-17 起，本 Skill 的名称、安装入口与调用名统一为 `psm`：技能目录是 `skills/psm/`，插件市场条目名是 `psm`，Codex 用 `$psm`、Claude Code 用 `/psm`、Pi 用 `/skill:psm`（已装 mention-skill 时也可用 `$psm`）调用。
 
 **4.0.0 是破坏性变更**：数据目录名由 `.project-self-memory/` 收敛为唯一的 `.psm/`。既有库需要一次性迁移——先 `migrate-slot` 只读预览计划，确认后 `migrate-slot --apply` 搬迁；校验通过后旧目录才会被删除。升级只需重新安装一次本 Skill，旧目录 `skills/project-self-memory/` 不再是安装入口。
 
@@ -50,6 +50,10 @@ npx -y skills add https://github.com/ccwq/ccwq-skill-list --agent claude-code --
 **5.0.3 裸 `recall` 默认交付文本**：裸命令改为输出正文纯文本（逐字复用 `memoryContext`，不做筛选）。完整结构化数据改用显式 `--json`；`--lean` 保留为同义别名。
 
 **5.1.0 根规则改为 `<psm>` 标签块**：`/psm --setup` 写入项目根 `AGENTS.md` 的不再是单行提示句，而是一个 `<psm>…</psm>` 标签块（召回门槛 + 收尾可请用户以 `-g`/`-r` 盘点与打分）。已接入项目重跑 `--setup` 会展示「旧单行句 → 标签块」的替换差异，确认后才替换；块被改动过则按冲突处理，确认前零写入。数据目录、存储格式与 CLI 契约不变。
+
+**5.1.2 库内 `.psm/.gitignore`**：新增库内忽略文件，忽略 `backups/`、`cache.jsonl` 与三个锁文件（`cache.lock`、`memory.lock`、`evidence.lock`）。`init`（含 setup 的 `--no-gitignore` 通道）在缺失时创建、已有则原样保留；`--setup` 为存量有效库补写（`plan` 动作 `library-ignore:create`），不触碰项目根 `.gitignore`；`migrate-slot` 在源库没有该文件时一并生成。库内 `.gitignore` 纳入 `init --dry-run` 目标与中断恢复凭据摘要。数据目录、存储格式与 CLI 契约不变。
+
+**5.1.1 召回触发与命中后行为修正（纯 skill）**：根规则补充「项目内部术语或缩写含义（含『X 是什么』）」信号、Pi `$psm` 显式调用，并要求召回命中后直接作答、不再文本搜索；旧版 `/psm` 提示句与历史 `<psm>` 块纳入可迁移旧版，重跑 `--setup` 展示差异后替换。SKILL.md 说明显式调用可由 `/psm`、`$psm` 或宿主展开本 skill 正文触发，命中（输出含 `[编号][类型]` 记录头）后直接消费结果，不再运行 `grep`/`rg`/`find` 等文本搜索，确需核验只 `read` 已知路径单文件；不得直接读写 `.psm/` 下除 `.psm/wiki/` 外的路径。新增 `scripts/setup.mjs plan/apply` 统一接入入口（`planId` 绑定现场快照；无写入动作时 `plan` 直接报告已接入；`apply` 拒绝缺失 `contentAtPlan` 的批准计划）。不引入任何 hook 或 extension。数据目录、存储格式与 CLI 契约不变。
 
 
 ## 快速开始
@@ -87,6 +91,15 @@ node <skill-path>/runtime-dist/psm-cli.js read
 
 `library-status` 是只读的库状态查询：目录不存在或为空时报「未使用项目记忆」，库不完整或损坏时报出失败点。普通任务不自动建库——`init` 是显式接入手段。
 
+显式接入（`/psm --setup`）使用统一入口，零临时脚本：
+
+```bash
+node <skill-path>/scripts/setup.mjs plan --project-root <项目根>
+node <skill-path>/scripts/setup.mjs apply --project-root <项目根> --plan-id <planId>
+```
+
+`plan` 只读输出待写入动作与 `planId`；全部动作已是 `reuse` / `skip` 时直接报告已接入，无需 `apply`。`apply` 必须带用户确认时看到的 `planId`，现场漂移会拒绝执行。
+
 常用人工操作：
 
 ```bash
@@ -100,7 +113,7 @@ node <skill-path>/runtime-dist/psm-cli.js cache list
 
 skill 安装位置与项目记忆库位置互相独立：不需要在每个项目里再装一份 skill。运行时定位与降级规则见 [SKILL.md](SKILL.md#运行时定位)。
 
-Skill 层的显式调用：Codex 用 `$psm`，Claude Code 用 `/psm`。
+Skill 层的显式调用：Codex 用 `$psm`，Claude Code 用 `/psm`，Pi 用 `/skill:psm`（已装 mention-skill 时也可用 `$psm`）。
 
 ```text
 $psm --setup # 显式接入项目记忆库
@@ -148,7 +161,7 @@ MemorySession
 
 - `memory.md` 保存人可读的记忆正文和稳定记录 ID。
 - `evidence.jsonl` 是只追加的审计账本。它保存评分和使用结果，不保存记忆正文或自由文本证据。
-- `cache.jsonl` 是旧版暂存流程的遗留文件（已退役，该文件由 Git 忽略）。新版不再写入或清理它；旧项目遗留候选由用户点名后经 `cache list`/`cache show` 只读复核，确认走新版收尾流程。
+- `cache.jsonl` 是旧版暂存流程的遗留文件（已退役，由 `.psm/.gitignore` 忽略）。新版不再写入或清理它；旧项目遗留候选由用户点名后经 `cache list`/`cache show` 只读复核，确认走新版收尾流程。
 - `recall` 是普通任务的只读召回入口，按相关性和预算选择短记忆及按需 Wiki 线索。
 - 可选 `tags.json` 提供项目自己的分类标准；读取时从正文派生多标签，不修改正文、记录版本或评分证据。
 

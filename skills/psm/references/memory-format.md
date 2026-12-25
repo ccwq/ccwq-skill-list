@@ -6,7 +6,7 @@
 <!-- <psm-store version="1" next_id="0001" group_dimension="" /> -->
 ```
 
-同目录下的其他活动文件：`<project-root>/.psm/evidence.jsonl`（只追加评分账本）、`<project-root>/.psm/cache.jsonl`（自动流程的跨会话候选暂存区）、`<project-root>/.psm/tags.json`（可选分类标准）、`<project-root>/.psm/backups/`（写库前备份）。cache 由 `init` 写入项目根 `.gitignore` 忽略。
+同目录下的其他活动文件：`<project-root>/.psm/evidence.jsonl`（只追加评分账本）、`<project-root>/.psm/cache.jsonl`（自动流程的跨会话候选暂存区）、`<project-root>/.psm/tags.json`（可选分类标准）、`<project-root>/.psm/backups/`（写库前备份）、`<project-root>/.psm/.gitignore`（5.1.2 起忽略备份、锁与缓存；已有文件不覆盖）。裸 `init` 仍会在项目根 `.gitignore` 写入缓存屏蔽块；setup 通道不碰项目根 `.gitignore`。
 
 记录为单行 XML-like 元数据后接正文。只允许 `psm-store`、`psm-group`、`psm` 自闭合元素、双引号和必要实体转义；拒绝未知/重复属性、嵌套、DOCTYPE、CDATA、命名空间。
 

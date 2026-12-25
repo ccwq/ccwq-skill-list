@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
-import { planSetup, RULE_BLOCK, RULE_SENTENCE, LEGACY_RULE_SENTENCES } from '../scripts/setup-preflight.mjs';
+import { planSetup, RULE_BLOCK, RULE_SENTENCE, LEGACY_RULE_SENTENCES, LEGACY_RULE_BLOCKS } from '../scripts/setup-preflight.mjs';
 import { runSetup, planSetupWithSnapshot } from '../scripts/setup-runner.mjs';
 
 // 测试隔离根：os.tmpdir() 已由运行环境 TEMP/TMP/TMPDIR 指向本工单登记的
@@ -78,7 +78,7 @@ test('缺库项目的只读预检返回计划且零写入', () => {
   assert.ok(!plan.order.includes('install'), '接入顺序不含安装步骤');
   assert.equal(plan.rootRule.action, 'create', '根 AGENTS.md 不存在时计划创建');
   assert.equal(plan.resume.credential, null, '预检阶段不落任何凭据');
-  assert.deepEqual(plan.order, ['init', 'readme', 'root-rule'], '原生接入顺序：建库验证 → 库内说明 → 写根规则');
+  assert.deepEqual(plan.order, ['init', 'library-ignore', 'readme', 'root-rule'], '原生接入顺序：建库验证 → 库内忽略 → 库内说明 → 写根规则');
 });
 
 /**
@@ -228,6 +228,38 @@ test('旧版提示句迁移获批后替换为标准标签块', () => {
 });
 
 /**
+ * Given：根 AGENTS.md 已装 5.1.0 的 `<psm>` 标准块（旧版块，含过时门槛文案）
+ * When：运行只读预检，再以批准的差异执行 runSetup
+ * Then：预检报 legacy-rule/replace 并附旧块→当前块差异；获批后整块替换为当前标准块，
+ *       块外内容逐字节保留且标准块恰好出现一次
+ * 背景：5.1.1 更新了根规则文案（术语含义信号、Pi `$psm`、命中后直接作答等），
+ *       既有接入项目需要可确认的迁移路径，不能当作等价跳过或静默改写
+ */
+test('5.1.0 旧版 <psm> 标准块按迁移差异处理并获批替换', () => {
+  for (const [index, legacyBlock] of LEGACY_RULE_BLOCKS.entries()) {
+    const projectRoot = freshProject(`rule-legacy-block-${index}`);
+    fs.writeFileSync(path.join(projectRoot, 'AGENTS.md'), `# 规则\n${legacyBlock}\n`);
+    const before = fs.readFileSync(path.join(projectRoot, 'AGENTS.md'), 'utf8');
+
+    const plan = planSetupWithSnapshot({ projectRoot });
+    assert.equal(plan.rootRule.state, 'legacy-rule');
+    assert.equal(plan.rootRule.action, 'replace');
+    assert.equal(plan.rootRule.diffPreview.old, legacyBlock);
+    assert.equal(plan.rootRule.diffPreview.new, RULE_BLOCK);
+    assert.equal(plan.blocked, true, '替换未获批前整体阻断');
+    assert.equal(fs.readFileSync(path.join(projectRoot, 'AGENTS.md'), 'utf8'), before, '预检零写入');
+
+    const outcome = runSetup({ projectRoot, confirmed: true, approvedPlan: plan });
+    assert.equal(outcome.ok, true, outcome.errors.join('；'));
+    const ruleText = fs.readFileSync(path.join(projectRoot, 'AGENTS.md'), 'utf8');
+    assert.ok(ruleText.includes(RULE_BLOCK), '当前标准块已写入');
+    assert.ok(!ruleText.includes(legacyBlock), '旧版块被替换掉');
+    assert.equal(ruleText.split(RULE_BLOCK).length - 1, 1, '标准块恰好出现一次');
+    assert.ok(ruleText.startsWith('# 规则'), '块外内容保留');
+  }
+});
+
+/**
  * Given：库半初始化（init 只跑了一半，缺 evidence.jsonl），无双入口
  * When：运行预检
  * Then：library.action=diagnose-only、blocked=true——半初始化只诊断，
@@ -263,9 +295,10 @@ function libraryValid(projectRoot) {
  * Given：缺库干净项目，用户按已批准计划确认接入
  * When：运行 runSetup
  * Then：按序完成——双入口验收通过、库有效、根规则含且仅含一次提示句、凭据已清除；
- *       .gitignore 保持缺席（spec §3.4 禁止 setup 增删旧暂存忽略项），而同环境裸
- *       CLI init 仍写 cache 屏蔽块（legacy 行为不变）；不初始化 Wiki
- * 防回归：setup 复用 legacy init 顺带改写 .gitignore
+ *       项目根 .gitignore 保持缺席（spec §3.4 禁止 setup 增删旧暂存忽略项），库内
+ *       `.psm/.gitignore` 已创建，而同环境裸 CLI init 仍写项目根 cache 屏蔽块（legacy 行为不变）；
+ *       不初始化 Wiki
+ * 防回归：setup 复用 legacy init 顺带改写项目根 .gitignore
  */
 test('干净项目确认后完成全阶段接入且不创建 .gitignore', () => {
   const projectRoot = freshProject('apply-clean');
@@ -284,7 +317,10 @@ test('干净项目确认后完成全阶段接入且不创建 .gitignore', () => 
   const ruleText = fs.readFileSync(path.join(projectRoot, 'AGENTS.md'), 'utf8');
   assert.equal(ruleText.split(RULE_BLOCK).length - 1, 1, '标准块恰好出现一次');
   assert.equal(verify.resume.credential, null, '成功后凭据必须清除');
-  assert.equal(fs.existsSync(path.join(projectRoot, '.gitignore')), false, 'setup 不得创建 .gitignore');
+  assert.equal(fs.existsSync(path.join(projectRoot, '.gitignore')), false, 'setup 不得创建项目根 .gitignore');
+  const libIgnore = path.join(projectRoot, '.psm', '.gitignore');
+  assert.ok(fs.existsSync(libIgnore), 'setup 须在库内创建 .psm/.gitignore');
+  assert.match(fs.readFileSync(libIgnore, 'utf8'), /^backups\/$/m, '库内忽略须含 backups/');
   assert.equal(fs.existsSync(path.join(projectRoot, '.wiki')) || fs.existsSync(path.join(projectRoot, 'wiki')), false, '不初始化 Wiki');
 });
 
@@ -328,6 +364,81 @@ test('既有 .gitignore 的字节在接入后保持不变', () => {
 
   assert.equal(outcome.ok, true, outcome.errors.join('；'));
   assert.equal(fs.readFileSync(gitignorePath, 'utf8'), original, '.gitignore 字节必须原样');
+});
+
+/**
+ * Given：项目已接入，用户自行改写了 `.psm/.gitignore`
+ * When：运行预检并以批准计划执行 runSetup
+ * Then：libraryIgnore.action=skip，已有文件逐字节保留（不追加、不覆盖）
+ * 背景：库内忽略文件已有内容归用户所有，重跑 setup 不得改写
+ */
+test('已有库内 .gitignore 时 setup 跳过并保留原字节', () => {
+  const projectRoot = freshProject('lib-gitignore-keep');
+  const first = planSetupWithSnapshot({ projectRoot });
+  assert.equal(runSetup({ projectRoot, confirmed: true, approvedPlan: first }).ok, true);
+  const ignoreFile = path.join(projectRoot, '.psm', '.gitignore');
+  const custom = 'backups/\n# 用户自定义\n*.tmp\n';
+  fs.writeFileSync(ignoreFile, custom);
+
+  const plan = planSetupWithSnapshot({ projectRoot });
+  assert.equal(plan.libraryIgnore.action, 'skip');
+  const outcome = runSetup({ projectRoot, confirmed: true, approvedPlan: plan });
+
+  assert.equal(outcome.ok, true, outcome.errors.join('；'));
+  assert.equal(fs.readFileSync(ignoreFile, 'utf8'), custom, '已有库内 .gitignore 必须原样保留');
+});
+
+/**
+ * Given：库内 `.psm/.gitignore` 被换成指向项目外文件的符号链接
+ * When：运行预检与确认执行
+ * Then：libraryIgnore.action=refuse、计划阻断、执行零写入，外部目标文件不被改写
+ * 背景：库内忽略文件不得沿链接写到项目外（物理包含性）
+ */
+test('库内 .gitignore 为项目外链接时预检阻断且不跟随写入', () => {
+  const projectRoot = freshProject('lib-gitignore-link');
+  const first = planSetupWithSnapshot({ projectRoot });
+  assert.equal(runSetup({ projectRoot, confirmed: true, approvedPlan: first }).ok, true);
+  const outside = path.join(projectRoot, '..', 'outside-gitignore.txt');
+  fs.writeFileSync(outside, '外部文件\n');
+  const ignoreFile = path.join(projectRoot, '.psm', '.gitignore');
+  fs.rmSync(ignoreFile);
+  fs.symlinkSync(outside, ignoreFile, 'file');
+  const before = snapshotTree(projectRoot);
+
+  const plan = planSetup({ projectRoot });
+  assert.equal(plan.libraryIgnore.action, 'refuse');
+  assert.equal(plan.blocked, true, '库内 .gitignore 非常规必须阻断');
+
+  const outcome = runSetup({ projectRoot, confirmed: true, approvedPlan: planSetupWithSnapshot({ projectRoot }) });
+  assert.equal(outcome.ok, false);
+  assert.equal(fs.readFileSync(outside, 'utf8'), '外部文件\n', '外部目标不得被改写');
+  assert.deepEqual(snapshotTree(projectRoot), before, '阻断时零写入');
+});
+
+/**
+ * Given：全新项目
+ * When：裸 CLI init，再改写 `.psm/.gitignore` 后重复 init
+ * Then：首次 init 创建标准库内 .gitignore（含 backups/、锁与 cache），项目根仍写 legacy 屏蔽块；
+ *       重复 init 不覆盖已有库内 .gitignore；init --dry-run 的 targets 含 .gitignore
+ * 背景：init 是库内 .gitignore 的创建入口之一（含 setup 通道），必须幂等且可被凭据校验
+ */
+test('init 创建库内 .gitignore 且不覆盖已有内容', () => {
+  const root = freshProject('init-lib-ignore');
+  const dry = JSON.parse(execFileSync(process.execPath, [cliEntry, 'init', '--dry-run', '--project-root', root], { encoding: 'utf8' }));
+  assert.ok(dry.targets.some((t) => t.path === '.gitignore'), 'dry-run targets 须包含 .gitignore');
+
+  execFileSync(process.execPath, [cliEntry, 'init', '--project-root', root], { encoding: 'utf8' });
+  const ignoreFile = path.join(root, '.psm', '.gitignore');
+  const content = fs.readFileSync(ignoreFile, 'utf8');
+  assert.match(content, /^backups\/$/m);
+  assert.match(content, /^memory\.lock$/m);
+  assert.match(content, /^cache\.jsonl$/m);
+  assert.ok(fs.existsSync(path.join(root, '.gitignore')), '裸 init 仍写项目根屏蔽块');
+
+  const custom = '# 自定义\nbackups/\n';
+  fs.writeFileSync(ignoreFile, custom);
+  execFileSync(process.execPath, [cliEntry, 'init', '--project-root', root], { encoding: 'utf8' });
+  assert.equal(fs.readFileSync(ignoreFile, 'utf8'), custom, '已有库内 .gitignore 原样保留');
 });
 
 /**

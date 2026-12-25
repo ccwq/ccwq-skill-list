@@ -360,11 +360,24 @@ min_freshness: ${config.min_freshness}
   // 普通路径既不建库也不修库：判定只读取已存在的文件，不创建目录、不写文件。
   // 状态供读路径降级（说明「未使用项目记忆」或只读诊断）与写路径门禁使用。
   const LIBRARY_CORE_FILES = ['config.yaml', 'memory.md', 'evidence.jsonl'];
+  // 库内 .gitignore（5.1.2）：忽略备份、锁与退役暂存区。setup 通道不碰项目根
+  // .gitignore，故由库内文件自包含地守住运行时产物；已有文件原样保留。
+  const LIBRARY_GITIGNORE_FILE = '.gitignore';
+  const LIBRARY_GITIGNORE = [
+    '# PSM 运行时产物：备份、锁与退役暂存区，不入版本库',
+    'backups/',
+    'cache.jsonl',
+    'cache.lock',
+    'memory.lock',
+    'evidence.lock',
+    '',
+  ].join('\n');
   // 记忆库目录里允许出现的已知产物；其余条目视为「来源不明」。
   const LIBRARY_KNOWN_ENTRIES = new Set([
     'config.yaml', 'memory.md', 'evidence.jsonl', 'tags.json',
     'cache.jsonl', 'cache.lock', 'memory.lock', 'evidence.lock',
     'backups', 'psm-cli.js', 'view-memoery.js',
+    LIBRARY_GITIGNORE_FILE,
     // 库内说明文件（spec §3.5，工单 14）：README 是可选文档，不是核心文件；
     // 它的存在不得把有效库判为来源不明，也不得被当成核心库。
     'README.md',
@@ -585,6 +598,15 @@ min_freshness: ${config.min_freshness}
     // 显式初始化只在缺库（接入）或半初始化（补齐缺失文件）时补文件；
     // 核心损坏时拒绝，不补缺、不重置。
     requireRepairableLibrary('init');
+    // 库内 .gitignore：缺失时创建；已存在普通文件原样保留；非普通文件（含链接）
+    // 拒绝写入，避免沿链接写到项目外。dry-run 与真实 init 共用同一判定。
+    const libIgnoreFile = path.join(p.base, LIBRARY_GITIGNORE_FILE);
+    let libIgnoreStat = null;
+    try { libIgnoreStat = fs.lstatSync(libIgnoreFile); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+    if (libIgnoreStat && (!libIgnoreStat.isFile() || libIgnoreStat.isSymbolicLink())) {
+      throw Error(`库内 ${LIBRARY_GITIGNORE_FILE} 已存在但不是普通文件，拒绝写入`);
+    }
     // setup 恢复通道（--dry-run）：输出本次 init 拟创建文件的确定性内容摘要，
     // 零写入；摘要与真正落盘走同一份初始化器字面量，供接入凭据核对用。
     if (has('--dry-run')) {
@@ -592,6 +614,7 @@ min_freshness: ${config.min_freshness}
         { path: 'config.yaml', content: configText(CONFIG_DEFAULT) },
         { path: 'memory.md', content: '<!-- <psm-store version="1" next_id="0001" group_dimension="" /> -->\n' },
         { path: 'evidence.jsonl', content: '' },
+        { path: LIBRARY_GITIGNORE_FILE, content: LIBRARY_GITIGNORE },
       ];
       return json({
         command: 'init-plan',
@@ -603,8 +626,9 @@ min_freshness: ${config.min_freshness}
       });
     }
     fs.mkdirSync(p.base, { recursive: true }); if (!fs.existsSync(p.config)) fs.writeFileSync(p.config, configText(CONFIG_DEFAULT)); if (!fs.existsSync(p.memory)) fs.writeFileSync(p.memory, '<!-- <psm-store version="1" next_id="0001" group_dimension="" /> -->\n'); initializeLedger(p.root, baseOpt());
-    // setup 通道（--no-gitignore）：只建必要库文件，不增删 .gitignore（spec §3.4
-    // 禁止接入流程改写旧暂存忽略项）；legacy 裸 init 保持写 cache 屏蔽块。
+    if (!libIgnoreStat) fs.writeFileSync(libIgnoreFile, LIBRARY_GITIGNORE);
+    // setup 通道（--no-gitignore）：只建必要库文件，不增删项目根 .gitignore（spec §3.4
+    // 禁止接入流程改写旧暂存忽略项）；库内 .gitignore 照常创建。legacy 裸 init 保持写 cache 屏蔽块。
     if (!has('--no-gitignore')) ensureCacheIgnored(p.root);
     console.log('PSM_INITIALIZED');
   }
@@ -1456,6 +1480,12 @@ min_freshness: ${config.min_freshness}
       const bytes = fs.readFileSync(path.join(source, rel));
       return { path: rel, bytes: bytes.length, sha256: shaBytes(bytes) };
     });
+    // 源库没有库内 .gitignore 时，迁移会生成标准内容（源已有则原样搬迁）。
+    const hasLibraryIgnore = inventory.files.includes(LIBRARY_GITIGNORE_FILE);
+    if (sourceKind === 'dir' && !hasLibraryIgnore) {
+      const bytes = Buffer.from(LIBRARY_GITIGNORE, 'utf8');
+      files.push({ path: LIBRARY_GITIGNORE_FILE, bytes: bytes.length, sha256: shaBytes(bytes), generated: true });
+    }
     const totalBytes = files.reduce((sum, f) => sum + f.bytes, 0);
 
     if (!apply) {
@@ -1481,6 +1511,16 @@ min_freshness: ${config.min_freshness}
       });
       fs.renameSync(staging, target);
       renamed = true;
+      if (!hasLibraryIgnore) {
+        // 生成库内 .gitignore。源里若把同名项做成链接/非常规文件，cpSync 可能把链接
+        // 复制过来：先删链接本体（不跟随）再建普通文件，避免沿链接写到项目外。
+        const ignoreTarget = path.join(target, LIBRARY_GITIGNORE_FILE);
+        const existing = fs.lstatSync(ignoreTarget, { throwIfNoEntry: false });
+        if (existing) {
+          if (existing.isSymbolicLink() || !existing.isFile()) fs.rmSync(ignoreTarget, { force: true });
+        }
+        if (!fs.existsSync(ignoreTarget)) fs.writeFileSync(ignoreTarget, LIBRARY_GITIGNORE, { flag: 'wx' });
+      }
       // rename 之后逐文件核对：目标必须与源逐字节一致，否则整体回滚。
       const mismatched = [];
       for (const f of files) {
@@ -1503,6 +1543,7 @@ min_freshness: ${config.min_freshness}
       command: 'migrate-slot', mode: 'apply',
       source, target,
       migrated_files: files.length, total_bytes: totalBytes,
+      generated_files: hasLibraryIgnore ? [] : [LIBRARY_GITIGNORE_FILE],
       skipped: inventory.skipped,
       note: '旧目录已删除。若库内存在 setup-resume.json（接入中断凭据），其目录身份已失效，需重新预览。',
     });

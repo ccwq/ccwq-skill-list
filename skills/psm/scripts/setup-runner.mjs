@@ -23,6 +23,7 @@ import {
   RESUME_CREDENTIAL_FILE,
   OLD_RULE_TEXT,
   RULE_BLOCK,
+  LEGACY_RULE_BLOCKS,
   hasRuleBlock,
   LEGACY_RULE_SENTENCES,
 } from './setup-preflight.mjs';
@@ -48,8 +49,8 @@ function defaultRunCli({ args }) {
   return { stdout, stderr: '', status: 0 };
 }
 
-/** 预期落盘的核心库文件（与 init --dry-run 输出的 targets 一致）。 */
-const EXPECTED_LIBRARY_FILES = ['config.yaml', 'memory.md', 'evidence.jsonl'];
+/** 预期落盘的核心库文件（与 init --dry-run 输出的 targets 一致；含 5.1.2 库内 .gitignore）。 */
+const EXPECTED_LIBRARY_FILES = ['config.yaml', 'memory.md', 'evidence.jsonl', '.gitignore'];
 
 function sha256Of(content) {
   return crypto.createHash('sha256').update(content).digest('hex');
@@ -95,9 +96,17 @@ function checkApprovalBinding(projectRoot, approvedPlan, runCli, lockFiles) {
   if ((approvedPlan.readme?.action ?? null) !== (current.readme?.action ?? null)) {
     reasons.push(`库内说明文件计划已变化：展示时 ${approvedPlan.readme?.action ?? '无'}，现场 ${current.readme?.action ?? '无'}`);
   }
+  // 库内 .gitignore 计划变化（缺失→已出现或反之）：同样须重新预览。
+  if ((approvedPlan.libraryIgnore?.action ?? null) !== (current.libraryIgnore?.action ?? null)) {
+    reasons.push(`库内 .gitignore 计划已变化：展示时 ${approvedPlan.libraryIgnore?.action ?? '无'}，现场 ${current.libraryIgnore?.action ?? '无'}`);
+  }
   // 展示与现场的内容逐字节比对：分类相同的 append 也可能落在不同字节上。
-  const shownText = approvedPlan.rootRule.contentAtPlan;
-  if (typeof shownText === 'string' && ruleTextAt(projectRoot) !== shownText) {
+  // 批准计划必须携带 contentAtPlan（缺文件时为 null），缺失即视为无效批准计划。
+  const hasContentSnapshot = approvedPlan.rootRule
+    && Object.prototype.hasOwnProperty.call(approvedPlan.rootRule, 'contentAtPlan');
+  if (!hasContentSnapshot) {
+    reasons.push('批准计划缺少根规则内容快照（contentAtPlan）；须用 planSetupWithSnapshot 生成批准计划');
+  } else if (ruleTextAt(projectRoot) !== approvedPlan.rootRule.contentAtPlan) {
     reasons.push('根规则文件内容与展示差异时不一致（批准绑定的是文件内容）');
   }
   if ((current.containment || []).length > 0) {
@@ -157,6 +166,12 @@ function writeRootRule(projectRoot, expectAction) {
   // 其余内容逐字节保留；现场已不含旧句时授权不转移（须重新预览）。
   // 替换用函数形式，避免块内字符被当作替换模式解释。
   if (expectAction === 'replace') {
+    const normalized = current.replace(/\r\n/g, '\n');
+    const legacyBlock = LEGACY_RULE_BLOCKS.find((block) => normalized.includes(block));
+    if (legacyBlock) {
+      fs.writeFileSync(file, normalized.replace(legacyBlock, () => RULE_BLOCK));
+      return 'replace';
+    }
     const legacy = LEGACY_RULE_SENTENCES.find((sentence) => current.includes(sentence));
     if (legacy) {
       fs.writeFileSync(file, current.replace(legacy, () => RULE_BLOCK));
@@ -290,6 +305,7 @@ export function runSetup({ projectRoot, lockFiles = [], confirmed = false, appro
     const rootRuleConfirmationOnly = plan.blocked
       && plan.rootRule.action === 'replace'
       && plan.library.action !== 'diagnose-only'
+      && plan.libraryIgnore?.action !== 'refuse'
       && (plan.containment || []).length === 0
       && ['old-name', 'legacy-rule'].includes(plan.rootRule.state);
     if (plan.blocked && !rootRuleConfirmationOnly) {
@@ -317,6 +333,39 @@ export function runSetup({ projectRoot, lockFiles = [], confirmed = false, appro
         errors.push('init 后库验证失败：库未达到有效状态');
         return { ok: false, applied, pending: [], errors, stages };
       }
+    }
+
+    // 1b) 库内 .gitignore（5.1.2）：缺失时补写（存量库补写；新库通常已由 init 生成）。
+    //     写入复用 init 的确定性逻辑；已有普通文件原样保留，不追加、不覆盖。
+    if (plan.libraryIgnore?.action === 'create') {
+      guard(failAt, 'library-ignore');
+      checkLibrary();
+      const ignoreFile = path.join(base, '.gitignore');
+      const existing = fs.lstatSync(ignoreFile, { throwIfNoEntry: false });
+      if (existing && (!existing.isFile() || existing.isSymbolicLink())) {
+        errors.push('库内 .gitignore 已存在但不是普通文件，拒绝写入');
+        return { ok: false, applied, pending: [], errors, stages };
+      }
+      if (!existing) {
+        const ignoreInit = runCli({ args: ['init', '--no-gitignore', '--project-root', projectRoot, '--expect-data-root', identity] });
+        if (ignoreInit.status !== 0) {
+          errors.push(`库内 .gitignore 写入失败（status=${ignoreInit.status}）：${ignoreInit.stderr || ignoreInit.stdout}`);
+          return { ok: false, applied, pending: [], errors, stages };
+        }
+      }
+      const created = fs.lstatSync(ignoreFile, { throwIfNoEntry: false });
+      if (!created || !created.isFile() || created.isSymbolicLink()) {
+        errors.push('库内 .gitignore 写入后校验失败');
+        return { ok: false, applied, pending: [], errors, stages };
+      }
+      applied.push({
+        stage: 'library-ignore',
+        kind: existing && !stages.init ? 'library-ignore-kept' : 'write-library-ignore',
+        status: 'done',
+      });
+      stages['library-ignore'] = true;
+    } else if (plan.libraryIgnore?.action === 'skip') {
+      applied.push({ stage: 'library-ignore', kind: 'library-ignore-kept', status: 'done' });
     }
 
     // 2) 库内 README：只在确认接入时补缺；已有文件不覆盖。
