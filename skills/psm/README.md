@@ -55,6 +55,8 @@ npx -y skills add https://github.com/ccwq/ccwq-skill-list --agent claude-code --
 
 **5.1.1 召回触发与命中后行为修正（纯 skill）**：根规则补充「项目内部术语或缩写含义（含『X 是什么』）」信号、Pi `$psm` 显式调用，并要求召回命中后直接作答、不再文本搜索；旧版 `/psm` 提示句与历史 `<psm>` 块纳入可迁移旧版，重跑 `--setup` 展示差异后替换。SKILL.md 说明显式调用可由 `/psm`、`$psm` 或宿主展开本 skill 正文触发，命中（输出含 `[编号][类型]` 记录头）后直接消费结果，不再运行 `grep`/`rg`/`find` 等文本搜索，确需核验只 `read` 已知路径单文件；不得直接读写 `.psm/` 下除 `.psm/wiki/` 外的路径。新增 `scripts/setup.mjs plan/apply` 统一接入入口（`planId` 绑定现场快照；无写入动作时 `plan` 直接报告已接入；`apply` 拒绝缺失 `contentAtPlan` 的批准计划）。不引入任何 hook 或 extension。数据目录、存储格式与 CLI 契约不变。
 
+**5.2.0 根规则注入模板化**：`/psm --setup` 写入的 `<psm>…</psm>` 标签块改由 `assets/psm-inject-tpl.md` 提供（只提取第一个独占成行的标签块，块外说明不注入；`[[var]]` 占位渲染，未定义变量或缺块即报错阻断接入）。移除 `chief-of-staff` 遗留依赖与 `planSetup` 的 `install` 兼容字段（`install` 恒为 null 的历史字段已删除）；普通任务召回门槛同步为「缺上下文信息且项目历史可能实质改变答案或下一步时也可召回」；5.1.2 标签块归档进 `LEGACY_RULE_BLOCKS`，旧项目重跑 `--setup` 可确认替换。数据目录、存储格式与 CLI 契约不变。
+
 
 ## 快速开始
 

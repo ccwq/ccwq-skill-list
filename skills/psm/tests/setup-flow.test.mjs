@@ -145,7 +145,7 @@ test('标准标签块已存在时计划跳过根规则写入', () => {
  */
 test('标签块被改动时按冲突处理且零写入', () => {
   const projectRoot = freshProject('rule-block-drift');
-  fs.writeFileSync(path.join(projectRoot, 'AGENTS.md'), `# 规则\n${RULE_BLOCK.replace('不查索引', '不必查索引')}\n`);
+  fs.writeFileSync(path.join(projectRoot, 'AGENTS.md'), `# 规则\n${RULE_BLOCK.replace(/\n<\/psm>$/, '\n漂移一句\n</psm>')}\n`);
   const before = fs.readFileSync(path.join(projectRoot, 'AGENTS.md'), 'utf8');
 
   const plan = planSetup({ projectRoot });
