@@ -73,7 +73,7 @@ export function planWrites(plan) {
     writes.push(`library:${plan.library.action}`);
   }
   if (plan.libraryIgnore?.action === 'create') writes.push('library-ignore:create');
-  if (plan.readme?.action === 'create') writes.push('readme:create');
+  if (['create', 'update'].includes(plan.readme?.action)) writes.push(`readme:${plan.readme.action}`);
   if (['create', 'append', 'replace'].includes(plan.rootRule?.action)) {
     writes.push(`root-rule:${plan.rootRule.action}`);
   }

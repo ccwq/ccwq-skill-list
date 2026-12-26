@@ -34,7 +34,17 @@ npm 客户端的 `--view-memory` 等同 `preview`。其参数见[根 README](../
 
 **`--list`（候选简表）**：在 `--` 前显式加 `--list`，输出候选线索而不是正文：记忆线索 `[编号] 摘要` 与 Wiki 线索 `Wiki <link> <标题>` 合计至多 5 条，每条至多 60 个 Unicode 码点并以 `…` 标明省略；Wiki 候选与记忆候选共享 5 条上限，记忆不得挤掉已请求的有效 Wiki 线索。`--list` 单独用于定位，与 `--json`、`--lean`、`--wiki-page` 互斥，同时出现即整次报停。
 
-`--json`、`--lean` 与 `--list` 是 CLI 输出入口，不是新的 Skill 斜杠命令参数。`--lean` 与裸命令同义，保留为兼容别名。
+**增量召回（`--incremental` / `--known`）**：只改变正文交付的重复度，不改变候选集、排序或原文。
+
+- `--incremental`：与裸命令同一批候选与顺序，记录头加版本标记。首次交付 `[编号][类型][@版本] 正文`，正文逐字保留。
+- `--known <id@version,...>`：逗号分隔、无空白的清单，声明「这些记录的完整正文仍在上下文里」。清单内的记录在本轮命中时只输出 `[编号][类型][REF@版本]` 短引用，不重复正文，但仍属命中。`--known` 隐含 `--incremental`，可与 `--incremental` 同时写。
+- 每一项是 `<编号>@<版本>`：编号沿用召回输出里的编号原样（4 位数字，或无前导零的 5 位及以上），版本是 16 位小写 hex 摘要（项目根、编号、类型与正文的 SHA-256 截短；与 `record_version` 不是同一值，也不是同一长度）。重复编号、重复选项、空值一律非法。
+- 只有**编号与版本同时匹配**当前记录才出短引用；记录被改导致版本变化时，重发完整正文。
+- 省略 `--known` 即为清空清单：全部记录按完整正文交付。清单不可靠时省略 `--known`，只用 `--incremental`；清单格式非法导致 CLI 报参数错时，改用不带清单的 `--incremental` 重试。
+- 互斥：与 `--list`、`--json`、`--wiki-page` 互斥。兼容：`--lean`、`--wiki-need`、`--no-load`。
+- 裸 `recall` 与 `--lean` 的输出不变。
+
+`--json`、`--lean`、`--list`、`--incremental` 与 `--known` 是 CLI 输出入口，不是新的 Skill 斜杠命令参数。`--lean` 与裸命令同义，保留为兼容别名。
 
 **Wiki 定向**：默认 `short` 在裸命令与 `--lean` 下均保留零命中回退。用 `--wiki-need procedure` 查步骤，或用 `major-change` 核对取代关系。需要正文时用同一项目、查询与模式加 `--wiki-page <link>` 读取；JSON 模式返回带 `executionAuthorized: false` 的读页对象，`--lean` 返回指定页正文和不授权执行的提示。候选资格与读取边界见 [Wiki 召回](wiki-recall.md)。
 

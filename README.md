@@ -80,7 +80,7 @@ npx -y skills add https://github.com/ccwq/ccwq-skill-list --agent claude-code --
 | `pro-grilling` | 手动逐层厘清复杂决策，在共同理解前保持只读 | [速查](#pro-grilling) · [SKILL](skills/pro-grilling/SKILL.md) |
 | `progressive-doc` | 用渐进式披露结构创建、改写或审查中文技术文章 | [速查](#progressive-doc) · [SKILL](skills/progressive-doc/SKILL.md) |
 | `prompt-refine` | 仅显式调用的提示词优化器：语义去重、分层归并、结构重构与深度文言凝练，默认保义，支持 `--l1/--l2/--l3/--l-full` 分级输出 | [速查](#prompt-refine) · [SKILL](skills/prompt-refine/SKILL.md) |
-| `psm` | 用单文件 CLI 维护项目结论与固定根 Wiki；召回默认沿用旧 JSON 契约（`--lean` 显式出精简文本、`--list` 出候选简表），Wiki 按需定向读取；附 Web 预览与离线手册 | [速查](#psm) · [README](skills/psm/README.md) · [手册](skills/psm/manual.html) |
+| `psm` | 用单文件 CLI 维护项目结论与固定根 Wiki；裸 `recall` 输出正文纯文本（`--json` 出旧契约、`--list` 出候选简表），`--incremental`/`--known` 做增量召回，Wiki 按需定向读取；附 Web 预览与离线手册 | [速查](#psm) · [README](skills/psm/README.md) · [手册](skills/psm/manual.html) |
 | `rd-mode` | 远程开发模式规则，统一通过 `abc` 命令操作 host 浏览器 | [速查](#rd-mode) · [README](skills/rd-mode/README.md) |
 | `reptlite` | 显式调用的轻量任务简报：周期简报、立即简报与状态查询，含耗时与子 Agent 状态 | [速查](#reptlite) · [SKILL](skills/reptlite/SKILL.md) |
 | `skill-to-prompt` | 把技能源文提炼为文言式执行提示词，删除低频分支并以 `agent-skill` 标签封装 | [速查](#skill-to-prompt) · [SKILL](skills/skill-to-prompt/SKILL.md) |
@@ -1030,9 +1030,11 @@ CLI 按任务正文排序，支持中文与技术标识符连写（如 `zgo-prox
 
 - `--lean` 显式输出同一检索结果的纯文本：原文保留一次，省略 JSON 包装、审计和重复正文，保留必要状态与 Wiki 候选。可与 `--wiki-page` 同用。尚未通过真实宿主验收，宿主不默认启用。
 - `--list` 单独用于定位：输出候选简表，记忆与 Wiki 线索合计至多 5 条，每条至多 60 字符并标明省略；与 `--json`、`--lean`、`--wiki-page` 互斥。
+- `--incremental` 做增量召回：候选集与顺序不变，记录头加版本标记，正文逐字保留。
+- `--known <id@version,...>` 声明「这些记录的完整正文仍在上下文里」：清单内记录只出 `[编号][类型][REF@版本]` 短引用，仍属命中；编号与版本同时匹配才出短引用，版本已变则重发原文。省略清单即清空。隐含 `--incremental`，与 `--list`、`--json`、`--wiki-page` 互斥。格式见 [CLI 契约](skills/psm/references/cli-contract.md#召回与-wiki-页)。
 - Wiki 定向：用 `--wiki-need procedure` 查步骤，或用 `major-change` 核对取代关系。需要候选页正文再用同一查询与模式加 `--wiki-page <link>`。
 
-`--json`、`--lean` 与 `--list` 是 CLI 输出入口，不是新的斜杠命令参数。既有 JSON 消费方（外部脚本、宿主适配器）无需改动；需要精简首轮时显式加 `--lean`。
+`--json`、`--lean`、`--list`、`--incremental` 与 `--known` 是 CLI 输出入口，不是新的斜杠命令参数。既有 JSON 消费方（外部脚本、宿主适配器）无需改动；需要精简首轮时显式加 `--lean`。
 
 | 参数 | 说明 | 默认值 |
 |------|------|--------|
@@ -1074,6 +1076,8 @@ node <skill-path>/runtime-dist/psm-cli.js init
 node <skill-path>/runtime-dist/psm-cli.js recall -- "zgo的证书怎么续签"
 node <skill-path>/runtime-dist/psm-cli.js recall --json -- "zgo的证书怎么续签"
 node <skill-path>/runtime-dist/psm-cli.js recall --list -- "zgo的证书怎么续签"
+node <skill-path>/runtime-dist/psm-cli.js recall --incremental -- "zgo的证书怎么续签"
+node <skill-path>/runtime-dist/psm-cli.js recall --known 0001@1a2b3c4d5e6f7890 -- "zgo的证书怎么续签"
 node <skill-path>/runtime-dist/psm-cli.js recall --wiki-need major-change -- "zgo 网关切流量"
 node <skill-path>/runtime-dist/psm-cli.js read --type pitfall
 node <skill-path>/runtime-dist/psm-cli.js add --type fact --content-file conclusion.txt
@@ -1099,7 +1103,7 @@ node <skill-path>/runtime-dist/psm-cli.js tags set 0001 --add component:api --re
 |------|------|--------|
 | `init` / `validate` / `diagnose` | 初始化、严格校验、输出库健康摘要 | 当前项目根目录 |
 | `library-status` | 只读输出库状态：缺库 / 待迁移 / 有效库 / 半初始化 / 核心损坏，含失败点与接入方法 | 缺库或空目录时只说明未使用项目记忆，不建库 |
-| `recall [--wiki-need <mode>] [--wiki-page <link>] [--json] [--lean] [--list] -- <query>` | 按任务召回；默认输出正文纯文本，`--json` 出完整旧契约，`--lean` 为裸命令同义别名，`--list` 出候选简表；需要正文时以相同查询和模式读取候选页 | 默认 `short`；`procedure` 查步骤，`major-change` 核对重大变更；`--json` 与 `--lean` 互斥；`--list` 与 `--json`/`--lean`/`--wiki-page` 互斥；只读 |
+| `recall [--wiki-need <mode>] [--wiki-page <link>] [--json] [--lean] [--list] [--incremental] [--known <id@version,...>] -- <query>` | 按任务召回；默认输出正文纯文本，`--json` 出完整旧契约，`--lean` 为裸命令同义别名，`--list` 出候选简表，`--incremental`/`--known` 做增量召回；需要正文时以相同查询和模式读取候选页 | 默认 `short`；`procedure` 查步骤，`major-change` 核对重大变更；`--json` 与 `--lean` 互斥；`--list` 与 `--json`/`--lean`/`--wiki-page` 互斥；`--incremental`/`--known` 与 `--json`/`--list`/`--wiki-page` 互斥；只读 |
 | `wiki save --proposal-file <file> [--apply <revision>]` | 预览显式 Wiki 写入；用户授权后以同份提案和预览版本写页及索引 | 默认只读预览，不覆盖不同正文 |
 | `read` / `catalog` / `inspect` | 人读的 active 经验、分类目录、维护 JSON | `read` 仅 active；`catalog` 默认返回旧分组数组；无 group 时向 stderr 提示 `catalog --by tag` |
 | `tags show` / `tags suggest` / `tags stats` | 只读查看分类标准、生成前缀与词频提案、统计覆盖率 | 不联网、不自动采纳提案 |

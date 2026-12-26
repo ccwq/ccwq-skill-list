@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { MemorySession } from '../scripts/memory-session.mjs';
 import { planSetupWithSnapshot, runSetup } from '../scripts/setup-runner.mjs';
+import { renderLibraryReadme } from '../scripts/readme-template.mjs';
 import { defaultWikiIo } from '../scripts/wiki-io.mjs';
 import { planWikiPreview, createWikiConfirmHandle, applyConfirmedWikiWrites } from '../scripts/wiki-confirm.mjs';
 
@@ -70,8 +71,8 @@ test('新项目冒烟：预检零写入，确认接入写库与 README 但不建
   }
 });
 
-test('已有 README 不被覆盖：确认接入保留原字节', () => {
-  // Given 一个已建好核心三件套的新库，库里已有 README.md（用户手写）
+test('已有 README 更新为模板并备份旧字节', () => {
+  // Given 一个已建好核心三件套的新库，库里已有普通 README.md（用户手写）
   const root = temp();
   try {
     fs.mkdirSync(newSlot(root), { recursive: true });
@@ -84,12 +85,16 @@ test('已有 README 不被覆盖：确认接入保留原字节', () => {
 
     // When 预检并确认接入
     const preview = planSetupWithSnapshot({ projectRoot: root });
-    assert.equal(preview.readme.action, 'skip', '已有 README 的计划是跳过');
+    assert.equal(preview.readme.action, 'update', '已有普通 README 的计划是更新');
     const result = runSetup({ projectRoot: root, confirmed: true, approvedPlan: preview.plan ?? preview });
 
-    // Then README 字节不变
+    // Then README 更新为当前模板，旧字节保存在唯一备份中
     assert.ok(result.ok, `接入应成功：${result.errors.join('；')}`);
-    assert.equal(fs.readFileSync(readme, 'utf8'), original, '已有 README 不得被覆盖');
+    assert.equal(fs.readFileSync(readme, 'utf8'), renderLibraryReadme(), 'README 应更新为当前模板');
+    const backups = fs.readdirSync(path.join(newSlot(root), 'backups'));
+    assert.equal(backups.length, 1, '应生成一份 README 备份');
+    assert.match(backups[0], /^README\.md\.bak-/);
+    assert.equal(fs.readFileSync(path.join(newSlot(root), 'backups', backups[0]), 'utf8'), original, '备份须保留旧字节');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

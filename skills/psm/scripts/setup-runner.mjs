@@ -191,18 +191,74 @@ function writeRootRule(projectRoot, expectAction) {
 }
 
 /**
- * 库内 README 写入（spec §3.5/§3.6，工单 14）：
- * 只在确认接入时补缺；已有文件原样保留、非常规文件不覆盖；
- * 写入前复核所选库目录与文件状态（选址漂移或文件已出现则拒绝）。
+ * 返回安全的库内 backups 目录。README 更新不得沿符号链接写到库外。
  */
-function writeLibraryReadme(base, file) {
+function ensureBackupDirectory(base) {
+  const backups = path.join(base, 'backups');
+  let stat;
+  try {
+    stat = fs.lstatSync(backups);
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    fs.mkdirSync(backups);
+    stat = fs.lstatSync(backups);
+  }
+  if (!stat.isDirectory() || stat.isSymbolicLink()) {
+    throw new Error('库内 backups 已存在但不是普通目录，拒绝写入');
+  }
+  return backups;
+}
+
+/**
+ * 生成不覆盖已有文件的 README 备份名。时间戳配合随机后缀保证连续更新也不复用
+ * 目标名；`wx` 仍是最后一道冲突门禁，冲突时直接失败，不改写旧备份。
+ */
+function readmeBackupPath(backups) {
+  return path.join(backups, `README.md.bak-${Date.now()}-${process.pid}-${crypto.randomUUID()}`);
+}
+
+/**
+ * 库内 README 写入（spec §3.5/§3.6，工单 14）：
+ * 缺失时创建；已有普通文件更新为当前模板，并先在同一库的 backups 目录中以
+ * 独占方式备份旧内容；非常规文件不覆盖。备份失败时不得覆盖原 README。
+ */
+function writeLibraryReadme(base, file, action = 'create') {
   const expected = path.join(base, 'README.md');
   if (path.resolve(file) !== path.resolve(expected)) {
     return { ok: false, reason: `所选库目录已变化，拒绝写入：${file}` };
   }
+  if (action === 'update') {
+    let stat;
+    try { stat = fs.lstatSync(file); } catch (error) {
+      return { ok: false, reason: `README 状态不可读：${error.message}` };
+    }
+    if (!stat.isFile() || stat.isSymbolicLink()) {
+      return { ok: false, reason: '目标已存在且不是普通文件，不覆盖' };
+    }
+    const original = fs.readFileSync(file);
+    let backup;
+    try {
+      const backups = ensureBackupDirectory(base);
+      backup = readmeBackupPath(backups);
+      fs.writeFileSync(backup, original, { flag: 'wx' });
+      const backupStat = fs.lstatSync(backup);
+      if (!backupStat.isFile() || backupStat.isSymbolicLink()
+        || Buffer.compare(fs.readFileSync(backup), original) !== 0) {
+        throw new Error('README 备份内容校验失败');
+      }
+    } catch (error) {
+      return { ok: false, reason: `README 备份失败：${error.message}` };
+    }
+    try {
+      fs.writeFileSync(file, renderLibraryReadme());
+    } catch (error) {
+      return { ok: false, reason: `README 更新失败（原备份已保留）：${error.message}` };
+    }
+    return { ok: true, file, backup };
+  }
   if (fs.existsSync(file)) {
     let isFile = false;
-    try { isFile = fs.statSync(file).isFile(); } catch { isFile = false; }
+    try { isFile = fs.lstatSync(file).isFile(); } catch { isFile = false; }
     if (!isFile) return { ok: false, reason: '目标已存在且不是普通文件，不覆盖' };
     return { ok: true, skipped: true };
   }
@@ -222,7 +278,9 @@ function verifyResumeCredential(base, identity, credential) {
   }
   const expected = credential.expected || {};
   const targets = Array.isArray(credential.targets) ? credential.targets : [];
-  const declared = new Set([...targets, RESUME_CREDENTIAL_FILE, 'README.md']);
+  // README 更新产生的历史备份由 setup 声明拥有；恢复时允许整个 backups 目录，
+  // 保留旧备份，不把它误判为凭据 targets 外的不明内容。
+  const declared = new Set([...targets, RESUME_CREDENTIAL_FILE, 'README.md', 'backups']);
   const entries = fs.readdirSync(base);
   const unexpected = entries.filter((name) => !declared.has(name));
   if (unexpected.length > 0) {
@@ -365,16 +423,20 @@ export function runSetup({ projectRoot, lockFiles = [], confirmed = false, appro
       applied.push({ stage: 'library-ignore', kind: 'library-ignore-kept', status: 'done' });
     }
 
-    // 2) 库内 README：只在确认接入时补缺；已有文件不覆盖。
-    if (plan.readme?.action === 'create') {
+    // 2) 库内 README：确认后创建缺项，或备份并更新已有普通文件为当前模板。
+    if (['create', 'update'].includes(plan.readme?.action)) {
       guard(failAt, 'readme');
       checkLibrary();
-      const readmeResult = writeLibraryReadme(base, plan.readme.path);
+      const readmeResult = writeLibraryReadme(base, plan.readme.path, plan.readme.action);
       if (!readmeResult.ok) {
         errors.push(`库内说明文件写入失败：${readmeResult.reason}`);
         return { ok: false, applied, pending: [], errors, stages };
       }
-      applied.push({ stage: 'readme', kind: 'write-readme', status: 'done' });
+      applied.push({
+        stage: 'readme',
+        kind: plan.readme.action === 'update' ? 'update-readme' : 'write-readme',
+        status: 'done',
+      });
       stages.readme = true;
     } else if (plan.readme?.action === 'skip') {
       applied.push({ stage: 'readme', kind: 'readme-kept', status: 'done' });

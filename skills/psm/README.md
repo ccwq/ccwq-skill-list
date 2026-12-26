@@ -59,6 +59,8 @@ npx -y skills add https://github.com/ccwq/ccwq-skill-list --agent claude-code --
 
 **5.2.1 库内 README 命令示例改用 npx**：`--setup` 生成的 `.psm/README.md` 不再写 `<psm-skill-dir>` 占位路径与旧查看器文案，统一给出 `npx @ccwq/psm` 的只读常用命令示例（`preview`、`recall`、`read`、`library-status`、`catalog --by tag`）；模板移除 `hasLegacyViewer` 分支。Skill 面向人的文档（README、runtime 参考）同步改用 npx 写法；`SKILL.md` 给 Agent 的 `node <skill-path>/runtime-dist/psm-cli.js` 指令与 `setup.mjs` 的 node 入口保留。数据目录、存储格式与 CLI 契约不变。
 
+**5.3.0 召回增量召回**：`recall` 新增 `--incremental` 与 `--known <id@version,...>`。候选集、顺序与原文都不变，只改正文交付的重复度：`--incremental` 让记录头带版本标记（`[编号][类型][@版本] 正文`），`--known` 清单内的记录只出 `[编号][类型][REF@版本]` 短引用、仍属命中；编号与版本原样复制，编号与版本同时匹配才出短引用，版本已变则重发原文；省略清单即清空。`--known` 隐含 `--incremental`，与 `--list`、`--json`、`--wiki-page` 互斥。裸 `recall` 与 `--lean` 输出不变。根规则注入模板同步指向增量召回。数据目录与存储格式不变。
+
 
 ## 快速开始
 
@@ -79,9 +81,15 @@ npx @ccwq/psm recall -- "zgo的证书怎么续签"
 npx @ccwq/psm recall --json -- "zgo的证书怎么续签"
 # 缺定位信息时取候选简表：记忆与 Wiki 线索合计至多 5 条，每条至多 60 字符
 npx @ccwq/psm recall --list -- "zgo的证书怎么续签"
+# 增量召回：记录头带版本标记，正文逐字保留
+npx @ccwq/psm recall --incremental -- "zgo的证书怎么续签"
+# 增量召回（已知正文仍在上下文）：清单内记录只出 [编号][类型][REF@版本] 短引用
+npx @ccwq/psm recall --known 0001@1a2b3c4d5e6f7890 -- "zgo的证书怎么续签"
 # 定向查 Wiki：procedure 查步骤，major-change 核对取代关系
 npx @ccwq/psm recall --wiki-need procedure -- "zgo以前怎么排查"
 ```
+
+增量召回只改正文交付的重复度：候选集、顺序与原文都不变。`--known` 的每一项是 `<编号>@<版本>`（版本为 16 位小写 hex），从召回输出原样复制；只有编号与版本同时匹配才出短引用，版本已变则重发原文；省略清单即清空。增量与 `--list`、`--json`、`--wiki-page` 互斥。参数细节见 [CLI contract](references/cli-contract.md#召回与-wiki-页)。
 
 在目标项目根目录运行 npm 客户端即可；它与 Skill 随附的运行时是同一份实现。运行时的定位规则见 [SKILL.md](SKILL.md#运行时定位)（Codex 装在 `.agents/skills/psm/`，Claude Code 装在 `.claude/skills/psm/`）。
 

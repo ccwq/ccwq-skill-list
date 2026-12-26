@@ -40,10 +40,27 @@ function libraryBase(projectRoot) {
 export const RULE_BLOCK = loadInjectTemplate();
 
 /**
- * 历史 <psm> 标准块（5.1.0 版、5.1.1 中间版、5.1.2 版）：迁移到当前标准块须
- * 展示差异、获批才替换（与旧单行句同一迁移机制）。模板每次改动，旧块归档于此。
+ * 历史 <psm> 标准块：迁移到当前标准块须展示差异、获批才替换（与旧单行句
+ * 同一迁移机制）。模板每次改动，旧块逐字归档于此。
  */
 export const LEGACY_RULE_BLOCKS = [
+  // 5.2.x 版：增量召回接入前的标准模板块。
+  [
+    '<psm>',
+    '召回分三途：',
+    '- 显式调用（`/psm <任务正文>`、`$psm <任务正文>` 或加载本 skill）：先召回，后行事。',
+    '- 用户明令查历史：径详查，不受召回门槛限制。',
+    '- 普通任务：缺上下文信息（项目约定、内部术语、历史决策）且项目历史可能实质改变答案或下一步时，也可执行召回',
+    '',
+    '项目内部术语或缩写（含释义）、既有约定、可能复发之具体故障，皆为召回信号；任务繁杂、风险高、仅提项目名皆非。',
+    '',
+    '召回必经 PSM（显式调用或 `psm-cli.js recall -- <任务正文>`）；禁止直接读写 `.psm/` 内除 `.psm/wiki/` 外之路径。缺库或读取失败，明示未使用项目记忆，继续任务。',
+    '',
+    '召回命中（输出含 `[编号][类型]` 记录头），即据所得作答，不再用 `grep`/`rg`/`find` 等文本搜索；确需核验，仅 read 已知路径之具体文件。',
+    '',
+    '事毕可请用户以 `/psm -g`、`/psm -r` 盘点、评分。若以 Matt 的 ea skill 行事，其 Wiki 须统一建于 `.psm/wiki/`，实现共同维护',
+    '</psm>',
+  ].join('\n'),
   // 5.1.2 版（模板化前的最后硬编码块）。
   [
     '<psm>',
@@ -317,7 +334,9 @@ function checkResumable(projectRoot, credential) {
   }
   const entries = fs.existsSync(base) ? fs.readdirSync(base) : [];
   // 凭据 targets 内的文件属预期进度（init 可能已写完一部分）；README 只会在库验证后写入。
-  const declared = new Set([...targets, RESUME_CREDENTIAL_FILE, 'README.md']);
+  // README 更新会保留 `.psm/backups/` 及其中的历史备份；目录本身是
+  // setup 的声明写入边界，不能在恢复预检中被误报为不明内容，也不删除旧备份。
+  const declared = new Set([...targets, RESUME_CREDENTIAL_FILE, 'README.md', 'backups']);
   const unexpected = entries.filter((name) => !declared.has(name));
   if (unexpected.length > 0) {
     return { resumable: false, reason: `库目录含凭据之外的不明内容：${unexpected.join('、')}` };
@@ -357,10 +376,12 @@ export function planSetup({ projectRoot, lockFiles = [], runCli = defaultRunCli 
   const rootRuleState = rootRuleContained ? rootRule.state : 'conflict';
   const rootRuleAction = rootRuleContained ? rootRule.action : 'confirm';
   const libraryIgnore = planLibraryIgnore(projectRoot);
+  const readme = planReadme(projectRoot);
 
   const blocked = containment.length > 0
     || libraryAction === 'diagnose-only'
     || libraryIgnore.action === 'refuse'
+    || readme.action === 'refuse'
     // 旧名替换（工单10）与冲突规则同为「确认前零写入」的确认类动作。
     || rootRuleAction === 'confirm'
     || rootRuleAction === 'replace';
@@ -383,8 +404,8 @@ export function planSetup({ projectRoot, lockFiles = [], runCli = defaultRunCli 
     resume: { ...resume, check: resumeCheck },
     // 库内 .gitignore 计划（5.1.2）：缺失才创建；已有普通文件原样保留。
     libraryIgnore,
-    // 库内说明文件计划（spec §3.5/§3.6）：确认后才新建，已有文件不覆盖。
-    readme: planReadme(projectRoot),
+    // 库内说明文件计划（spec §3.5/§3.6）：确认后创建缺项，或备份并更新已有普通文件。
+    readme,
     containment,
     blocked,
   };
@@ -411,7 +432,7 @@ function planLibraryIgnore(projectRoot) {
 /**
  * 库内 README 计划（spec §3.5/§3.6，工单 14）：
  * - 缺失 → 计划在所选库内创建（预览须展示是否补说明）。
- * - 已存在 → 计划跳过，原字节保留，不覆盖。
+ * - 已存在普通文件 → 计划更新为当前模板（预览须展示更新动作）。
  * - 非常规文件（非普通文件）→ 计划 'refuse'，不得覆盖。
  * 只读判定，不写任何文件。
  */
@@ -423,5 +444,5 @@ function planReadme(projectRoot) {
     if (error.code === 'ENOENT') return { path: file, action: 'create' };
     return { path: file, action: 'refuse', reason: `状态不可读：${error.message}` };
   }
-  return { path: file, action: 'skip' };
+  return { path: file, action: 'update' };
 }

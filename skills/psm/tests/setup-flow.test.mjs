@@ -1,6 +1,8 @@
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,6 +10,7 @@ import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { planSetup, RULE_BLOCK, RULE_SENTENCE, LEGACY_RULE_SENTENCES, LEGACY_RULE_BLOCKS } from '../scripts/setup-preflight.mjs';
 import { runSetup, planSetupWithSnapshot } from '../scripts/setup-runner.mjs';
+import { renderLibraryReadme } from '../scripts/readme-template.mjs';
 
 // 测试隔离根：os.tmpdir() 已由运行环境 TEMP/TMP/TMPDIR 指向本工单登记的
 // .scratch/05-temp；每个用例结束自清理夹具，不触碰系统临时目录。
@@ -226,19 +229,28 @@ test('旧版提示句迁移获批后替换为标准标签块', () => {
   assert.ok(ruleText.startsWith('# 规则'), '其余内容逐字节保留');
 });
 
+function archivedPreIncrementalBlock() {
+  // 增量召回改版前，从 5.2.x 发布模板提取的完整块摘要（UTF-8、LF，末尾无换行）。
+  const digest = '7ef73fbee4ab051ee9f334aeb28f61538284bc49cf74368f07561433d9ad9daa';
+  const matches = LEGACY_RULE_BLOCKS.filter((block) => createHash('sha256').update(block).digest('hex') === digest);
+  assert.equal(matches.length, 1, '增量召回前的标准块须逐字归档且仅归档一次');
+  return matches[0];
+}
+
 /**
- * Given：根 AGENTS.md 已装 5.1.0 的 `<psm>` 标准块（旧版块，含过时门槛文案）
- * When：运行只读预检，再以批准的差异执行 runSetup
- * Then：预检报 legacy-rule/replace 并附旧块→当前块差异；获批后整块替换为当前标准块，
- *       块外内容逐字节保留且标准块恰好出现一次
- * 背景：5.1.1 更新了根规则文案（术语含义信号、Pi `$psm`、命中后直接作答等），
- *       既有接入项目需要可确认的迁移路径，不能当作等价跳过或静默改写
+ * Given：根 AGENTS.md 已装任一已发布旧版 `<psm>` 标准块，包括增量召回前的 5.2.x。
+ * When：运行只读预检，再以批准的差异执行 runSetup。
+ * Then：先展示差异且不写入；获批后整块替换为当前标准块，块外字节保持不变。
  */
-test('5.1.0 旧版 <psm> 标准块按迁移差异处理并获批替换', () => {
+test('旧版 <psm> 标准块按迁移差异处理并获批替换', () => {
+  archivedPreIncrementalBlock();
+  const prefix = '# 规则\n';
+  const suffix = '\n\n- 用户说明不受迁移影响。\n';
   for (const [index, legacyBlock] of LEGACY_RULE_BLOCKS.entries()) {
     const projectRoot = freshProject(`rule-legacy-block-${index}`);
-    fs.writeFileSync(path.join(projectRoot, 'AGENTS.md'), `# 规则\n${legacyBlock}\n`);
-    const before = fs.readFileSync(path.join(projectRoot, 'AGENTS.md'), 'utf8');
+    const ruleFile = path.join(projectRoot, 'AGENTS.md');
+    const before = `${prefix}${legacyBlock}${suffix}`;
+    fs.writeFileSync(ruleFile, before);
 
     const plan = planSetupWithSnapshot({ projectRoot });
     assert.equal(plan.rootRule.state, 'legacy-rule');
@@ -246,16 +258,36 @@ test('5.1.0 旧版 <psm> 标准块按迁移差异处理并获批替换', () => {
     assert.equal(plan.rootRule.diffPreview.old, legacyBlock);
     assert.equal(plan.rootRule.diffPreview.new, RULE_BLOCK);
     assert.equal(plan.blocked, true, '替换未获批前整体阻断');
-    assert.equal(fs.readFileSync(path.join(projectRoot, 'AGENTS.md'), 'utf8'), before, '预检零写入');
+    assert.equal(fs.readFileSync(ruleFile, 'utf8'), before, '预检零写入');
+    assert.equal(fs.existsSync(path.join(projectRoot, '.psm')), false, '预检不建库');
 
     const outcome = runSetup({ projectRoot, confirmed: true, approvedPlan: plan });
     assert.equal(outcome.ok, true, outcome.errors.join('；'));
-    const ruleText = fs.readFileSync(path.join(projectRoot, 'AGENTS.md'), 'utf8');
-    assert.ok(ruleText.includes(RULE_BLOCK), '当前标准块已写入');
-    assert.ok(!ruleText.includes(legacyBlock), '旧版块被替换掉');
-    assert.equal(ruleText.split(RULE_BLOCK).length - 1, 1, '标准块恰好出现一次');
-    assert.ok(ruleText.startsWith('# 规则'), '块外内容保留');
+    assert.equal(fs.readFileSync(ruleFile, 'utf8'), `${prefix}${RULE_BLOCK}${suffix}`);
   }
+});
+
+/**
+ * Given：项目沿用 5.2.x 的 `<psm>` 块，但用户改过其中一条规则。
+ * When：新版本预检根规则。
+ * Then：保留人工确认路径，不把定制块归类为可替换的旧版标准块，也不写入文件。
+ */
+test('归档 5.2.x 标准块不匹配用户定制变体', () => {
+  const projectRoot = freshProject('rule-legacy-block-custom');
+  const ruleFile = path.join(projectRoot, 'AGENTS.md');
+  const oldBlock = archivedPreIncrementalBlock();
+  const custom = oldBlock.replace('继续任务。', '通知负责人后继续任务。');
+  assert.notEqual(custom, oldBlock, '夹具须包含用户改动');
+  fs.writeFileSync(ruleFile, custom);
+
+  const before = snapshotTree(projectRoot);
+  const plan = planSetupWithSnapshot({ projectRoot });
+  assert.equal(plan.rootRule.state, 'conflict');
+  assert.equal(plan.rootRule.action, 'confirm');
+  assert.equal(plan.rootRule.diffPreview, undefined, '不得生成自动替换差异');
+  assert.equal(plan.blocked, true);
+  assert.equal(fs.readFileSync(ruleFile, 'utf8'), custom);
+  assert.deepEqual(snapshotTree(projectRoot), before);
 });
 
 /**
@@ -289,7 +321,139 @@ function libraryValid(projectRoot) {
   const out = execFileSync(process.execPath, [cliEntry, 'library-status', '--project-root', projectRoot], { encoding: 'utf8' });
   return JSON.parse(out).state === 'valid';
 }
+/**
+ * Given：项目已经接入，用户把普通 README 改成自定义内容，并保留核心文件与 Wiki。
+ * When：预检并确认两次 README 更新。
+ * Then：两次计划均为 update；每次都先生成不重名备份，再覆盖为当前模板；核心文件、Wiki
+ *       与旧备份内容保持不变。
+ */
+test('已有普通 README 更新为模板并保留唯一历史备份', () => {
+  const projectRoot = freshProject('readme-update');
+  const first = planSetupWithSnapshot({ projectRoot });
+  assert.equal(runSetup({ projectRoot, confirmed: true, approvedPlan: first }).ok, true);
 
+  const base = path.join(projectRoot, '.psm');
+  const coreBefore = Object.fromEntries(['config.yaml', 'memory.md', 'evidence.jsonl']
+    .map((name) => [name, fs.readFileSync(path.join(base, name))]));
+  const wikiFile = path.join(base, 'wiki', 'keep.md');
+  fs.mkdirSync(path.dirname(wikiFile), { recursive: true });
+  fs.writeFileSync(wikiFile, '# 用户 Wiki\n');
+  const wikiBefore = fs.readFileSync(wikiFile);
+
+  const readme = path.join(base, 'README.md');
+  const oldOne = '# 自定义说明一\n保留第一版\n';
+  fs.writeFileSync(readme, oldOne);
+  const planOne = planSetupWithSnapshot({ projectRoot });
+  assert.equal(planOne.readme.action, 'update');
+  const appliedOne = runSetup({ projectRoot, confirmed: true, approvedPlan: planOne });
+  assert.equal(appliedOne.ok, true, appliedOne.errors.join('；'));
+  assert.equal(fs.readFileSync(readme, 'utf8'), renderLibraryReadme());
+
+  const backupsDir = path.join(base, 'backups');
+  const backupsOne = fs.readdirSync(backupsDir).filter((name) => name.startsWith('README.md.bak-'));
+  assert.equal(backupsOne.length, 1);
+  assert.equal(fs.readFileSync(path.join(backupsDir, backupsOne[0]), 'utf8'), oldOne);
+
+  const oldTwo = '# 自定义说明二\n保留第二版\n';
+  fs.writeFileSync(readme, oldTwo);
+  const planTwo = planSetupWithSnapshot({ projectRoot });
+  assert.equal(planTwo.readme.action, 'update', '当前模板也保持显式 update 计划');
+  const appliedTwo = runSetup({ projectRoot, confirmed: true, approvedPlan: planTwo });
+  assert.equal(appliedTwo.ok, true, appliedTwo.errors.join('；'));
+  const backupsTwo = fs.readdirSync(backupsDir).filter((name) => name.startsWith('README.md.bak-'));
+  assert.equal(backupsTwo.length, 2, '重复 apply 不得复用或覆盖旧备份');
+  assert.notEqual(backupsOne[0], backupsTwo.find((name) => name !== backupsOne[0]));
+  assert.ok(backupsTwo.some((name) => fs.readFileSync(path.join(backupsDir, name), 'utf8') === oldOne));
+  assert.ok(backupsTwo.some((name) => fs.readFileSync(path.join(backupsDir, name), 'utf8') === oldTwo));
+
+  for (const [name, content] of Object.entries(coreBefore)) {
+    assert.deepEqual(fs.readFileSync(path.join(base, name)), content, `${name} 必须保持不变`);
+  }
+  assert.deepEqual(fs.readFileSync(wikiFile), wikiBefore, 'Wiki 必须保持不变');
+});
+
+/**
+ * Given：已有普通 README，备份目标名已被占用。
+ * When：确认执行 README update。
+ * Then：备份冲突导致执行拒绝，旧 README 和冲突文件均保持原字节，根规则不被顺带写入。
+ */
+test('README 备份冲突时拒绝覆盖并保留原文', () => {
+  const projectRoot = freshProject('readme-backup-conflict');
+  const initial = planSetupWithSnapshot({ projectRoot });
+  assert.equal(runSetup({ projectRoot, confirmed: true, approvedPlan: initial }).ok, true);
+  const base = path.join(projectRoot, '.psm');
+  const readme = path.join(base, 'README.md');
+  const original = '# 冲突前 README\n';
+  const agentsBefore = fs.readFileSync(path.join(projectRoot, 'AGENTS.md'));
+  fs.writeFileSync(readme, original);
+  const backups = path.join(base, 'backups');
+  fs.mkdirSync(backups, { recursive: true });
+
+  const cryptoModule = crypto;
+  const oldNow = Date.now;
+  const oldUuid = cryptoModule.randomUUID;
+  Date.now = () => 1700000000000;
+  cryptoModule.randomUUID = () => 'fixed-backup-name';
+  const conflict = path.join(backups, `README.md.bak-1700000000000-${process.pid}-fixed-backup-name`);
+  fs.writeFileSync(conflict, '既有备份\n');
+  try {
+    const plan = planSetupWithSnapshot({ projectRoot });
+    const result = runSetup({ projectRoot, confirmed: true, approvedPlan: plan });
+    assert.equal(result.ok, false);
+    assert.ok(result.errors.some((line) => /备份失败/.test(line)), result.errors.join('；'));
+    assert.equal(fs.readFileSync(readme, 'utf8'), original);
+    assert.equal(fs.readFileSync(conflict, 'utf8'), '既有备份\n');
+    assert.deepEqual(fs.readFileSync(path.join(projectRoot, 'AGENTS.md')), agentsBefore, '失败不得顺带写根规则');
+  } finally {
+    Date.now = oldNow;
+    cryptoModule.randomUUID = oldUuid;
+  }
+});
+
+/**
+ * Given：已有普通 README，但库内 backups 路径被普通文件占用。
+ * When：确认执行 README update。
+ * Then：备份目录写入失败，setup 拒绝覆盖，README 原文保持不变。
+ */
+test('README 备份写入失败时拒绝覆盖并保留原文', () => {
+  const projectRoot = freshProject('readme-backup-failure');
+  const initial = planSetupWithSnapshot({ projectRoot });
+  assert.equal(runSetup({ projectRoot, confirmed: true, approvedPlan: initial }).ok, true);
+  const base = path.join(projectRoot, '.psm');
+  const readme = path.join(base, 'README.md');
+  const original = '# 备份失败前 README\n';
+  fs.writeFileSync(readme, original);
+  fs.rmSync(path.join(base, 'backups'), { recursive: true, force: true });
+  fs.writeFileSync(path.join(base, 'backups'), '占用目录的文件');
+
+  const plan = planSetupWithSnapshot({ projectRoot });
+  const result = runSetup({ projectRoot, confirmed: true, approvedPlan: plan });
+  assert.equal(result.ok, false);
+  assert.ok(result.errors.some((line) => /备份失败/.test(line)), result.errors.join('；'));
+  assert.equal(fs.readFileSync(readme, 'utf8'), original);
+});
+
+/**
+ * Given：有效库的 README 路径是非普通文件（目录）。
+ * When：运行 setup plan，再按计划尝试 apply。
+ * Then：readme action=refuse、计划阻断，目录和项目其他文件均不变。
+ */
+test('非普通 README 文件拒绝覆盖', () => {
+  const projectRoot = freshProject('readme-nonregular');
+  const initial = planSetupWithSnapshot({ projectRoot });
+  assert.equal(runSetup({ projectRoot, confirmed: true, approvedPlan: initial }).ok, true);
+  const readme = path.join(projectRoot, '.psm', 'README.md');
+  fs.rmSync(readme);
+  fs.mkdirSync(readme);
+  const before = snapshotTree(projectRoot);
+
+  const plan = planSetupWithSnapshot({ projectRoot });
+  assert.equal(plan.readme.action, 'refuse');
+  assert.equal(plan.blocked, true);
+  const result = runSetup({ projectRoot, confirmed: true, approvedPlan: plan });
+  assert.equal(result.ok, false);
+  assert.deepEqual(snapshotTree(projectRoot), before);
+});
 /**
  * Given：缺库干净项目，用户按已批准计划确认接入
  * When：运行 runSetup

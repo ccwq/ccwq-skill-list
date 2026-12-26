@@ -4248,14 +4248,28 @@ min_freshness: ${config.min_freshness}
   const RECALL_PAGE_MAX_BYTES = 64 * 1024;
   const RECALL_INDEX_LINK = /\[([^\]\n]+)\]\(([^)\s]+)\)/g;
 
+  function parseRecallKnown(value) {
+    const known = new Map();
+    for (const item of value.split(',')) {
+      const match = /^(\d+)@([a-f0-9]{16})$/u.exec(item);
+      if (match?.[0] !== item || !canonicalId(match[1])) {
+        throw Error('--known 需要逗号分隔的 <id@version,...>；版本必须为 16 位小写十六进制，不允许空白或空项');
+      }
+      const [, id, version] = match;
+      if (known.has(id)) throw Error(`--known 不允许重复编号: ${id}`);
+      known.set(id, version);
+    }
+    return known;
+  }
+
   /**
    * 解析 recall 参数：选项必须在 `--` 之前，query 是 `--` 后单个位置参数。
    * 显式哨兵保证 flag 样正文（`-g`、`--setup` 开头）永不被当选项解析。
-   * 返回 { wikiNeed, wikiPage, noLoad, query }；用法错误直接 throw。
+   * known 为 null 时保持旧输出；空 Map 表示增量模式首轮。
    */
   function parseRecallArgs() {
     const sentinel = args.indexOf('--');
-    if (sentinel < 0) throw Error('recall 需要 `--` 哨兵与任务正文：recall [--json | --list] [--wiki-need …] [--no-load] -- <正文>');
+    if (sentinel < 0) throw Error('recall 需要 `--` 哨兵与任务正文：recall [--json | --list | --incremental] [--known <id@version,...>] [--wiki-need …] [--no-load] -- <正文>');
     // 选项解析用 args 剥去命令名（'recall'）后的前缀；正文用 raw 哨兵后
     // 原样拼接，保证 flag 样正文不经任何二次解析。
     const flags = args.slice(1, sentinel);
@@ -4265,11 +4279,11 @@ min_freshness: ${config.min_freshness}
     for (let i = 0; i < flags.length; i++) {
       const flag = flags[i];
       if (values.has(flag)) throw Error(`重复 recall 选项: ${flag}`);
-      if (['--wiki-need', '--wiki-page'].includes(flag)) {
+      if (['--wiki-need', '--wiki-page', '--known'].includes(flag)) {
         const value = flags[++i];
         if (!value || value.startsWith('--')) throw Error(`${flag} 需要取值`);
         values.set(flag, value);
-      } else if (['--no-load', '--json', '--lean', '--list'].includes(flag)) values.set(flag, true);
+      } else if (['--no-load', '--json', '--lean', '--list', '--incremental'].includes(flag)) values.set(flag, true);
       else throw Error(`未知 recall 选项: ${flag}`);
     }
     const wikiNeed = values.get('--wiki-need') ?? 'short';
@@ -4278,10 +4292,15 @@ min_freshness: ${config.min_freshness}
     const list = values.has('--list');
     const explicitJson = values.has('--json');
     const explicitLean = values.has('--lean');
+    const incremental = values.has('--incremental') || values.has('--known');
+    if (incremental && (explicitJson || list || wikiPage !== null)) {
+      throw Error('--incremental / --known 不与 --json、--list 或 --wiki-page 组合');
+    }
     if (explicitJson && explicitLean) throw Error('--json 不与 --lean 组合；文本已是默认，无需 --lean');
     if (list && (explicitJson || explicitLean || wikiPage !== null)) throw Error('--list 不与 --json、--lean 或 --wiki-page 组合');
+    const known = values.has('--known') ? parseRecallKnown(values.get('--known')) : incremental ? new Map() : null;
     // 默认文本；仅显式 --json 走 JSON。--lean 保留为兼容别名。
-    return { wikiNeed, wikiPage, noLoad: values.has('--no-load'), list, lean: !explicitJson, query: body };
+    return { wikiNeed, wikiPage, noLoad: values.has('--no-load'), list, lean: !explicitJson, known, query: body };
   }
 
   /** 只读有界读页（64 KiB；超限/读不完整返回 null，不截断交付）。 */
@@ -4341,7 +4360,8 @@ min_freshness: ${config.min_freshness}
   }
 
   /**
-   * 重跑一次完整 selection（同 query/need/config），返回 { payload, candidates }。
+   * 重跑一次完整 selection（同 query/need/config），返回 { payload, candidates }，
+   * 正文召回额外返回内部 records 供文本投影；JSON 不公开该字段。
    * 与 MemorySession.beginTask 相同的降级链：--no-load / 缺库 / 损坏 / 配置关
    * 全部如实报告，不猜、不建库、不修复。零命中回退条件与 claude-host 旧
    * wikiFallbackAvailable 同语义。
@@ -4469,7 +4489,7 @@ min_freshness: ${config.min_freshness}
       ? indexFallbackCandidates(query, p)
       : needCandidates(wiki, p);
     base.wiki = { ...wiki, candidates: candidates.map(({ label, link }) => ({ label, link })) };
-    return { payload: base, candidates };
+    return { payload: base, candidates, records };
   }
 
   /** 把 buildWikiRecall 的 pages/index 线索折算为 CLI 候选（无正文；索引有界读）。 */
@@ -4534,7 +4554,16 @@ min_freshness: ${config.min_freshness}
     return `Wiki ${link} ${chars.length > 60 ? `${chars.slice(0, 59).join('')}…` : chars.join('')}`;
   }
 
-  function recallText(payload, candidates, { list }) {
+  function incrementalRecallContext(records, known, projectRoot) {
+    return records.map(({ id, type, type_label, content }) => {
+      // 从本轮交付的原文计算，按项目隔离；无关记录变化不影响该标识。
+      const version = shaBytes(JSON.stringify([projectRoot, id, type, content])).slice(0, 16);
+      const head = `[${id}][${type_label}]`;
+      return known.get(id) === version ? `${head}[REF@${version}]` : `${head}[@${version}] ${content}`;
+    }).join('\n\n');
+  }
+
+  function recallText(payload, candidates, { list, known, records }) {
     const status = recallStatus(payload);
     if (list) {
       const wiki = candidates.slice(0, 5).map(wikiClue);
@@ -4542,8 +4571,11 @@ min_freshness: ${config.min_freshness}
         .map(({ id, excerpt }) => `[${id}] ${excerpt.replace(/\s+/gu, ' ')}`);
       return console.log([...memory, ...wiki].join('\n') || status || '没有可用候选。');
     }
-    // 直接投影兼容正文，不再筛选或重复渲染 Wiki judgments。
-    const lines = [payload.memoryContext || status];
+    // 增量只替换本轮已选正文的呈现，状态与 Wiki 仍取原召回结果。
+    const context = known !== null && payload.memoryContext
+      ? incrementalRecallContext(records, known, paths().root)
+      : payload.memoryContext;
+    const lines = [context || status];
     for (const { link, label } of candidates) lines.push(`Wiki ${link} — ${label.replace(/\s+/gu, ' ')}`);
     if (payload.wiki.index?.length) lines.push('Wiki 索引：wiki/index.md。');
     if (payload.wiki.supersession) {
@@ -4559,14 +4591,14 @@ min_freshness: ${config.min_freshness}
     if (paths().dataRootDiagnostics.some(({ severity }) => severity === 'unmigrated')) {
       throw libraryGateError(libraryState(), '拒绝执行');
     }
-    const { wikiNeed, wikiPage, noLoad, list, lean, query } = parseRecallArgs();
+    const { wikiNeed, wikiPage, noLoad, list, lean, known, query } = parseRecallArgs();
     lastQuery = query;
     // 读页前先钉住库根身份：selection 与正文读取之间库目录被换掉（junction 换指、
     // 同名替换）时按冲突拒绝，不用旧 realTarget 读新现场。
     const expectedRoot = noLoad ? null : opt('--expect-data-root') ?? (deps.dataRootIdentity ? deps.dataRootIdentity(paths().root) : null);
-    const { payload, candidates } = runRecallSelection(query, wikiNeed, noLoad, { list, lean });
+    const { payload, candidates, records } = runRecallSelection(query, wikiNeed, noLoad, { list, lean });
     if (wikiPage === null) {
-      if (lean || list) return recallText(payload, candidates, { list });
+      if (lean || list) return recallText(payload, candidates, { list, known, records });
       return json({
         status: 'ok',
         command: 'recall',
@@ -5327,7 +5359,7 @@ const core = coreFactory({});
 
 // 发行信息随产物内联：消费项目不需要额外的清单文件。
 const release = {
-  runtimeVersion: "5.2.1",
+  runtimeVersion: "5.3.0",
   knownRuntimeHashes: ["402db2f5f3cb5dd05188842991108c432ba80d01ba328972f91280497661ce36"],
   knownViewerHashes: ["0ecad1b05ee551947cb909bd37c2483857c639e0c464be298992755c3047816c","92926da30ab989988db85f33ec1d3a985989303fff664fe0097e8afe17b14ac4","6bbf63e788262f8815caa0665afb8ba089edf50986dccd49c58983e4fd228353","e73c089a2fe16d938ae977ab305b41a0d9713a00fbe6ba0c79fe3c3af3fe5485","bf9cfb7b9599cee24ed506ae47f69d955e6d7e3e45425db4dac3eb20ab2938b7","40589187a693e4d2a4328bc563887ebf51df6797e6ff09c1041fbd8f57cacadc","f11f86a6c3a7af76747adb53f75fb4dd84a1acc96dce01f51e6008f4a1f5bc37","79f9a7ab5fe8b7b56258b04a01542a3a91dcaa53ac3e14b6fdf985b6cb065ab8","16d6d8f05783d156fdbca5a38033bd3756aa61c581a1d96788de5a8cbeff08c2","4303683b6d96a35b8c4b76958a3eebf30d76166be63619c97c06f0824e7a0e16","7ad7d0dcdbfc01b7a82b24f7508a7ebb5ebb07ed9052eaae41c06061db9712f7","f95284a950a7cec1b35f1e847bf94ec88fff509f27805c41eda55ff6a59704c3","37394fac5db93becbb3b2b221dcfd260e794c971f372a2b31f4281e8a512207b","6152aa7efe83efe12cff86168e19652d144964767aa2305f3f44faf1b9fcff35","f785748a59931a0edf1b3b80050e0267c28ea92aab08432f83e08aa9ab218d27","92c487d98b8618395c489a3ed26a2236d59f7cea3893251efbb22601ceaa54ba","67ee78bf9f79f7c7fcf22051822e53201bac603d20ad360ae5d2334c43f7434f","9798a7b7c324fa2dde7b03d283075eae51590f9f3627e8b42652d8602b54947c","4baca30ab4532dc9da74480b1d6316055524a5a385af51904330d4e378a87902","88137cb4b053f329d3234b47c9f4ccc12717fd089995d06bdc292f37d9c4ef8f","9c6bec1f3d67bd7a699f77e92cab76e4fbdad648c9dca62b7d3eb91c381c92f9","286679e52510622dbf5e9a363f32b233145a3b0b3016de4cc5d75a255c9e6b4e","d193207e49ef04e700ebaa368f10d0cd2d076867c5a0b052c132e436730f05cc","436cc1c497ff8ec90c8139a0355d884fa27d53952a45885e16571d3048bd49d4","e9379af28d5aabb9061b263e6ff760fd109c1334a6305605202535d05757c267","2f293ef7748e3d0eecc743622181345f8a264c5ebc3792bda4db929d33ef1e87","c4f9467beb7dae37dff55a7f8eb70e2acb94019e6f8c2a1a6782b46caf8ff10e","4fcfc56f9ef032f12c59b6c198ac5add31de69372c77cdb1d2f20cd80c5a7658","cdc43635bbaa01149747f145a0debdf6f0d6e58c3031d07ce6efa8d868a1b7df","0201445aa16e4267179695d28e41467c99eeeb7b5e4ace4740c8c2f9848dcadf","9e2cf0e401e3cfd0c5b9ca445bb3af01d2db6465c7b1ce15380b97c9479a9780","c22d59bb6d3d6e9f5567368f2e0ae295b0ac94c80d477bec0daa90ba19e16537","11387c49bc22408c363ee8286957d9163d8947713fc8bdb6ca269ca06301ba5a"],
 };

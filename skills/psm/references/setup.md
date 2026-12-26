@@ -36,7 +36,7 @@ node <skill-path>/scripts/setup.mjs apply --project-root <项目根> --plan-id <
 |---|---|---|---|
 | 1. 建库 | CLI `init` + `library-status` 复验 | `state === 'valid'` | 写凭据在 init 之前；库失败不写根规则 |
 | 1b. 库内忽略 | 补缺 `.psm/.gitignore`（忽略 `backups/`、`cache.jsonl` 与三个锁文件） | 缺失才创建；已有普通文件原样保留；非常规文件阻断 | 不触碰项目根 `.gitignore` |
-| 2. 说明 | 补缺所选库的 `README.md` | 已有文件原样保留 | 不覆盖非普通文件，不创建 Wiki |
+| 2. 说明 | 缺失时创建所选库的 `README.md`；已有普通文件先备份到 `.psm/backups/README.md.bak-<时间戳>`，再更新为当前模板 | 缺失创建；已有普通文件更新且保留唯一旧备份；备份失败拒绝覆盖；非普通文件拒绝 | 不创建 Wiki；旧备份不删除 |
 | 3. 规则 | 写根 `AGENTS.md` 的 `<psm>` 标签块 | 文件含且仅含一次标准块 | 库和说明保持原样 |
 
 以上三段完成并验证库有效后，接入结束；使用随 Skill 安装的 CLI 即可召回。

@@ -96,11 +96,42 @@ test('setup.mjs apply 后项目完成接入，plan 报告无需写入', () => {
 
   const replanned = runCli(root, 'plan', '--json');
   const payload = JSON.parse(replanned.stdout);
-  assert.deepEqual(payload.writes, []);
+  assert.deepEqual(payload.writes, ['readme:update']);
   const human = runCli(root, 'plan');
-  assert.match(human.stdout, /已接入，无需写入/);
+  assert.match(human.stdout, /readme: update/);
 });
 
+/**
+ * Given：项目已完成首次 setup，库内 README 被用户改写为普通自定义文件。
+ * When：运行 plan/apply，再对当前模板重复 plan/apply。
+ * Then：plan 将 README update 纳入 writes；apply 成功覆盖并保留备份；重复执行不因备份目录而阻断。
+ */
+test('setup CLI 将 README update 纳入 plan/apply 且可重复执行', () => {
+  const root = freshProject('readme-update');
+  const firstPlan = JSON.parse(runCli(root, 'plan', '--json').stdout);
+  assert.equal(runCli(root, 'apply', '--plan-id', firstPlan.planId).status, 0);
+
+  const readme = path.join(root, '.psm', 'README.md');
+  const original = '# CLI 自定义 README\n';
+  fs.writeFileSync(readme, original);
+  const planned = runCli(root, 'plan', '--json');
+  assert.equal(planned.status, 0, planned.stderr);
+  const payload = JSON.parse(planned.stdout);
+  assert.deepEqual(payload.writes, ['readme:update']);
+
+  const applied = runCli(root, 'apply', '--plan-id', payload.planId, '--json');
+  assert.equal(applied.status, 0, applied.stderr);
+  assert.match(fs.readFileSync(readme, 'utf8'), /# PSM 记忆库说明/);
+  const backups = fs.readdirSync(path.join(root, '.psm', 'backups')).filter((name) => name.startsWith('README.md.bak-'));
+  assert.equal(backups.length, 1);
+  assert.equal(fs.readFileSync(path.join(root, '.psm', 'backups', backups[0]), 'utf8'), original);
+
+  const repeated = JSON.parse(runCli(root, 'plan', '--json').stdout);
+  assert.deepEqual(repeated.writes, ['readme:update']);
+  const reapplied = runCli(root, 'apply', '--plan-id', repeated.planId, '--json');
+  assert.equal(reapplied.status, 0, reapplied.stderr);
+  assert.equal(fs.readdirSync(path.join(root, '.psm', 'backups')).filter((name) => name.startsWith('README.md.bak-')).length, 2);
+});
 /**
  * Given：项目已有无关 AGENTS.md，plan 后现场 AGENTS.md 被修改（批准后漂移）
  * When：拿着旧 planId 运行 setup.mjs apply
@@ -157,7 +188,7 @@ test('setup.mjs 为存量有效库补写 .psm/.gitignore', () => {
   const planned = runCli(root, 'plan', '--json');
   assert.equal(planned.status, 0, planned.stderr);
   const payload = JSON.parse(planned.stdout);
-  assert.deepEqual(payload.writes, ['library-ignore:create']);
+  assert.deepEqual(payload.writes, ['library-ignore:create', 'readme:update']);
   assert.equal(payload.plan.libraryIgnore.action, 'create');
 
   const applied = runCli(root, 'apply', '--plan-id', payload.planId, '--json');
@@ -169,7 +200,7 @@ test('setup.mjs 为存量有效库补写 .psm/.gitignore', () => {
   assert.equal(fs.existsSync(path.join(root, '.gitignore')), false, '补写仍不得触碰项目根 .gitignore');
 
   const replanned = JSON.parse(runCli(root, 'plan', '--json').stdout);
-  assert.deepEqual(replanned.writes, []);
+  assert.deepEqual(replanned.writes, ['readme:update']);
 });
 
 /**
