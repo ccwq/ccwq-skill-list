@@ -57,13 +57,15 @@ npx -y skills add https://github.com/ccwq/ccwq-skill-list --agent claude-code --
 
 **5.2.0 根规则注入模板化**：`/psm --setup` 写入的 `<psm>…</psm>` 标签块改由 `assets/psm-inject-tpl.md` 提供（只提取第一个独占成行的标签块，块外说明不注入；`[[var]]` 占位渲染，未定义变量或缺块即报错阻断接入）。移除 `chief-of-staff` 遗留依赖与 `planSetup` 的 `install` 兼容字段（`install` 恒为 null 的历史字段已删除）；普通任务召回门槛同步为「缺上下文信息且项目历史可能实质改变答案或下一步时也可召回」；5.1.2 标签块归档进 `LEGACY_RULE_BLOCKS`，旧项目重跑 `--setup` 可确认替换。数据目录、存储格式与 CLI 契约不变。
 
+**5.2.1 库内 README 命令示例改用 npx**：`--setup` 生成的 `.psm/README.md` 不再写 `<psm-skill-dir>` 占位路径与旧查看器文案，统一给出 `npx @ccwq/psm` 的只读常用命令示例（`preview`、`recall`、`read`、`library-status`、`catalog --by tag`）；模板移除 `hasLegacyViewer` 分支。Skill 面向人的文档（README、runtime 参考）同步改用 npx 写法；`SKILL.md` 给 Agent 的 `node <skill-path>/runtime-dist/psm-cli.js` 指令与 `setup.mjs` 的 node 入口保留。数据目录、存储格式与 CLI 契约不变。
+
 
 ## 快速开始
 
 按任务召回（在目标项目根运行）：
 
 ```sh
-node <skill-path>/runtime-dist/psm-cli.js recall -- "zgo的证书怎么续签"
+npx @ccwq/psm recall -- "zgo的证书怎么续签"
 ```
 
 裸 `recall` 输出正文纯文本：按 `memoryContext` 的原顺序和 `[编号][类型] 原文` 格式交付一次，不附 JSON 包装与审计。需要完整结构化数据时显式加 `--json`（字段范围、检索选择、诊断与读页行为与旧版一致）；`--lean` 是裸命令的同义别名。没有正文时说明没有相关记忆、已跳过、缺库或读取失败。
@@ -72,23 +74,23 @@ node <skill-path>/runtime-dist/psm-cli.js recall -- "zgo的证书怎么续签"
 
 ```sh
 # 默认：正文纯文本
-node <skill-path>/runtime-dist/psm-cli.js recall -- "zgo的证书怎么续签"
+npx @ccwq/psm recall -- "zgo的证书怎么续签"
 # 需要结构化数据：完整 JSON 契约
-node <skill-path>/runtime-dist/psm-cli.js recall --json -- "zgo的证书怎么续签"
+npx @ccwq/psm recall --json -- "zgo的证书怎么续签"
 # 缺定位信息时取候选简表：记忆与 Wiki 线索合计至多 5 条，每条至多 60 字符
-node <skill-path>/runtime-dist/psm-cli.js recall --list -- "zgo的证书怎么续签"
+npx @ccwq/psm recall --list -- "zgo的证书怎么续签"
 # 定向查 Wiki：procedure 查步骤，major-change 核对取代关系
-node <skill-path>/runtime-dist/psm-cli.js recall --wiki-need procedure -- "zgo以前怎么排查"
+npx @ccwq/psm recall --wiki-need procedure -- "zgo以前怎么排查"
 ```
 
-从目标项目根目录调用 Skill 随附的运行时。`<skill-path>` 是本 Skill 自身目录（`SKILL.md` 所在处）：Codex 装在 `.agents/skills/psm/`，Claude Code 装在 `.claude/skills/psm/`。
+在目标项目根目录运行 npm 客户端即可；它与 Skill 随附的运行时是同一份实现。运行时的定位规则见 [SKILL.md](SKILL.md#运行时定位)（Codex 装在 `.agents/skills/psm/`，Claude Code 装在 `.claude/skills/psm/`）。
 
 ```bash
-node <skill-path>/runtime-dist/psm-cli.js library-status
-node <skill-path>/runtime-dist/psm-cli.js init
-node <skill-path>/runtime-dist/psm-cli.js config validate
-node <skill-path>/runtime-dist/psm-cli.js validate
-node <skill-path>/runtime-dist/psm-cli.js read
+npx @ccwq/psm library-status
+npx @ccwq/psm init
+npx @ccwq/psm config validate
+npx @ccwq/psm validate
+npx @ccwq/psm read
 ```
 
 `library-status` 是只读的库状态查询：目录不存在或为空时报「未使用项目记忆」，库不完整或损坏时报出失败点。普通任务不自动建库——`init` 是显式接入手段。
@@ -105,10 +107,10 @@ node <skill-path>/scripts/setup.mjs apply --project-root <项目根> --plan-id <
 常用人工操作：
 
 ```bash
-node <skill-path>/runtime-dist/psm-cli.js add --type fact --content-file conclusion.txt
-node <skill-path>/runtime-dist/psm-cli.js score 0001 +1
-node <skill-path>/runtime-dist/psm-cli.js evidence inspect --record-id 0001
-node <skill-path>/runtime-dist/psm-cli.js cache list
+npx @ccwq/psm add --type fact --content-file conclusion.txt
+npx @ccwq/psm score 0001 +1
+npx @ccwq/psm evidence inspect --record-id 0001
+npx @ccwq/psm cache list
 ```
 
 运行时是自包含单文件：Node 22+，无第三方依赖，不依赖相邻源码、参考文档或 `node_modules` 目录。源码入口 `scripts/memory.mjs` 是同一份实现的薄兼容层，供宿主适配器与源码调试使用。
@@ -132,7 +134,7 @@ $psm -l      # 显式读取
 人工浏览或修改正文/类型/状态时，启动统一预览：
 
 ```bash
-node <skill-path>/runtime-dist/psm-cli.js preview
+npx @ccwq/psm preview
 ```
 
 它只监听 127.0.0.1 并输出带 `#token=` 的地址，并自动用系统默认浏览器打开。关闭自动打开等启动参数见[根 README](../../README.md#psm)。写入与 CLI 共用锁、备份与乐观并发。查看器不再提供暂存区（spec §6.1）；旧项目遗留候选经快照 cache 节只读可见，不提供落库、丢弃或清理操作。HTTP 契约与安全模型见 [viewer.md](references/viewer.md)。
@@ -140,7 +142,7 @@ node <skill-path>/runtime-dist/psm-cli.js preview
 只有需要项目独立运行时才部署一个运行时副本到项目：
 
 ```bash
-node <skill-path>/runtime-dist/psm-cli.js runtime install
+npx @ccwq/psm runtime install
 ```
 
 部署只落 `.psm/psm-cli.js` 一个文件，不复制 skill 指令、参考文档或源码模块。已有旧独立查看器 `view-memoery.js` 保留原样、仍可自行运行。运行时部署、升级保护与旧命令兼容见 [runtime.md](references/runtime.md)。

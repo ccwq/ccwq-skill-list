@@ -121,7 +121,7 @@
       "name": "psm",
       "source": "./skills/psm",
       "description": "项目级结论记忆与固定根 Wiki；Node 单文件 CLI 的 recall 默认沿用旧 JSON，--lean 用纯文本保留同一批召回正文，--list 出候选简表。普通任务只读，明确授权后才保存。附 Web 预览与离线手册；npm 包 @ccwq/psm 提供同一 CLI，无需安装 Skill。",
-      "version": "5.2.0",
+      "version": "5.2.1",
       "category": "devtools"
     },
     {

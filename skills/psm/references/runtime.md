@@ -12,10 +12,10 @@
 ## 命令入口
 
 ```text
-node <skill-path>/runtime-dist/psm-cli.js <command> [options]
+npx @ccwq/psm <command> [options]
 ```
 
-运行时是 Node 22+ 的单文件脚本，无 package 配置、CommonJS 与 ESM 项目中都能直接执行，不访问网络，不依赖相邻源码、静态资源或第三方依赖目录。
+运行时是 Node 22+ 的单文件脚本，无 package 配置、CommonJS 与 ESM 项目中都能直接执行，不访问网络，不依赖相邻源码、静态资源或第三方依赖目录。npm 包 `@ccwq/psm` 内置同一份运行时，因此 `npx @ccwq/psm <command>` 与 Skill 安装目录下的 `node <skill-path>/runtime-dist/psm-cli.js <command>` 行为一致。
 
 源码入口 `scripts/memory.mjs` 是同一份实现的薄兼容层，供宿主适配器（`memory-session.mjs`、`reference-host.mjs`）与源码调试使用。两种入口复用同一份业务实现，不存在第二套存储、锁或写入语义。
 
@@ -34,7 +34,7 @@ node <skill-path>/runtime-dist/psm-cli.js <command> [options]
 ## preview
 
 ```text
-node <skill-path>/runtime-dist/psm-cli.js preview [--port N] [--no-open]
+npx @ccwq/psm preview [--port N] [--no-open]
 ```
 
 前台长驻子命令。默认分配可用端口；端口被占用或参数非法时明确失败退出，不留下后台服务。启动参数与环境变量的唯一维护处是[根 README](../../../README.md#psm)，本页只定义行为契约。
@@ -56,9 +56,9 @@ HTTP 路由与响应细节见 [viewer.md](viewer.md)。
 只有用户明确要求「项目独立运行」时才部署；普通 `init`、`read`、`validate`、`preview` 不构成部署授权。
 
 ```text
-node <skill-path>/runtime-dist/psm-cli.js runtime install
-node <skill-path>/runtime-dist/psm-cli.js runtime status
-node <skill-path>/runtime-dist/psm-cli.js runtime update
+npx @ccwq/psm runtime install
+npx @ccwq/psm runtime status
+npx @ccwq/psm runtime update
 ```
 
 部署目标固定为 `<project-root>/.psm/psm-cli.js`，只落这一个文件：不复制 skill 指令、参考文档、源码模块、测试或旧查看器产物。消费项目无需额外清单文件，发行信息随运行时内联。

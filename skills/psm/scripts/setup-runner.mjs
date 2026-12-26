@@ -207,10 +207,7 @@ function writeLibraryReadme(base, file) {
     return { ok: true, skipped: true };
   }
   fs.mkdirSync(base, { recursive: true });
-  const content = renderLibraryReadme({
-    slot: path.basename(base) === '.psm' ? 'new' : 'legacy',
-    hasLegacyViewer: fs.existsSync(path.join(base, 'view-memoery.js')),
-  });
+  const content = renderLibraryReadme();
   fs.writeFileSync(file, content, { flag: 'wx' });
   return { ok: true, file };
 }
