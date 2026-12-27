@@ -34,14 +34,22 @@ function fixture(t, records, cli) {
   return { ...p, writeRecords };
 }
 
-const nextKnown = (text) => text.match(/^NEXT_KNOWN:\s*(.*)$/mu)?.[1] ?? '';
-const fullKnown = (text) => {
-  const marker = nextKnown(text);
-  if (marker) return marker.split(',');
-  return Array.from(text.matchAll(/^\[(\d+)\]\[[^\]\n]+\]\[@([a-f0-9]{6})\] /gmu),
-    ([, id, version]) => `${id}@${version}`);
-};
-const nextKnownLine = (entries) => `NEXT_KNOWN: ${entries.join(',')}\n`;
+function deltaEntries(text) {
+  const last = text.trimEnd().split(/\r?\n/u).at(-1);
+  const match = /^NEXT_KNOWN:(?: (\d+@[A-Za-z0-9_-]{3}(?:,\d+@[A-Za-z0-9_-]{3})*))?$/u.exec(last);
+  assert.ok(match, '只将末行解析为增量');
+  const entries = match[1]?.split(',') ?? [];
+  assert.equal(new Set(entries.map((item) => item.split('@')[0])).size, entries.length);
+  return entries;
+}
+
+function mergeKnown(known, output) {
+  const previous = known ? known.split(',') : [];
+  const merged = new Map([...previous, ...deltaEntries(output)].map((entry) => entry.split('@')));
+  return Array.from(merged, ([id, version]) => `${id}@${version}`).join(',');
+}
+
+const nextKnownLine = (entries) => entries.length ? `NEXT_KNOWN: ${entries.join(',')}\n` : 'NEXT_KNOWN:\n';
 const asRef = (entry) => {
   const [id, version] = entry.split('@');
   return `[${id}][事实][REF@${version}]`;
@@ -59,7 +67,7 @@ for (const [name, cli] of [['source', sourceCli], ['bundle', bundledCli]]) {
   // When：从同一入口读取旧输出、首轮增量，再按首轮标识召回。
   // Then：旧输出逐字不变；增量保留多行正文，重放只给 REF，两轮都不写库。
   test(`${name}：首轮交付原文与标识，重放只给 REF，兼容旧文本与 JSON`, (t) => {
-    const body = 'quill-gate 切流前核对上游。\n\n[0099][经验] 历史说明不是新记录。';
+    const body = 'quill-gate 切流前核对上游。\n\n[0099][经验] 历史说明不是新记录。\nNEXT_KNOWN: 0099@Ab1';
     const { root, run } = fixture(t, [body], cli);
     const before = snapshot(root);
     const args = ['--', 'quill-gate'];
@@ -70,11 +78,11 @@ for (const [name, cli] of [['source', sourceCli], ['bundle', bundledCli]]) {
     assert.equal(json.memoryContext, plain);
     assert.deepEqual(json.selectionAudit.selected_ids, ['0001']);
     const first = run('recall', '--incremental', ...args);
-    const [known] = fullKnown(first);
-    assert.match(known, /^0001@[a-f0-9]{6}$/u);
+    const [known] = deltaEntries(first);
+    assert.match(known, /^0001@[A-Za-z0-9_-]{3}$/u);
     assert.equal(first, `[0001][事实][@${known.split('@')[1]}] ${body}\n${nextKnownLine([known])}`);
     assert.equal(run('recall', '--lean', '--incremental', ...args), first);
-    assert.equal(run('recall', '--known', known, ...args), `${asRef(known)}\n${nextKnownLine([known])}`);
+    assert.equal(run('recall', '--known', known, ...args), `${asRef(known)}\n${nextKnownLine([])}`);
     assert.deepEqual(snapshot(root), before);
   });
 }
@@ -88,22 +96,22 @@ test('跨问重复、混合与全 REF 保留命中，清空 known 或 read 可�
   const { root, run } = fixture(t, [firstBody, secondBody]);
   const before = snapshot(root);
   const first = run('recall', '--incremental', '--', 'handover');
-  const [firstKnown] = fullKnown(first);
-  assert.deepEqual(fullKnown(first), [firstKnown]);
+  const [firstKnown] = deltaEntries(first);
+  assert.deepEqual(deltaEntries(first), [firstKnown]);
   assert.match(firstKnown, /^0001@/u);
   assert.doesNotMatch(first, /上游状态/u);
   const args = ['--', 'quill-gate'];
   const full = run('recall', '--incremental', ...args);
-  const allKnown = fullKnown(full);
+  const allKnown = deltaEntries(full);
   const secondKnown = allKnown.find((entry) => entry.startsWith('0002@'));
   const json = JSON.parse(run('recall', '--json', ...args));
   assert.deepEqual(allKnown.map((item) => item.split('@')[0]), json.selectionAudit.selected_ids);
   assert.equal(allKnown.length, 2);
   const mixed = run('recall', '--lean', '--known', firstKnown, ...args);
   assert.equal(mixed, allKnown.map((entry) => entry === firstKnown ? asRef(entry)
-    : `[0002][事实][@${secondKnown.split('@')[1]}] ${secondBody}`).join('\n\n') + `\n${nextKnownLine(allKnown)}`);
+    : `[0002][事实][@${secondKnown.split('@')[1]}] ${secondBody}`).join('\n\n') + `\n${nextKnownLine([secondKnown])}`);
   const refs = run('recall', '--incremental', '--known', [...allKnown].reverse().join(','), ...args);
-  assert.equal(refs, `${allKnown.map(asRef).join('\n\n')}\n${nextKnownLine([...allKnown].reverse())}`);
+  assert.equal(refs, `${allKnown.map(asRef).join('\n\n')}\n${nextKnownLine([])}`);
   assert.equal(run('recall', '--incremental', ...args), full);
   assert.equal(run('recall', ...args), `${json.memoryContext}\n`);
   const read = run('read', '--ids', '0001');
@@ -112,32 +120,40 @@ test('跨问重复、混合与全 REF 保留命中，清空 known 或 read 可�
   assert.deepEqual(snapshot(root), before);
 });
 
-// Given：两个问题分别命中一条和两条记录，且中间插入一个无命中的问题。
-// When：每轮原样传递上一轮 NEXT_KNOWN，再切回首个问题。
-// Then：清单跨问题累计，旧记录持续输出 REF；无命中不清空清单。
-test('NEXT_KNOWN 跨问题累计、无命中保留并支持回跳', (t) => {
-  const { run } = fixture(t, [
-    'quill-gate handover 前先通知值班人。',
-    'quill-gate 切流前检查上游状态。',
-  ]);
-  const first = run('recall', '--incremental', '--', 'handover');
-  const known1 = nextKnown(first);
-  assert.match(known1, /^0001@[a-f0-9]{6}$/u);
+for (const [name, cli] of [['source', sourceCli], ['bundle', bundledCli]]) {
+  // Given：首次命中一条，后续混合命中，期间有无关问题和同号内容更新。
+  // When：每轮按编号合并末行增量，再跨问题回跳并在压缩后清空重取。
+  // Then：REF、未命中旧项不回显；空增量保留清单，同号替换，清空后恢复全文。
+  test(`${name}：跨问题合并 NEXT_KNOWN 增量并回跳`, (t) => {
+    const bodies = ['quill-gate handover 先通知值班人。', 'quill-gate 切流前检查上游状态。'];
+    const { run, writeRecords } = fixture(t, bodies, cli);
+    const first = run('recall', '--incremental', '--', 'handover');
+    const one = mergeKnown('', first);
+    assert.match(one, /^0001@[A-Za-z0-9_-]{3}$/u);
+    const mixed = run('recall', '--known', one, '--', 'quill-gate');
+    const [two] = deltaEntries(mixed);
+    assert.match(two, /^0002@/u);
+    assert.ok(mixed.includes(asRef(one)));
+    const both = mergeKnown(one, mixed);
+    assert.equal(both, `${one},${two}`);
+    const miss = run('recall', '--known', both, '--', 'unrelated-task');
+    assert.deepEqual(deltaEntries(miss), []);
+    const back = run('recall', '--known', mergeKnown(both, miss), '--', 'handover');
+    assert.equal(back, `${asRef(one)}\nNEXT_KNOWN:\n`);
+    writeRecords(['quill-gate handover 改为检查备用节点。', bodies[1]]);
+    const update = run('recall', '--known', both, '--', 'quill-gate');
+    const [newOne] = deltaEntries(update);
+    assert.match(newOne, /^0001@/u);
+    assert.notEqual(newOne, one);
+    assert.ok(update.includes(asRef(two)));
+    assert.equal(mergeKnown(both, update), `${newOne},${two}`);
+    const reset = run('recall', '--incremental', '--', 'quill-gate');
+    assert.equal(deltaEntries(reset).length, 2);
+    assert.doesNotMatch(reset, /REF@/u);
+  });
+}
 
-  const second = run('recall', '--known', known1, '--', 'quill-gate');
-  const known2 = nextKnown(second);
-  assert.match(second, /\[0001\]\[事实\]\[REF@/u);
-  assert.match(second, /\[0002\]\[事实\]\[@[a-f0-9]{6}\]/u);
-  assert.match(known2, /^0001@[a-f0-9]{6},0002@[a-f0-9]{6}$/u);
-
-  const unrelated = run('recall', '--known', known2, '--', 'unrelated-task');
-  assert.equal(nextKnown(unrelated), known2);
-
-  const returned = run('recall', '--known', nextKnown(unrelated), '--', 'handover');
-  assert.doesNotMatch(returned, /handover 前先通知值班人/u);
-  assert.match(returned, /\[0001\]\[事实\]\[REF@/u);
-  assert.equal(nextKnown(returned), known2);
-});
+// Given：两个项目有相同编号与正文，且各自包含无关记录。
 // When：跨项目复用、传入无关编号、编辑无关条目、再编辑目标条目。
 // Then：没有同项目同编号同版本就交付全文；无关条目变化不使目标标识失效。
 test('known 按项目和单条正文隔离，未知或过期标识不减正文', (t) => {
@@ -147,22 +163,22 @@ test('known 按项目和单条正文隔离，未知或过期标识不减正文',
   const b = fixture(t, [body, unrelated]);
   const args = ['--', 'quill-gate'];
   const initial = a.run('recall', '--incremental', ...args);
-  const [known] = fullKnown(initial);
+  const [known] = deltaEntries(initial);
   const version = known.split('@')[1];
   const foreignKnown = `10000@${version}`;
   const unknown = a.run('recall', '--known', foreignKnown, ...args);
   assert.ok(unknown.includes(`[0001][事实][@${version}] ${body}`));
-  assert.equal(nextKnown(unknown), `${foreignKnown},${known}`);
+  assert.deepEqual(deltaEntries(unknown), [known]);
   const foreign = b.run('recall', '--known', known, ...args);
   assert.ok(foreign.includes(body));
   assert.doesNotMatch(foreign, /REF@/u);
-  assert.notDeepEqual(fullKnown(foreign), [known]);
+  assert.notDeepEqual(deltaEntries(foreign), [known]);
   a.writeRecords([body, 'marble-index 已改用专用卷。']);
-  assert.equal(a.run('recall', '--known', known, ...args), `${asRef(known)}\n${nextKnownLine([known])}`);
+  assert.equal(a.run('recall', '--known', known, ...args), `${asRef(known)}\n${nextKnownLine([])}`);
   const changed = 'quill-gate 续证书前必须核对备用节点。';
   a.writeRecords([changed, unrelated]);
   const stale = a.run('recall', '--known', known, ...args);
-  const [updatedKnown] = fullKnown(stale);
+  const [updatedKnown] = deltaEntries(stale);
   assert.match(updatedKnown, /^0001@/u);
   assert.notEqual(updatedKnown, known);
   assert.ok(stale.includes(changed));
@@ -180,9 +196,9 @@ test('REF 不释放名额或引入新命中', (t) => {
   const { selectionAudit: audit } = JSON.parse(run('recall', '--json', ...args));
   assert.equal(audit.eligible_count, 2);
   assert.equal(audit.selected_count, 1);
-  const [known] = fullKnown(run('recall', '--incremental', ...args));
+  const [known] = deltaEntries(run('recall', '--incremental', ...args));
   assert.equal(known.split('@')[0], audit.selected_ids[0]);
-  assert.equal(run('recall', '--known', known, ...args), `${asRef(known)}\n${nextKnownLine([known])}`);
+  assert.equal(run('recall', '--known', known, ...args), `${asRef(known)}\n${nextKnownLine([])}`);
   assert.deepEqual(JSON.parse(run('recall', '--json', ...args)).selectionAudit, audit);
 });
 
@@ -204,11 +220,11 @@ test('增量与全 REF 保留 Wiki 候选、索引与取代线索', (t) => {
   assert.match(plain, /Wiki 取代线索：current\.md — 新版流程/u);
   const suffix = plain.slice(plain.indexOf('\n'));
   const first = run('recall', '--incremental', ...args);
-  const [known] = fullKnown(first);
+  const [known] = deltaEntries(first);
   const markerStart = first.lastIndexOf('\nNEXT_KNOWN:');
   assert.ok(markerStart > 0);
   assert.ok(first.slice(0, markerStart + 1).endsWith(suffix));
-  assert.equal(run('recall', '--known', known, ...args), `${asRef(known)}${suffix}${nextKnownLine([known])}`);
+  assert.equal(run('recall', '--known', known, ...args), `${asRef(known)}${suffix}${nextKnownLine([])}`);
   const list = run('recall', '--list', ...args);
   assert.match(list, /^\[0001\] /mu);
   assert.doesNotMatch(list, /\[@|REF@|# 排障步骤/u);
@@ -222,16 +238,16 @@ test('增量与全 REF 保留 Wiki 候选、索引与取代线索', (t) => {
 // Then：统一退出 1，不产生召回输出，不创建库；增量参数不得被默默忽略。
 test('拒绝非法 known、重复参数及互斥输出模式', (t) => {
   const { root, result } = project(t);
-  const known = '0001@0123ab';
+  const known = '0001@A_-';
   const bad = [
     [['--known'], /--known 需要取值/u],
     [['--known', ''], /--known 需要取值/u],
     [['--known', '--incremental'], /--known 需要取值/u],
-    ...['1@0123ab', '00001@0123ab', '0001@0123a',
-      '0001@0123abc', '0001@0123AB', '0001@@0123ab',
+    ...['1@Ab1', '00001@Ab1', '0001@Ab', '0001@Ab12', '0001@0123ab',
+      '0001@0123456789abcdef', '0001@a+b', '0001@a/b', '0001@@12',
       ` ${known}`, `${known}\n`, `${known},`, `,${known}`]
       .map((value) => [['--known', value], /--known 需要逗号分隔/u]),
-    [['--known', `${known},0001@fedcba`], /--known 不允许重复编号/u],
+    [['--known', `${known},0001@fed`], /--known 不允许重复编号/u],
     [['--known', known, '--known', known], /重复 recall 选项: --known/u],
     [['--incremental', '--incremental'], /重复 recall 选项: --incremental/u],
     [[`--known=${known}`], /未知 recall 选项/u],
@@ -261,6 +277,6 @@ test('增量保持哨兵边界和无正文状态', (t) => {
   assert.equal(run('recall', '--incremental', '--', query), `${plain}NEXT_KNOWN:\n`);
   assert.match(plain, /没有相关项目记忆/u);
   assert.match(missing.run('recall', '--incremental', '--', query), /缺少项目记忆库/u);
-  assert.match(missing.run('recall', '--known', '0001@0123ab', '--no-load', '--', query), /已跳过/u);
+  assert.match(missing.run('recall', '--known', '0001@A_-', '--no-load', '--', query), /已跳过[\s\S]*NEXT_KNOWN:\n$/u);
   assert.deepEqual(fs.readdirSync(missing.root), []);
 });

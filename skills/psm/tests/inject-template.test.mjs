@@ -16,15 +16,18 @@ test('模板提取：归一化 BOM/CRLF 并只取独占成行的第一个块', (
   assert.equal(normalizeTemplateText('﻿a\r\nb  \r\n'), 'a\nb');
 });
 
-test('模板内容：增量召回规则要求跨问题传递 NEXT_KNOWN', () => {
-  // Given：实际注入模板包含 PSM 规则块
-  // When：读取并提取规则块
-  // Then：规则明确要求 NEXT_KNOWN、跨问题传递和上下文失效时清空
-  const template = fs.readFileSync(fileURLToPath(new URL('../assets/psm-inject-tpl.md', import.meta.url)), 'utf8');
-  const rule = extractRuleBlock(template);
-  assert.match(rule, /NEXT_KNOWN/u);
-  assert.match(rule, /跨问题原样传递/u);
-  assert.match(rule, /省略即清空/u);
+// Given：项目注入和显式 Skill 都会引导 Agent 连续召回。
+// When：分别读取两条实际入口的清单说明。
+// Then：两者都要求按编号合并增量，空增量保留，压缩后清空。
+test('模板和 Skill 区分 NEXT_KNOWN 增量与完整输入', () => {
+  const read = (file) => fs.readFileSync(fileURLToPath(new URL(file, import.meta.url)), 'utf8');
+  for (const rule of [extractRuleBlock(read('../assets/psm-inject-tpl.md')), read('../SKILL.md')]) {
+    assert.match(rule, /NEXT_KNOWN.*增量/u);
+    assert.match(rule, /按编号合并/u);
+    assert.match(rule, /空增量保留/u);
+    assert.match(rule, /Compact.*清空/u);
+    assert.match(rule, /3 位.*版本|版本.*3 位/u);
+  }
 });
 
 /**

@@ -2,6 +2,12 @@
 
 All notable changes to this skill will be documented in this file.
 
+## [5.4.0] - 2026-12-27
+
+### Changed / 更改
+- 精简 Skill 常驻入口，按任务加载库管理、策展和行动计划。
+- 增量文本协议不兼容旧清单：版本改为 3 位 Base64URL；`NEXT_KNOWN` 只回传新增或变化项。调用方按编号合并，空增量保留；升级时用 `--incremental` 重启。原命中集、顺序、存储及非增量输出不变。
+
 ## [5.3.1] - 2026-12-27
 
 ### Changed / 更改

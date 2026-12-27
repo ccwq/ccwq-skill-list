@@ -1,6 +1,6 @@
 {
   "name": "psm-cli.js",
-  "runtime_version": "5.3.1",
+  "runtime_version": "5.4.0",
   "hashes": {
     "402db2f5f3cb5dd05188842991108c432ba80d01ba328972f91280497661ce36": {
       "built_from": [
@@ -766,6 +766,24 @@
       ]
     },
     "492941c05a2e1d621145c79b984ebdca6bbbdcc8f8a18a84c115769fbac4504c": {
+      "built_from": [
+        "memory-store.mjs",
+        "memory-lock.mjs",
+        "evidence-ledger.mjs",
+        "memory-tags.mjs",
+        "memory-cache.mjs",
+        "data-root.mjs",
+        "memory-tokenizer.mjs",
+        "memory-retrieval.mjs",
+        "wiki-recall.mjs",
+        "wiki-io.mjs",
+        "wiki-save.mjs",
+        "viewer-server.mjs",
+        "viewer-page.mjs",
+        "psm-cli-core.mjs"
+      ]
+    },
+    "d2608a83a6ee647747771174eedd42524e4a9d8db29d1afbf27e93cf9e634c27": {
       "built_from": [
         "memory-store.mjs",
         "memory-lock.mjs",

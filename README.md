@@ -81,7 +81,7 @@ npx -y skills add https://github.com/ccwq/ccwq-skill-list --agent claude-code --
 | `pro-grilling` | 手动逐层厘清复杂决策，在共同理解前保持只读 | [速查](#pro-grilling) · [SKILL](skills/pro-grilling/SKILL.md) |
 | `progressive-doc` | 用渐进式披露结构创建、改写或审查中文技术文章 | [速查](#progressive-doc) · [SKILL](skills/progressive-doc/SKILL.md) |
 | `prompt-refine` | 仅显式调用的提示词优化器：语义去重、分层归并、结构重构与深度文言凝练，默认保义，支持 `--l1/--l2/--l3/--l-full` 分级输出 | [速查](#prompt-refine) · [SKILL](skills/prompt-refine/SKILL.md) |
-| `psm` | 用单文件 CLI 维护项目结论与固定根 Wiki；裸 `recall` 输出正文纯文本（`--json` 出旧契约、`--list` 出候选简表），`--incremental`/`--known` 做增量召回，Wiki 按需定向读取；附 Web 预览与离线手册 | [速查](#psm) · [README](skills/psm/README.md) · [手册](skills/psm/manual.html) |
+| `psm` | 用单文件 CLI 维护项目结论与固定根 Wiki；裸 `recall` 输出正文纯文本（`--json` 出旧契约、`--list` 出候选简表），轻量入口按需加载，`NEXT_KNOWN` 仅回传增量，Wiki 按需定向读取；附 Web 预览与离线手册 | [速查](#psm) · [README](skills/psm/README.md) · [手册](skills/psm/manual.html) |
 | `rd-mode` | 远程开发模式规则，统一通过 `abc` 命令操作 host 浏览器 | [速查](#rd-mode) · [README](skills/rd-mode/README.md) |
 | `reptlite` | 显式调用的轻量任务简报：周期简报、立即简报与状态查询，含耗时与子 Agent 状态 | [速查](#reptlite) · [SKILL](skills/reptlite/SKILL.md) |
 | `skill-to-prompt` | 把技能源文提炼为文言式执行提示词，删除低频分支并以 `agent-skill` 标签封装 | [速查](#skill-to-prompt) · [SKILL](skills/skill-to-prompt/SKILL.md) |
@@ -1041,8 +1041,8 @@ CLI 按任务正文排序，支持中文与技术标识符连写（如 `zgo-prox
 
 - `--lean` 显式输出同一检索结果的纯文本：原文保留一次，省略 JSON 包装、审计和重复正文，保留必要状态与 Wiki 候选。可与 `--wiki-page` 同用。尚未通过真实宿主验收，宿主不默认启用。
 - `--list` 单独用于定位：输出候选简表，记忆与 Wiki 线索合计至多 5 条，每条至多 60 字符并标明省略；与 `--json`、`--lean`、`--wiki-page` 互斥。
-- `--incremental` 做增量召回：候选集与顺序不变，记录头加最多 6 位小写 hex 版本标记，正文逐字保留；文本输出末尾追加 `NEXT_KNOWN` 完整清单。
-- `--known <id@version,...>` 声明「这些记录的完整正文仍在上下文里」：清单内记录只出 `[编号][类型][REF@版本]` 短引用，仍属命中；编号与版本同时匹配才出短引用，版本已变则重发原文。下一轮应原样传递 `NEXT_KNOWN`，换问题不重置；省略清单即清空。隐含 `--incremental`，与 `--list`、`--json`、`--wiki-page` 互斥。格式见 [CLI 契约](skills/psm/references/cli-contract.md#召回与-wiki-页)。
+- `--incremental` 保留候选、顺序和正文，记录头带 3 位 Base64URL 版本（区分大小写）。末行 `NEXT_KNOWN` 只列本轮新增或版本变化项，空行标记表示无变化。
+- `--known <id@version,...>` 传同项目仍完整可见的全部正文标识；编号与版本均匹配时只出 `[编号][类型][REF@版本]`。下轮将本轮 `NEXT_KNOWN` 按编号合并到原清单（同号替换），换问题不重置；压缩后重新 `--incremental`。隐含 `--incremental`，与 `--list`、`--json`、`--wiki-page` 互斥。见 [CLI 契约](skills/psm/references/cli-contract.md#召回与-wiki-页)。
 - Wiki 定向：用 `--wiki-need procedure` 查步骤，或用 `major-change` 核对取代关系。需要候选页正文再用同一查询与模式加 `--wiki-page <link>`。
 
 `--json`、`--lean`、`--list`、`--incremental` 与 `--known` 是 CLI 输出入口，不是新的斜杠命令参数。既有 JSON 消费方（外部脚本、宿主适配器）无需改动；需要精简首轮时显式加 `--lean`。
@@ -1064,7 +1064,7 @@ npm 客户端的 `--view-memory` 等同 `preview`。其他命令与下方单文�
 
 已退役的暂存入口：`-a` / `--stage-candidate`、`-c` / `--cache-write`（含旧组合 `-a -c`）在选项位置出现即整次报停；CLI 的 `cache add`/`cache apply`/`cache discard`/`cache prune` 一并退役。旧项目遗留的 `cache.jsonl` 保持原状，用户点名才用 `cache list`/`cache show` 只读复核。
 
-讨论量默认预计约 3 轮、复杂时可展开；以结论和具体操作授权为准，详见 [讨论轮次与结束条件](skills/psm/SKILL.md#讨论轮次与结束条件)。
+讨论量默认预计约 3 轮、复杂时可展开；以结论和具体操作授权为准，详见 [讨论轮次与结束条件](skills/psm/references/curation.md#讨论轮次与结束条件)。
 
 活动目录 4.0.0 起唯一为 `.psm/`。旧目录名 `.project-self-memory/` 已废弃：检测到它且 `.psm/` 不存在时进入「待迁移」状态，读、写与召回全部停用，需用 `migrate-slot` 一次性搬迁（先只读预览，确认后 `--apply`；逐文件校验一致后才删除旧目录）。所有命令均可附 `--project-root <path>`。不记录凭据、个人数据、易失机器状态或未经验证推断。
 
@@ -1088,7 +1088,7 @@ node <skill-path>/runtime-dist/psm-cli.js recall -- "zgo的证书怎么续签"
 node <skill-path>/runtime-dist/psm-cli.js recall --json -- "zgo的证书怎么续签"
 node <skill-path>/runtime-dist/psm-cli.js recall --list -- "zgo的证书怎么续签"
 node <skill-path>/runtime-dist/psm-cli.js recall --incremental -- "zgo的证书怎么续签"
-node <skill-path>/runtime-dist/psm-cli.js recall --known 0001@1a2b3c -- "zgo的证书怎么续签"
+node <skill-path>/runtime-dist/psm-cli.js recall --known 0001@aB3 -- "zgo的证书怎么续签"
 node <skill-path>/runtime-dist/psm-cli.js recall --wiki-need major-change -- "zgo 网关切流量"
 node <skill-path>/runtime-dist/psm-cli.js read --type pitfall
 node <skill-path>/runtime-dist/psm-cli.js add --type fact --content-file conclusion.txt

@@ -4251,9 +4251,9 @@ min_freshness: ${config.min_freshness}
   function parseRecallKnown(value) {
     const known = new Map();
     for (const item of value.split(',')) {
-      const match = /^(\d+)@([a-f0-9]{6})$/u.exec(item);
+      const match = /^(\d+)@([A-Za-z0-9_-]{3})$/u.exec(item);
       if (match?.[0] !== item || !canonicalId(match[1])) {
-        throw Error('--known 需要逗号分隔的 <id@version,...>；版本必须为 6 位小写十六进制，不允许空白或空项');
+        throw Error('--known 需要逗号分隔的 <id@version,...>；版本必须为 3 位 Base64URL（区分大小写），旧清单请用 --incremental 重新召回');
       }
       const [, id, version] = match;
       if (known.has(id)) throw Error(`--known 不允许重复编号: ${id}`);
@@ -4556,27 +4556,22 @@ min_freshness: ${config.min_freshness}
 
   function incrementalRecordVersion({ id, type, content }, projectRoot) {
     // 从本轮交付的原文计算，按项目隔离；无关记录变化不影响该标识。
-    return shaBytes(JSON.stringify([projectRoot, id, type, content])).slice(0, 6);
+    // 3 个 Base64URL 字符保留 18 位；仅用于召回提示，不替代写入校验的 record_version。
+    return crypto.createHash('sha256').update(JSON.stringify([projectRoot, id, type, content]))
+      .digest('base64url').slice(0, 3);
   }
 
   function incrementalRecallContext(records, known, projectRoot) {
-    return records.map(({ id, type, type_label, content }) => {
-      const version = incrementalRecordVersion({ id, type, content }, projectRoot);
-      const head = `[${id}][${type_label}]`;
-      return known.get(id) === version ? `${head}[REF@${version}]` : `${head}[@${version}] ${content}`;
+    // 只把本次真正交付全文的记录列入增量；REF 和未命中的旧项由调用方保留。
+    const delta = [];
+    const context = records.map((record) => {
+      const version = incrementalRecordVersion(record, projectRoot);
+      const head = `[${record.id}][${record.type_label}]`;
+      if (known.get(record.id) === version) return `${head}[REF@${version}]`;
+      delta.push(`${record.id}@${version}`);
+      return `${head}[@${version}] ${record.content}`;
     }).join('\n\n');
-  }
-
-  /**
-   * 合并下一轮完整 known：保留输入清单的顺序，本轮记录按 ID 更新版本或追加。
-   * 该状态只在增量文本协议中回传，不写入项目记忆库，也不改变检索选择。
-   */
-  function nextIncrementalKnown(records, known, projectRoot) {
-    const next = new Map(known ?? []);
-    for (const { id, type, content } of records ?? []) {
-      next.set(id, incrementalRecordVersion({ id, type, content }, projectRoot));
-    }
-    return Array.from(next, ([id, version]) => `${id}@${version}`).join(',');
+    return { context, delta };
   }
 
   function recallText(payload, candidates, { list, known, records }) {
@@ -4589,9 +4584,9 @@ min_freshness: ${config.min_freshness}
     }
     // 增量只替换本轮已选正文的呈现，状态与 Wiki 仍取原召回结果。
     const incremental = known !== null;
-    const context = incremental && payload.memoryContext
+    const { context, delta } = incremental && payload.memoryContext
       ? incrementalRecallContext(records, known, paths().root)
-      : payload.memoryContext;
+      : { context: payload.memoryContext, delta: [] };
     const lines = [context || status];
     for (const { link, label } of candidates) lines.push(`Wiki ${link} — ${label.replace(/\s+/gu, ' ')}`);
     if (payload.wiki.index?.length) lines.push('Wiki 索引：wiki/index.md。');
@@ -4600,10 +4595,7 @@ min_freshness: ${config.min_freshness}
       lines.push(`Wiki 取代线索：${target} — ${label}。须核对适用环境与取代关系。`);
     }
     if (payload.wiki.reason && !payload.recallReadFailed) lines.push(`Wiki：${payload.wiki.reason}`);
-    if (incremental) {
-      const nextKnown = nextIncrementalKnown(records, known, paths().root);
-      lines.push(nextKnown ? `NEXT_KNOWN: ${nextKnown}` : 'NEXT_KNOWN:');
-    }
+    if (incremental) lines.push(delta.length ? `NEXT_KNOWN: ${delta.join(',')}` : 'NEXT_KNOWN:');
     return console.log(lines.join('\n'));
   }
 
@@ -5380,7 +5372,7 @@ const core = coreFactory({});
 
 // 发行信息随产物内联：消费项目不需要额外的清单文件。
 const release = {
-  runtimeVersion: "5.3.1",
+  runtimeVersion: "5.4.0",
   knownRuntimeHashes: ["402db2f5f3cb5dd05188842991108c432ba80d01ba328972f91280497661ce36"],
   knownViewerHashes: ["0ecad1b05ee551947cb909bd37c2483857c639e0c464be298992755c3047816c","92926da30ab989988db85f33ec1d3a985989303fff664fe0097e8afe17b14ac4","6bbf63e788262f8815caa0665afb8ba089edf50986dccd49c58983e4fd228353","e73c089a2fe16d938ae977ab305b41a0d9713a00fbe6ba0c79fe3c3af3fe5485","bf9cfb7b9599cee24ed506ae47f69d955e6d7e3e45425db4dac3eb20ab2938b7","40589187a693e4d2a4328bc563887ebf51df6797e6ff09c1041fbd8f57cacadc","f11f86a6c3a7af76747adb53f75fb4dd84a1acc96dce01f51e6008f4a1f5bc37","79f9a7ab5fe8b7b56258b04a01542a3a91dcaa53ac3e14b6fdf985b6cb065ab8","16d6d8f05783d156fdbca5a38033bd3756aa61c581a1d96788de5a8cbeff08c2","4303683b6d96a35b8c4b76958a3eebf30d76166be63619c97c06f0824e7a0e16","7ad7d0dcdbfc01b7a82b24f7508a7ebb5ebb07ed9052eaae41c06061db9712f7","f95284a950a7cec1b35f1e847bf94ec88fff509f27805c41eda55ff6a59704c3","37394fac5db93becbb3b2b221dcfd260e794c971f372a2b31f4281e8a512207b","6152aa7efe83efe12cff86168e19652d144964767aa2305f3f44faf1b9fcff35","f785748a59931a0edf1b3b80050e0267c28ea92aab08432f83e08aa9ab218d27","92c487d98b8618395c489a3ed26a2236d59f7cea3893251efbb22601ceaa54ba","67ee78bf9f79f7c7fcf22051822e53201bac603d20ad360ae5d2334c43f7434f","9798a7b7c324fa2dde7b03d283075eae51590f9f3627e8b42652d8602b54947c","4baca30ab4532dc9da74480b1d6316055524a5a385af51904330d4e378a87902","88137cb4b053f329d3234b47c9f4ccc12717fd089995d06bdc292f37d9c4ef8f","9c6bec1f3d67bd7a699f77e92cab76e4fbdad648c9dca62b7d3eb91c381c92f9","286679e52510622dbf5e9a363f32b233145a3b0b3016de4cc5d75a255c9e6b4e","d193207e49ef04e700ebaa368f10d0cd2d076867c5a0b052c132e436730f05cc","436cc1c497ff8ec90c8139a0355d884fa27d53952a45885e16571d3048bd49d4","e9379af28d5aabb9061b263e6ff760fd109c1334a6305605202535d05757c267","2f293ef7748e3d0eecc743622181345f8a264c5ebc3792bda4db929d33ef1e87","c4f9467beb7dae37dff55a7f8eb70e2acb94019e6f8c2a1a6782b46caf8ff10e","4fcfc56f9ef032f12c59b6c198ac5add31de69372c77cdb1d2f20cd80c5a7658","cdc43635bbaa01149747f145a0debdf6f0d6e58c3031d07ce6efa8d868a1b7df","0201445aa16e4267179695d28e41467c99eeeb7b5e4ace4740c8c2f9848dcadf","9e2cf0e401e3cfd0c5b9ca445bb3af01d2db6465c7b1ce15380b97c9479a9780","c22d59bb6d3d6e9f5567368f2e0ae295b0ac94c80d477bec0daa90ba19e16537","11387c49bc22408c363ee8286957d9163d8947713fc8bdb6ca269ca06301ba5a"],
 };

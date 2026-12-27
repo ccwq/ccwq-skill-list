@@ -59,7 +59,7 @@ npx -y skills add https://github.com/ccwq/ccwq-skill-list --agent claude-code --
 
 **5.2.1 库内 README 命令示例改用 npx**：`--setup` 生成的 `.psm/README.md` 不再写 `<psm-skill-dir>` 占位路径与旧查看器文案，统一给出 `npx @ccwq/psm` 的只读常用命令示例（`preview`、`recall`、`read`、`library-status`、`catalog --by tag`）；模板移除 `hasLegacyViewer` 分支。Skill 面向人的文档（README、runtime 参考）同步改用 npx 写法；`SKILL.md` 给 Agent 的 `node <skill-path>/runtime-dist/psm-cli.js` 指令与 `setup.mjs` 的 node 入口保留。数据目录、存储格式与 CLI 契约不变。
 
-**5.3.1 召回增量召回**：`recall` 支持 `--incremental` 与 `--known <id@version,...>`，并在增量文本输出末尾追加 `NEXT_KNOWN`。候选集、顺序与原文都不变，只改正文交付的重复度：`--incremental` 让记录头带最多 6 位版本标记（`[编号][类型][@版本] 正文`），`--known` 清单内的记录只出 `[编号][类型][REF@版本]` 短引用、仍属命中；编号与版本同时匹配才出短引用，版本已变则重发原文；下一轮原样传递 `NEXT_KNOWN`，换问题不重置，省略清单即清空。`--known` 隐含 `--incremental`，与 `--list`、`--json`、`--wiki-page` 互斥。裸 `recall` 与 `--lean` 输出不变。根规则注入模板同步指向增量召回。数据目录与存储格式不变。
+**5.4.0 轻量召回**：普通调用只加载入口，库管理、策展和评测计划按需读取。增量文本协议改为 3 位版本和差量回传；旧清单请丢弃，用 `--incremental` 重新开始。已接入项目可通过 `/psm --setup` 预览并确认更新旧规则。存储格式、召回范围、排序、裸 `recall`、`--lean` 和 JSON 不变。
 
 
 ## 快速开始
@@ -83,13 +83,13 @@ npx @ccwq/psm recall --json -- "zgo的证书怎么续签"
 npx @ccwq/psm recall --list -- "zgo的证书怎么续签"
 # 增量召回：记录头带版本标记，正文逐字保留
 npx @ccwq/psm recall --incremental -- "zgo的证书怎么续签"
-# 增量召回（已知正文仍在上下文）：清单内记录只出 [编号][类型][REF@版本] 短引用；输出末尾的 NEXT_KNOWN 可原样用于下一轮
-npx @ccwq/psm recall --known 0001@1a2b3c -- "zgo的证书怎么续签"
+# 后续传完整清单；返回的 NEXT_KNOWN 只含本轮新交付的版本
+npx @ccwq/psm recall --known 0001@aB3 -- "zgo的证书怎么续签"
 # 定向查 Wiki：procedure 查步骤，major-change 核对取代关系
 npx @ccwq/psm recall --wiki-need procedure -- "zgo以前怎么排查"
 ```
 
-增量召回只改正文交付的重复度：候选集、顺序与原文都不变。每次增量文本输出末尾都有 `NEXT_KNOWN: <id@version,...>`，下一轮应原样传递完整清单。`--known` 的每一项是 `<编号>@<版本>`（版本为最多 6 位小写 hex），从召回输出原样复制；只有编号与版本同时匹配才出短引用，版本已变则重发原文；换问题不重置清单，省略清单即清空。增量与 `--list`、`--json`、`--wiki-page` 互斥。参数细节见 [CLI contract](references/cli-contract.md#召回与-wiki-页)。
+例如，传入 `0001@aB3`，末行返回 `NEXT_KNOWN: 0002@x-y`，下轮就传 `0001@aB3,0002@x-y`；如果返回 `NEXT_KNOWN: 0001@Z_0`，只替换同编号的旧版本。空 `NEXT_KNOWN:` 不清空。只保留同项目仍完整可见的正文，压缩后重新开始。详见 [CLI 契约](references/cli-contract.md#召回与-wiki-页)。
 
 在目标项目根目录运行 npm 客户端即可；它与 Skill 随附的运行时是同一份实现。运行时的定位规则见 [SKILL.md](SKILL.md#运行时定位)（Codex 装在 `.agents/skills/psm/`，Claude Code 装在 `.claude/skills/psm/`）。
 
@@ -181,7 +181,7 @@ MemorySession
 
 暂存流程已退役：新版不提供暂存或批量落库，`cache add`/`cache apply`/`cache discard`/`cache prune` 与 `-a`/`-c` 及其长写法全部停用（见 [SKILL.md](SKILL.md#入口分流)）。用户主动要求并授权具体内容后才用 CLI 写入；不会在普通任务收尾主动提议。
 
-旧项目遗留的 `cache.jsonl` 保持原状：接入只报告未审数量和位置，不以清空为接入条件。用户点名时用 `cache list`/`cache show` 只读复核（含失效标记与「原正文 vs 现状」对照），按当前证据重新评估并走新版收尾确认；重复内容跳过，不能排除重复的评分不补记。复核或拒绝都不标记、不删除旧候选，不重建队列。详见 [SKILL.md](SKILL.md#旧候选只读复核)。
+旧项目遗留的 `cache.jsonl` 保持原状：接入只报告未审数量和位置，不以清空为接入条件。用户点名时用 `cache list`/`cache show` 只读复核（含失效标记与「原正文 vs 现状」对照），按当前证据重新评估并走新版收尾确认；重复内容跳过，不能排除重复的评分不补记。复核或拒绝都不标记、不删除旧候选，不重建队列。详见 [SKILL.md](references/curation.md#旧候选只读复核)。
 
 ## 可选主题标签
 

@@ -1,6 +1,6 @@
 # Wiki 收尾确认与分开写入（工单 09）
 
-本文详述宿主如何在收尾时分开采纳 Wiki 页与短判断的完整契约。概述见 [SKILL.md 的「保存与评分」](../SKILL.md#保存与评分)；只读召回边界见 [wiki-recall.md](wiki-recall.md)。
+本文详述宿主如何在收尾时分开采纳 Wiki 页与短判断的完整契约。概述见 [「保存与评分」](curation.md#保存与评分)；只读召回边界见 [wiki-recall.md](wiki-recall.md)。
 
 ## 运行时 seam
 

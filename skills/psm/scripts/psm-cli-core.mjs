@@ -887,9 +887,9 @@ min_freshness: ${config.min_freshness}
   function parseRecallKnown(value) {
     const known = new Map();
     for (const item of value.split(',')) {
-      const match = /^(\d+)@([a-f0-9]{6})$/u.exec(item);
+      const match = /^(\d+)@([A-Za-z0-9_-]{3})$/u.exec(item);
       if (match?.[0] !== item || !canonicalId(match[1])) {
-        throw Error('--known 需要逗号分隔的 <id@version,...>；版本必须为 6 位小写十六进制，不允许空白或空项');
+        throw Error('--known 需要逗号分隔的 <id@version,...>；版本必须为 3 位 Base64URL（区分大小写），旧清单请用 --incremental 重新召回');
       }
       const [, id, version] = match;
       if (known.has(id)) throw Error(`--known 不允许重复编号: ${id}`);
@@ -1192,27 +1192,22 @@ min_freshness: ${config.min_freshness}
 
   function incrementalRecordVersion({ id, type, content }, projectRoot) {
     // 从本轮交付的原文计算，按项目隔离；无关记录变化不影响该标识。
-    return shaBytes(JSON.stringify([projectRoot, id, type, content])).slice(0, 6);
+    // 3 个 Base64URL 字符保留 18 位；仅用于召回提示，不替代写入校验的 record_version。
+    return crypto.createHash('sha256').update(JSON.stringify([projectRoot, id, type, content]))
+      .digest('base64url').slice(0, 3);
   }
 
   function incrementalRecallContext(records, known, projectRoot) {
-    return records.map(({ id, type, type_label, content }) => {
-      const version = incrementalRecordVersion({ id, type, content }, projectRoot);
-      const head = `[${id}][${type_label}]`;
-      return known.get(id) === version ? `${head}[REF@${version}]` : `${head}[@${version}] ${content}`;
+    // 只把本次真正交付全文的记录列入增量；REF 和未命中的旧项由调用方保留。
+    const delta = [];
+    const context = records.map((record) => {
+      const version = incrementalRecordVersion(record, projectRoot);
+      const head = `[${record.id}][${record.type_label}]`;
+      if (known.get(record.id) === version) return `${head}[REF@${version}]`;
+      delta.push(`${record.id}@${version}`);
+      return `${head}[@${version}] ${record.content}`;
     }).join('\n\n');
-  }
-
-  /**
-   * 合并下一轮完整 known：保留输入清单的顺序，本轮记录按 ID 更新版本或追加。
-   * 该状态只在增量文本协议中回传，不写入项目记忆库，也不改变检索选择。
-   */
-  function nextIncrementalKnown(records, known, projectRoot) {
-    const next = new Map(known ?? []);
-    for (const { id, type, content } of records ?? []) {
-      next.set(id, incrementalRecordVersion({ id, type, content }, projectRoot));
-    }
-    return Array.from(next, ([id, version]) => `${id}@${version}`).join(',');
+    return { context, delta };
   }
 
   function recallText(payload, candidates, { list, known, records }) {
@@ -1225,9 +1220,9 @@ min_freshness: ${config.min_freshness}
     }
     // 增量只替换本轮已选正文的呈现，状态与 Wiki 仍取原召回结果。
     const incremental = known !== null;
-    const context = incremental && payload.memoryContext
+    const { context, delta } = incremental && payload.memoryContext
       ? incrementalRecallContext(records, known, paths().root)
-      : payload.memoryContext;
+      : { context: payload.memoryContext, delta: [] };
     const lines = [context || status];
     for (const { link, label } of candidates) lines.push(`Wiki ${link} — ${label.replace(/\s+/gu, ' ')}`);
     if (payload.wiki.index?.length) lines.push('Wiki 索引：wiki/index.md。');
@@ -1236,10 +1231,7 @@ min_freshness: ${config.min_freshness}
       lines.push(`Wiki 取代线索：${target} — ${label}。须核对适用环境与取代关系。`);
     }
     if (payload.wiki.reason && !payload.recallReadFailed) lines.push(`Wiki：${payload.wiki.reason}`);
-    if (incremental) {
-      const nextKnown = nextIncrementalKnown(records, known, paths().root);
-      lines.push(nextKnown ? `NEXT_KNOWN: ${nextKnown}` : 'NEXT_KNOWN:');
-    }
+    if (incremental) lines.push(delta.length ? `NEXT_KNOWN: ${delta.join(',')}` : 'NEXT_KNOWN:');
     return console.log(lines.join('\n'));
   }
 
