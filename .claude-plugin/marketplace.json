@@ -188,6 +188,13 @@
       "category": "writing"
     },
     {
+      "name": "auq",
+      "source": "./skills/auq",
+      "description": "需要向用户提问、征询偏好、厘清需求或确认决策时，优先使用当前环境适配的交互式问答工具",
+      "version": "1.0.0",
+      "category": "productivity"
+    },
+    {
       "name": "bash-completion",
       "source": "./skills/bash-completion",
       "description": "配置、安装或排查 Bash 补全体验：普通 Tab 候选、fzf 模糊选择与快捷键、ble.sh 实时建议与高亮、zoxide 跳转，以及组件启动顺序与冲突；附静态探针与实验性 PTY 验证器",

@@ -57,6 +57,7 @@ npx -y skills add https://github.com/ccwq/ccwq-skill-list --agent claude-code --
 | `advise-motion-effects` | 动效与视觉特效工程顾问，把目标效果拆解到 20 项工具的能力与功能入口 | [速查](#advise-motion-effects) · [SKILL](skills/advise-motion-effects/SKILL.md) |
 | `agent-human-debug` | Agent 主导、用户在目标环境执行的跨平台联调；原 `joint-debugging` 用户改用此项 | [速查](#agent-human-debug) · [README](skills/agent-human-debug/README.md) |
 | `aria-filedown` | 手动授权的 aria2 下载；支持 Windows x64 用户级安装与复用，默认保存到系统 Downloads | [速查](#aria-filedown) · [SKILL](skills/aria-filedown/SKILL.md) |
+| `auq` | 需要提问、征询偏好或确认决策时，优先使用适配的交互式问答工具 | [速查](#auq) · [SKILL](skills/auq/SKILL.md) |
 | `bash-completion` | 配置与排查 Bash 补全：Tab、fzf、ble.sh、zoxide 及启动顺序冲突 | [速查](#bash-completion) · [SKILL](skills/bash-completion/SKILL.md) |
 | `chatgpt-web-skill` | 在指定 ChatGPT Project 中受授权地调查、生成/编辑图片与结构化审查，核验归属和完整发送 | [速查](#chatgpt-web-skill) · [README](skills/chatgpt-web-skill/README.md) |
 | `txsum` | 对原文做分层保真总结：候选标题、精炼摘要、扩展摘要、观点与结构化总结 | [速查](#txsum) · [SKILL](skills/txsum/SKILL.md) |
@@ -195,6 +196,16 @@ python skills/aria-filedown/scripts/aria2-wrapper.py --progress jsonl -- --dir "
 查找优先级：`ARIA2C_BIN` → `PATH` → `--install-dir` 或 `ARIA2C` → 用户级共享目录。默认安装到 `%LOCALAPPDATA%/aria-filedown/aria2/1.37.0/windows-x64`；未设置 `LOCALAPPDATA` 时使用用户主目录下的 `AppData/Local`。其他平台优先使用系统包管理器，或用 `ARIA2C_BIN` 指定现有二进制的绝对路径。
 
 代理查找顺序、授权边界与日志约定见 [SKILL.md](skills/aria-filedown/SKILL.md)。
+
+---
+
+### auq
+
+需要向用户提问、征询偏好、厘清需求或确认决策时，优先使用当前环境适配的交互式问答工具。
+
+工具映射与兼容性说明见 [references/TOOLS.md](skills/auq/references/TOOLS.md)。有选项时使用结构化选择，并等待用户回答后再继续依赖该回答的工作。
+
+详情见 [SKILL.md](skills/auq/SKILL.md)。
 
 ---
 

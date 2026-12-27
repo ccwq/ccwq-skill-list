@@ -23,11 +23,11 @@
     "./skills/progressive-doc",
     "./skills/rd-mode",
     "./skills/claude-proj-skill-linker",
-    "./skills/handoff-portable",
     "./skills/skill-to-prompt",
     "./skills/advise-motion-effects",
     "./skills/reptlite",
     "./skills/txsum",
-    "./skills/prompt-refine"
+    "./skills/prompt-refine",
+    "./skills/auq"
   ]
 }
