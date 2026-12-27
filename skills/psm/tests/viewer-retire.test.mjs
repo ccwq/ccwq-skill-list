@@ -2,7 +2,7 @@
 //
 // 契约：新版查看器不再显示暂存区面板；/api/cache/:id/apply、/api/cache/:id/discard、
 // /api/cache/prune 三条写路由不再落库/标记/清理——POST 一律 410 明确退役报停，
-// 不写入 cache.jsonl、不写 memory.md/evidence.jsonl、不动备份。快照 cache 节
+// 不写入 cache.jsonl、不写 memory.md/evidence.jsonl。快照 cache 节
 // 保留只读复核（pending 分组 + stale 派生 + current 对照），正式记忆、标签、
 // 检索、评分、证据及记录 PATCH 等查看器其他功能不受影响。
 //
@@ -55,7 +55,7 @@ function seedCandidate(root, entry) {
   return line;
 }
 
-/** 库目录逐文件 SHA-256（含备份目录），证明退役路径零字节触碰。 */
+/** 库目录逐文件 SHA-256，证明退役路径零字节触碰。 */
 function libraryHashes(root) {
   const base = dataBase(root);
   const out = new Map();
@@ -172,7 +172,7 @@ test('viewer staging entry is retired', async (t) => {
      * Given：含 pending 旧候选的库，查看器已启动
      * When：POST apply（带与不带 content）、POST discard、POST prune（带/不带 older_than_days）
      * Then：全部 410 STAGING_RETIRED，报停文案指向收尾确认与只读复核；
-     *       cache.jsonl 逐字节不变、memory.md 不变、无备份目录新增
+     *       cache.jsonl 逐字节不变、memory.md 不变、不产生额外目录
      * 背景：spec §6.3 暂存移除——退役明确失败，不转换成直接写入；§6.5 不标记不删除
      */
     const root = project(store('0002') + record('0001', '退役守卫记录'));

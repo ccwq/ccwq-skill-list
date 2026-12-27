@@ -86,7 +86,7 @@ test('add strips the trailing newline of content files', () => {
  * Given：库中有一条历史多行记录
  * When：update 提交新的多行正文
  * Then：拒绝且账本与 memory.md 都不变（校验先于账本副作用）
- * 防回归：不合格正文在校验前追加账本事件或备份，留下部分提交
+ * 防回归：不合格正文在校验前追加账本事件，留下部分提交
  */
 test('update rejects new multiline content before any ledger side effect', () => {
   const root = temp(); init(root);

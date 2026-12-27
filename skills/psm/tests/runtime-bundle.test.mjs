@@ -252,7 +252,7 @@ test('preview and CLI share one store and one concurrency contract', async () =>
     const snapshot = await fetch(`${base}/api/snapshot`, { headers: { Authorization: `Bearer ${token}` } }).then((r) => r.json());
     const revision = snapshot.store_revision;
 
-    // CLI 侧写入：走既有锁、备份与原子替换。
+    // CLI 侧写入：走既有锁与原子替换。
     const body = path.join(dir, 'cli-write.txt');
     fs.writeFileSync(body, 'CLI 写入的结论');
     runIn(dir, file, 'add', '--type', 'fact', '--content-file', body);

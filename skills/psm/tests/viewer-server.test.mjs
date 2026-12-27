@@ -583,7 +583,7 @@ test('apply add route is retired with 410 and zero side effects', async () => {
    * Given：一条 pending 旧候选，查看器已启动
    * When：POST /api/cache/:id/apply（带当前 store_revision，含 content 改写）
    * Then：410 STAGING_RETIRED；memory.md 不出现候选正文、cache.jsonl 逐字节不变、
-   *       无备份目录（spec §6.3 暂存移除，§6.5 不标记不落库）
+   *       不产生额外目录（spec §6.3 暂存移除，§6.5 不标记不落库）
    * 防回归：退役路由绕道执行旧落库路径
    */
   const root = project(store('0002'));
@@ -600,7 +600,7 @@ test('apply add route is retired with 410 and zero side effects', async () => {
     assert.equal(rRewrite.status, 410);
     assert.equal(fs.readFileSync(cacheFile(root), 'utf8'), cacheBefore, '候选不被标记');
     assert.equal(fs.readFileSync(memory(root), 'utf8'), memoryBefore, '记忆库不被写入');
-    assert.equal(fs.existsSync(path.join(dataBase(root), 'backups')), false, '不产生备份');
+    assert.equal(fs.existsSync(path.join(dataBase(root), 'backups')), false, '不产生备份目录');
   } finally { await viewer.stop(); }
 });
 
@@ -687,7 +687,7 @@ test('discard route is retired: 410 for every state, no marking', async () => {
    * Given：一条 pending 旧候选
    * When：POST discard 三次（同一 id）
    * Then：三次都 410；cache.jsonl 逐字节不变（不标记 discarded、无幂等假象）、
-   *       memory.md 不变、无备份目录
+   *       memory.md 不变、不产生备份目录
    * 防回归：退役路由仍走旧状态机（pending→discarded / applied 409）
    */
   const root = project(store('0002'));

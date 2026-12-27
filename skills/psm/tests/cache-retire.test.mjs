@@ -181,7 +181,7 @@ test('cli cache subcommands are retired', async (t) => {
     /**
      * Given：旧库样本含 pending 旧候选、正式记录、配置与证据账本
      * When：连续调用全部已退役子命令（add/apply/discard/prune）与只读复核（list/show）
-     * Then：库目录全部文件（含备份目录）逐字节 SHA-256 一致
+     * Then：库目录全部文件逐字节 SHA-256 一致
      * 背景：工单10 验收第6条「旧候选、配置和未授权数据保持原样」的 CLI 面
      */
     const root = newRoot();

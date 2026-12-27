@@ -110,7 +110,7 @@ test('应用：逐字节搬迁，旧目录删除，锁文件不迁移', () => {
       assert.deepEqual(migrated[key], value, `${key} 须逐字节一致`);
     }
     const generated = migrated['.gitignore'].toString('utf8');
-    assert.match(generated, /^backups\/$/m, '迁移生成的 .gitignore 须忽略 backups/');
+    assert.match(generated, /^memory\.lock$/m, '迁移生成的 .gitignore 须忽略锁文件');
     assert.equal(fs.existsSync(legacyBase(root)), false, '校验通过后旧目录才被删除');
     // 锁文件是进程瞬态状态，不迁移
     assert.equal(fs.existsSync(path.join(newBase(root), 'memory.lock')), false);
