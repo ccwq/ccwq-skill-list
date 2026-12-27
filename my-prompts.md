@@ -1,6 +1,6 @@
 # 我的提示词
 
-从本仓库正式维护的 36 个 Skill 中收录 20 项（普通聊天 12 项、工具型 8 项），并增补第三方 8 项，按 [skill-to-prompt](skills/skill-to-prompt/SKILL.md) 提炼为 28 个可复制的执行提示词。本仓库其余 16 项见文末排除清单；各工具型及第三方条目单列来源、能力要求，Q 风格另列待补全。
+从本仓库正式维护的 38 个 Skill 中收录 21 项（普通聊天 12 项、工具型 9 项），并增补第三方 8 项，按 [skill-to-prompt](skills/skill-to-prompt/SKILL.md) 提炼为 29 个可复制的执行提示词。本仓库其余 17 项见文末排除清单；各工具型及第三方条目单列来源、能力要求，Q 风格另列待补全。
 
 ## 使用与维护
 
@@ -32,14 +32,15 @@
 18. [software-license-checker：内部使用许可预警](#software-license-checker)
 19. [tool-evaluator：工具评估](#tool-evaluator)
 20. [reptlite：轻量任务简报](#reptlite)
-21. [ste：简明中文汇报](#ste)
-22. [wayfinder：决策地图](#wayfinder)
-23. [grilling：设计树质询](#grilling)
-24. [humanizer-zh：中文编辑](#humanizer-zh)
-25. [infocard-white-purple-style：白紫信息卡](#infocard-white-purple-style)
-26. [infocard-bigwhite-style：大白商务信息卡](#infocard-bigwhite-style)
-27. [writing-for-agents：面向 Agent 写作](#writing-for-agents)
-28. [retro：编码会话复盘](#retro)
+21. [auq：交互式问答](#auq)
+22. [ste：简明中文汇报](#ste)
+23. [wayfinder：决策地图](#wayfinder)
+24. [grilling：设计树质询](#grilling)
+25. [humanizer-zh：中文编辑](#humanizer-zh)
+26. [infocard-white-purple-style：白紫信息卡](#infocard-white-purple-style)
+27. [infocard-bigwhite-style：大白商务信息卡](#infocard-bigwhite-style)
+28. [writing-for-agents：面向 Agent 写作](#writing-for-agents)
+29. [retro：编码会话复盘](#retro)
 
 待补全：[infocard-q-style](#infocard-q-style)。第三方来源与许可：[来源说明](my-prompts-sources.md)。
 
@@ -344,6 +345,18 @@ content
 </agent-skill:reptlite>
 ```
 
+## auq
+
+用途：在需要向用户提问、征询偏好、厘清需求或确认决策时，优先使用适配的交互式问答工具。来源：[SKILL.md](skills/auq/SKILL.md)。
+
+能力要求：按当前宿主实际提供的交互式问答工具及其定义执行；首选工具不可用或调用失败时，先寻语义等价工具，皆不可用方以普通文本提问，不得冒称已调用。
+
+```xml
+<agent-skill:auq>
+凡需向用户提问、征询偏好、厘清需求或确认决策，必用当前宿主可用且适配的交互式问答工具；以实际工具及其定义为准，工具名不固定。辨识有疑时，可参考 AskUserQuestion（Claude Code）、request_user_input（Codex）、clarify（Hermes）等；映射非穷举，以当前宿主实际提供的工具及其定义为准。有选项则结构化呈示，待用户回答后方继续依赖其答案的步骤。首选工具不可用或调用失败，先寻语义等价工具；皆不可用方改用普通文本，不擅装扩展。权限审批仍循专用机制。只约束问法，不增问、不代答。
+</agent-skill:auq>
+```
+
 ## 第三方提示词
 
 本节从本地已安装技能和用户提供的 ZIP 提炼，不导入为仓库正式 Skill。已完成 8 项；`infocard-styles.zip` 中另一个 Q 风格因核心资料缺失，列为待补全。来源声明、取材记录、ZIP 摘要与已知许可原文见 [第三方提示词来源](my-prompts-sources.md)。来源只表示本地证据所载，未联网核验当前上游。
@@ -491,13 +504,14 @@ content
 
 ## 未收录
 
-以下 16 项仍是有效的工具型 Skill，但目前未纳入本汇编。前文已收录 8 项本仓库工具型提示词；其余项目尚未转换，表中保留其主要依赖说明，并非质量评价。
+以下 17 项仍是有效的工具型 Skill，但目前未纳入本汇编。前文已收录 9 项本仓库工具型提示词；其余项目尚未转换，表中保留其主要依赖说明，并非质量评价。
 
 | Skill | 排除理由 |
 | --- | --- |
 | `advise-motion-effects` | 核心依赖工具能力树、项目事实和官方资料核验；只给泛化建议会改变用途。 |
 | `aria-filedown` | 下载能力依赖 aria2、包装脚本及真实下载进度，纯聊天不能交付下载结果。 |
 | `bash-completion` | 核心包含环境探测、安装变更及真实 PTY 行为验收。 |
+| `cc-hud-cfg` | 核心依赖 claude-hud 配置的导出、导入、备份与恢复，纯聊天不能交付真实配置结果。 |
 | `chatgpt-web-skill` | 依赖已登录浏览器、CDP 和完整发送、研究证据等验收。 |
 | `codex-windows-hooks-fix` | 必须读取并修复真实配置，再验证实际 hook 链路。 |
 | `ffmpeg-video-processing` | 交付包括真实媒体探测、处理及输出复验，而非仅生成命令。 |
