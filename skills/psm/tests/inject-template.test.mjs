@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { extractRuleBlock, normalizeTemplateText, renderRuleBlock } from '../scripts/inject-template.mjs';
 
 /**
@@ -12,6 +14,17 @@ test('模板提取：归一化 BOM/CRLF 并只取独占成行的第一个块', (
   const tpl = '﻿说明 `<psm>…</psm>` 示例\r\n\r\n<psm>\r\n第一块\r\n</psm>\r\n<psm>\r\n第二块\r\n</psm>\r\n\r\n';
   assert.equal(extractRuleBlock(tpl), '<psm>\n第一块\n</psm>');
   assert.equal(normalizeTemplateText('﻿a\r\nb  \r\n'), 'a\nb');
+});
+
+test('模板内容：增量召回规则要求跨问题传递 NEXT_KNOWN', () => {
+  // Given：实际注入模板包含 PSM 规则块
+  // When：读取并提取规则块
+  // Then：规则明确要求 NEXT_KNOWN、跨问题传递和上下文失效时清空
+  const template = fs.readFileSync(fileURLToPath(new URL('../assets/psm-inject-tpl.md', import.meta.url)), 'utf8');
+  const rule = extractRuleBlock(template);
+  assert.match(rule, /NEXT_KNOWN/u);
+  assert.match(rule, /跨问题原样传递/u);
+  assert.match(rule, /省略即清空/u);
 });
 
 /**

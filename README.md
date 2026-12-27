@@ -1041,8 +1041,8 @@ CLI 按任务正文排序，支持中文与技术标识符连写（如 `zgo-prox
 
 - `--lean` 显式输出同一检索结果的纯文本：原文保留一次，省略 JSON 包装、审计和重复正文，保留必要状态与 Wiki 候选。可与 `--wiki-page` 同用。尚未通过真实宿主验收，宿主不默认启用。
 - `--list` 单独用于定位：输出候选简表，记忆与 Wiki 线索合计至多 5 条，每条至多 60 字符并标明省略；与 `--json`、`--lean`、`--wiki-page` 互斥。
-- `--incremental` 做增量召回：候选集与顺序不变，记录头加版本标记，正文逐字保留。
-- `--known <id@version,...>` 声明「这些记录的完整正文仍在上下文里」：清单内记录只出 `[编号][类型][REF@版本]` 短引用，仍属命中；编号与版本同时匹配才出短引用，版本已变则重发原文。省略清单即清空。隐含 `--incremental`，与 `--list`、`--json`、`--wiki-page` 互斥。格式见 [CLI 契约](skills/psm/references/cli-contract.md#召回与-wiki-页)。
+- `--incremental` 做增量召回：候选集与顺序不变，记录头加最多 6 位小写 hex 版本标记，正文逐字保留；文本输出末尾追加 `NEXT_KNOWN` 完整清单。
+- `--known <id@version,...>` 声明「这些记录的完整正文仍在上下文里」：清单内记录只出 `[编号][类型][REF@版本]` 短引用，仍属命中；编号与版本同时匹配才出短引用，版本已变则重发原文。下一轮应原样传递 `NEXT_KNOWN`，换问题不重置；省略清单即清空。隐含 `--incremental`，与 `--list`、`--json`、`--wiki-page` 互斥。格式见 [CLI 契约](skills/psm/references/cli-contract.md#召回与-wiki-页)。
 - Wiki 定向：用 `--wiki-need procedure` 查步骤，或用 `major-change` 核对取代关系。需要候选页正文再用同一查询与模式加 `--wiki-page <link>`。
 
 `--json`、`--lean`、`--list`、`--incremental` 与 `--known` 是 CLI 输出入口，不是新的斜杠命令参数。既有 JSON 消费方（外部脚本、宿主适配器）无需改动；需要精简首轮时显式加 `--lean`。
@@ -1088,7 +1088,7 @@ node <skill-path>/runtime-dist/psm-cli.js recall -- "zgo的证书怎么续签"
 node <skill-path>/runtime-dist/psm-cli.js recall --json -- "zgo的证书怎么续签"
 node <skill-path>/runtime-dist/psm-cli.js recall --list -- "zgo的证书怎么续签"
 node <skill-path>/runtime-dist/psm-cli.js recall --incremental -- "zgo的证书怎么续签"
-node <skill-path>/runtime-dist/psm-cli.js recall --known 0001@1a2b3c4d5e6f7890 -- "zgo的证书怎么续签"
+node <skill-path>/runtime-dist/psm-cli.js recall --known 0001@1a2b3c -- "zgo的证书怎么续签"
 node <skill-path>/runtime-dist/psm-cli.js recall --wiki-need major-change -- "zgo 网关切流量"
 node <skill-path>/runtime-dist/psm-cli.js read --type pitfall
 node <skill-path>/runtime-dist/psm-cli.js add --type fact --content-file conclusion.txt
