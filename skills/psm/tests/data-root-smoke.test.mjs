@@ -71,7 +71,7 @@ test('新项目冒烟：预检零写入，确认接入写库与 README 但不建
   }
 });
 
-test('已有 README 更新为模板并备份旧字节', () => {
+test('已有 README 更新为模板且不创建备份目录', () => {
   // Given 一个已建好核心三件套的新库，库里已有普通 README.md（用户手写）
   const root = temp();
   try {
@@ -80,21 +80,17 @@ test('已有 README 更新为模板并备份旧字节', () => {
     fs.writeFileSync(path.join(newSlot(root), 'config.yaml'), 'version: 1\nauto_load: true\nauto_save: true\nauto_rate: true\nload_mode: relevant\nmax_context_tokens: 4096\nmax_records: 24\nmin_confidence: 0\nmin_utility: 0\nmin_freshness: 0\n');
     fs.writeFileSync(path.join(newSlot(root), 'evidence.jsonl'), '');
     const readme = path.join(newSlot(root), 'README.md');
-    const original = '# 用户自己的说明\n保留我\n';
-    fs.writeFileSync(readme, original);
+    fs.writeFileSync(readme, '# 用户自己的说明\n保留我\n');
 
     // When 预检并确认接入
     const preview = planSetupWithSnapshot({ projectRoot: root });
     assert.equal(preview.readme.action, 'update', '已有普通 README 的计划是更新');
     const result = runSetup({ projectRoot: root, confirmed: true, approvedPlan: preview.plan ?? preview });
 
-    // Then README 更新为当前模板，旧字节保存在唯一备份中
+    // Then README 更新为当前模板，库内不创建备份目录
     assert.ok(result.ok, `接入应成功：${result.errors.join('；')}`);
     assert.equal(fs.readFileSync(readme, 'utf8'), renderLibraryReadme(), 'README 应更新为当前模板');
-    const backups = fs.readdirSync(path.join(newSlot(root), 'backups'));
-    assert.equal(backups.length, 1, '应生成一份 README 备份');
-    assert.match(backups[0], /^README\.md\.bak-/);
-    assert.equal(fs.readFileSync(path.join(newSlot(root), 'backups', backups[0]), 'utf8'), original, '备份须保留旧字节');
+    assert.equal(fs.existsSync(path.join(newSlot(root), 'backups')), false, '不得创建备份目录');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

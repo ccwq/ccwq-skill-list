@@ -462,7 +462,7 @@ export function applyConfirmedWrites(handle, io, { confirmed = [] } = {}) {
         continue;
       }
       const recordId = item.kind === 'add' ? String(result.stdout || '').trim() : item.target;
-      row(item.key, item.kind, 'written', item.kind === 'delete' ? '已删除（备份保留于 backups）'
+      row(item.key, item.kind, 'written', item.kind === 'delete' ? '已删除'
         : item.kind === 'retire' ? '已标记失效，历史保留' : `记录 ${recordId}`);
     } catch (error) {
       const message = String((error && error.message) || error);

@@ -15,7 +15,7 @@ export const EVIDENCE_LOCK_FILE = 'evidence.lock';
 
 export function memoryPaths(projectRoot, { baseDir } = {}) {
   const root = path.resolve(projectRoot || process.cwd());
-  // 单槽选址（4.0.0）：调用方传入所选库目录时锁与备份落在同一库；缺省即 .psm/。
+  // 单槽选址（4.0.0）：调用方传入所选库目录时锁落在同一库；缺省即 .psm/。
   const base = baseDir ? path.resolve(baseDir) : path.join(root, '.psm');
   return {
     root,
@@ -24,7 +24,6 @@ export function memoryPaths(projectRoot, { baseDir } = {}) {
     ledger: path.join(base, 'evidence.jsonl'),
     lock: path.join(base, MEMORY_LOCK_FILE),
     evidenceLock: path.join(base, EVIDENCE_LOCK_FILE),
-    backups: path.join(base, 'backups'),
   };
 }
 
@@ -115,19 +114,6 @@ export function acquireMemoryLockSync(projectRoot, options = {}) {
 export function tryAcquireMemoryLock(projectRoot, options = {}) {
   const { lock } = memoryPaths(projectRoot, options);
   return tryAcquireLock(lock);
-}
-
-/** Raw-bytes backup before a durable replacement. Failure must abort the write. */
-export function backupMemoryFile(projectRoot, bytes, { baseDir } = {}) {
-  const { memory, backups } = memoryPaths(projectRoot, { baseDir });
-  fs.mkdirSync(backups, { recursive: true });
-  const stamp = new Date().toISOString().replace(/[-:T]/g, '').replace(/\..*$/, '');
-  const name = `memory-${stamp}-${process.pid}-${Math.random().toString(36).slice(2, 8)}.md`;
-  const file = path.join(backups, name);
-  fs.writeFileSync(file, bytes);
-  // Read back to confirm the backup is intact before it may be trusted.
-  if (!fs.readFileSync(file).equals(bytes)) throw Error(`备份校验失败: ${file}`);
-  return { file, name, source: memory };
 }
 
 /**

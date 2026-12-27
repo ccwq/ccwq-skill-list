@@ -2,7 +2,6 @@ import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -324,10 +323,10 @@ function libraryValid(projectRoot) {
 /**
  * Given：项目已经接入，用户把普通 README 改成自定义内容，并保留核心文件与 Wiki。
  * When：预检并确认两次 README 更新。
- * Then：两次计划均为 update；每次都先生成不重名备份，再覆盖为当前模板；核心文件、Wiki
- *       与旧备份内容保持不变。
+ * Then：两次计划均为 update；每次直接覆盖为当前模板；核心文件、Wiki
+ *       内容保持不变。
  */
-test('已有普通 README 更新为模板并保留唯一历史备份', () => {
+test('已有普通 README 更新为模板且不创建备份目录', () => {
   const projectRoot = freshProject('readme-update');
   const first = planSetupWithSnapshot({ projectRoot });
   assert.equal(runSetup({ projectRoot, confirmed: true, approvedPlan: first }).ok, true);
@@ -349,88 +348,17 @@ test('已有普通 README 更新为模板并保留唯一历史备份', () => {
   assert.equal(appliedOne.ok, true, appliedOne.errors.join('；'));
   assert.equal(fs.readFileSync(readme, 'utf8'), renderLibraryReadme());
 
-  const backupsDir = path.join(base, 'backups');
-  const backupsOne = fs.readdirSync(backupsDir).filter((name) => name.startsWith('README.md.bak-'));
-  assert.equal(backupsOne.length, 1);
-  assert.equal(fs.readFileSync(path.join(backupsDir, backupsOne[0]), 'utf8'), oldOne);
-
   const oldTwo = '# 自定义说明二\n保留第二版\n';
   fs.writeFileSync(readme, oldTwo);
   const planTwo = planSetupWithSnapshot({ projectRoot });
   assert.equal(planTwo.readme.action, 'update', '当前模板也保持显式 update 计划');
-  const appliedTwo = runSetup({ projectRoot, confirmed: true, approvedPlan: planTwo });
-  assert.equal(appliedTwo.ok, true, appliedTwo.errors.join('；'));
-  const backupsTwo = fs.readdirSync(backupsDir).filter((name) => name.startsWith('README.md.bak-'));
-  assert.equal(backupsTwo.length, 2, '重复 apply 不得复用或覆盖旧备份');
-  assert.notEqual(backupsOne[0], backupsTwo.find((name) => name !== backupsOne[0]));
-  assert.ok(backupsTwo.some((name) => fs.readFileSync(path.join(backupsDir, name), 'utf8') === oldOne));
-  assert.ok(backupsTwo.some((name) => fs.readFileSync(path.join(backupsDir, name), 'utf8') === oldTwo));
+  assert.equal(runSetup({ projectRoot, confirmed: true, approvedPlan: planTwo }).ok, true);
+  assert.equal(fs.existsSync(path.join(base, 'backups')), false, '重复更新不得创建备份目录');
 
   for (const [name, content] of Object.entries(coreBefore)) {
     assert.deepEqual(fs.readFileSync(path.join(base, name)), content, `${name} 必须保持不变`);
   }
   assert.deepEqual(fs.readFileSync(wikiFile), wikiBefore, 'Wiki 必须保持不变');
-});
-
-/**
- * Given：已有普通 README，备份目标名已被占用。
- * When：确认执行 README update。
- * Then：备份冲突导致执行拒绝，旧 README 和冲突文件均保持原字节，根规则不被顺带写入。
- */
-test('README 备份冲突时拒绝覆盖并保留原文', () => {
-  const projectRoot = freshProject('readme-backup-conflict');
-  const initial = planSetupWithSnapshot({ projectRoot });
-  assert.equal(runSetup({ projectRoot, confirmed: true, approvedPlan: initial }).ok, true);
-  const base = path.join(projectRoot, '.psm');
-  const readme = path.join(base, 'README.md');
-  const original = '# 冲突前 README\n';
-  const agentsBefore = fs.readFileSync(path.join(projectRoot, 'AGENTS.md'));
-  fs.writeFileSync(readme, original);
-  const backups = path.join(base, 'backups');
-  fs.mkdirSync(backups, { recursive: true });
-
-  const cryptoModule = crypto;
-  const oldNow = Date.now;
-  const oldUuid = cryptoModule.randomUUID;
-  Date.now = () => 1700000000000;
-  cryptoModule.randomUUID = () => 'fixed-backup-name';
-  const conflict = path.join(backups, `README.md.bak-1700000000000-${process.pid}-fixed-backup-name`);
-  fs.writeFileSync(conflict, '既有备份\n');
-  try {
-    const plan = planSetupWithSnapshot({ projectRoot });
-    const result = runSetup({ projectRoot, confirmed: true, approvedPlan: plan });
-    assert.equal(result.ok, false);
-    assert.ok(result.errors.some((line) => /备份失败/.test(line)), result.errors.join('；'));
-    assert.equal(fs.readFileSync(readme, 'utf8'), original);
-    assert.equal(fs.readFileSync(conflict, 'utf8'), '既有备份\n');
-    assert.deepEqual(fs.readFileSync(path.join(projectRoot, 'AGENTS.md')), agentsBefore, '失败不得顺带写根规则');
-  } finally {
-    Date.now = oldNow;
-    cryptoModule.randomUUID = oldUuid;
-  }
-});
-
-/**
- * Given：已有普通 README，但库内 backups 路径被普通文件占用。
- * When：确认执行 README update。
- * Then：备份目录写入失败，setup 拒绝覆盖，README 原文保持不变。
- */
-test('README 备份写入失败时拒绝覆盖并保留原文', () => {
-  const projectRoot = freshProject('readme-backup-failure');
-  const initial = planSetupWithSnapshot({ projectRoot });
-  assert.equal(runSetup({ projectRoot, confirmed: true, approvedPlan: initial }).ok, true);
-  const base = path.join(projectRoot, '.psm');
-  const readme = path.join(base, 'README.md');
-  const original = '# 备份失败前 README\n';
-  fs.writeFileSync(readme, original);
-  fs.rmSync(path.join(base, 'backups'), { recursive: true, force: true });
-  fs.writeFileSync(path.join(base, 'backups'), '占用目录的文件');
-
-  const plan = planSetupWithSnapshot({ projectRoot });
-  const result = runSetup({ projectRoot, confirmed: true, approvedPlan: plan });
-  assert.equal(result.ok, false);
-  assert.ok(result.errors.some((line) => /备份失败/.test(line)), result.errors.join('；'));
-  assert.equal(fs.readFileSync(readme, 'utf8'), original);
 });
 
 /**
@@ -483,7 +411,7 @@ test('干净项目确认后完成全阶段接入且不创建 .gitignore', () => 
   assert.equal(fs.existsSync(path.join(projectRoot, '.gitignore')), false, 'setup 不得创建项目根 .gitignore');
   const libIgnore = path.join(projectRoot, '.psm', '.gitignore');
   assert.ok(fs.existsSync(libIgnore), 'setup 须在库内创建 .psm/.gitignore');
-  assert.match(fs.readFileSync(libIgnore, 'utf8'), /^backups\/$/m, '库内忽略须含 backups/');
+  assert.match(fs.readFileSync(libIgnore, 'utf8'), /^memory\.lock$/m, '库内忽略须含锁规则');
   assert.equal(fs.existsSync(path.join(projectRoot, '.wiki')) || fs.existsSync(path.join(projectRoot, 'wiki')), false, '不初始化 Wiki');
 });
 
@@ -540,7 +468,7 @@ test('已有库内 .gitignore 时 setup 跳过并保留原字节', () => {
   const first = planSetupWithSnapshot({ projectRoot });
   assert.equal(runSetup({ projectRoot, confirmed: true, approvedPlan: first }).ok, true);
   const ignoreFile = path.join(projectRoot, '.psm', '.gitignore');
-  const custom = 'backups/\n# 用户自定义\n*.tmp\n';
+  const custom = '# 用户自定义\n*.tmp\n';
   fs.writeFileSync(ignoreFile, custom);
 
   const plan = planSetupWithSnapshot({ projectRoot });
@@ -581,7 +509,7 @@ test('库内 .gitignore 为项目外链接时预检阻断且不跟随写入', ()
 /**
  * Given：全新项目
  * When：裸 CLI init，再改写 `.psm/.gitignore` 后重复 init
- * Then：首次 init 创建标准库内 .gitignore（含 backups/、锁与 cache），项目根仍写 legacy 屏蔽块；
+ * Then：首次 init 创建标准库内 .gitignore（含锁与 cache），项目根仍写 legacy 屏蔽块；
  *       重复 init 不覆盖已有库内 .gitignore；init --dry-run 的 targets 含 .gitignore
  * 背景：init 是库内 .gitignore 的创建入口之一（含 setup 通道），必须幂等且可被凭据校验
  */
@@ -593,12 +521,11 @@ test('init 创建库内 .gitignore 且不覆盖已有内容', () => {
   execFileSync(process.execPath, [cliEntry, 'init', '--project-root', root], { encoding: 'utf8' });
   const ignoreFile = path.join(root, '.psm', '.gitignore');
   const content = fs.readFileSync(ignoreFile, 'utf8');
-  assert.match(content, /^backups\/$/m);
   assert.match(content, /^memory\.lock$/m);
   assert.match(content, /^cache\.jsonl$/m);
   assert.ok(fs.existsSync(path.join(root, '.gitignore')), '裸 init 仍写项目根屏蔽块');
 
-  const custom = '# 自定义\nbackups/\n';
+  const custom = '# 自定义\n*.tmp\n';
   fs.writeFileSync(ignoreFile, custom);
   execFileSync(process.execPath, [cliEntry, 'init', '--project-root', root], { encoding: 'utf8' });
   assert.equal(fs.readFileSync(ignoreFile, 'utf8'), custom, '已有库内 .gitignore 原样保留');

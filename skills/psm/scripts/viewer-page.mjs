@@ -675,7 +675,7 @@ function save() {
       if (r.body.applied) {
         state.edit.status = 'saved';
         state.edit.baseline = draft;
-        setStatus('已保存' + (r.body.backup ? ' · 备份: ' + r.body.backup : ''));
+        setStatus('已保存');
       } else {
         state.edit.status = 'clean';
         state.edit.baseline = draft;

@@ -118,9 +118,7 @@ test('stale snapshot is rejected with 409 and disk keeps the newer write', async
     assert.equal(stale.status, 409);
     assert.match(fs.readFileSync(memory(root), 'utf8'), /第一次写入/);
     assert.equal(JSON.parse(runCli(root, 'inspect', '0001')).content, '第一次写入');
-    // 写入产生了备份。
-    const backups = fs.readdirSync(path.join(dataBase(root), 'backups'));
-    assert.ok(backups.length >= 1);
+    assert.equal(fs.existsSync(path.join(dataBase(root), 'backups')), false);
   } finally { await viewer.stop(); }
 });
 
@@ -256,42 +254,20 @@ test('single PATCH commits content, type and status atomically', async () => {
 /**
  * Given：提交与现状完全相同的三字段
  * When：PATCH
- * Then：applied=false 且不新增备份
- * 防回归：无变化保存制造噪音备份
+ * Then：applied=false 且不写盘
+ * 防回归：无变化保存制造无关文件
  */
-test('unchanged save does not write or back up', async () => {
+test('unchanged save does not write', async () => {
   const root = project();
   // Write through the CLI so the fixture is byte-canonical.
   const body = path.join(root, 'b.txt'); fs.writeFileSync(body, '甲');
   runCli(root, 'add', '--type', 'fact', '--content-file', body);
-  const backupsDir = path.join(dataBase(root), 'backups');
-  const backupsBefore = fs.readdirSync(backupsDir).length;
   const viewer = await startViewer(root);
   try {
     const rev = (await snapshot(viewer)).store_revision;
     const r = await api(viewer, '/api/records/0001', { method: 'PATCH', body: { store_revision: rev, content: '甲', type: 'fact', status: 'active' } });
     assert.equal(r.status, 200);
     assert.equal(r.body.applied, false);
-    assert.equal(fs.readdirSync(backupsDir).length, backupsBefore);
-  } finally { await viewer.stop(); }
-});
-
-/**
- * Given：备份路径被文件占用
- * When：PATCH 触发写入
- * Then：500 BACKUP_FAILED，原文件不变
- * 防回归：备份失败仍提交写入
- */
-test('backup failure aborts the write', async () => {
-  const root = project(store('0002') + record('0001', '甲'));
-  fs.writeFileSync(path.join(dataBase(root), 'backups'), 'blocked');
-  const viewer = await startViewer(root);
-  try {
-    const rev = (await snapshot(viewer)).store_revision;
-    const r = await api(viewer, '/api/records/0001', { method: 'PATCH', body: { store_revision: rev, content: '乙', type: 'fact', status: 'active' } });
-    assert.equal(r.status, 500);
-    assert.equal(r.body.error, 'BACKUP_FAILED');
-    assert.match(fs.readFileSync(memory(root), 'utf8'), /甲/);
   } finally { await viewer.stop(); }
 });
 

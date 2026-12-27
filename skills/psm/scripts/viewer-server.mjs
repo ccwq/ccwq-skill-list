@@ -5,7 +5,7 @@
  * The factory receives every dependency explicitly (the single-file builder
  * wires the same factory with inlined modules), captures no module-private
  * state and performs all writes through the shared store core + lock +
- * backup pipeline. It serves:
+ * atomic replacement. It serves:
  *
  *   GET  /                    the compact page (no record data embedded)
  *   GET  /api/snapshot        full state snapshot + diagnostics + cache section
@@ -221,14 +221,10 @@ export function createViewerServer(deps) {
       if (revalidate.length) {
         return json(res, 500, { error: 'SERIALIZE_GUARD', message: `序列化结果校验失败，未写入: ${revalidate.map((x) => x.message).join('；')}` });
       }
-      let backup;
-      try { backup = lock.backupMemoryFile(paths.root, onDisk, baseOpt); } catch (error) {
-        return json(res, 500, { error: 'BACKUP_FAILED', message: `备份失败，未写入: ${error.message}` });
-      }
       try { lock.atomicReplace(paths.memory, bytes); } catch (error) {
         return json(res, 500, { error: 'WRITE_FAILED', message: `写入失败: ${error.message}` });
       }
-      return json(res, 200, { applied: true, backup: backup.file, snapshot: buildSnapshot() });
+      return json(res, 200, { applied: true, snapshot: buildSnapshot() });
     } catch (error) {
       return json(res, 500, { error: 'IO_FAILED', message: error.message });
     } finally {
@@ -282,7 +278,7 @@ export function createViewerServer(deps) {
   /**
    * CLI save 的无锁复刻：调用方已持有 memory.lock + evidence.lock。
    * mustWritable 式全量校验 → syncProjections → 基线比对（与 CLI save 同口径）
-   * → serialize → 复查 → 备份 → 原子替换。任何失败先于持久化抛出。
+   * → serialize → 复查 → 原子替换。任何失败先于持久化抛出。
    */
   function saveModel(model) {
     const writeErrors = store.writeErrors(model);
@@ -324,14 +320,10 @@ export function createViewerServer(deps) {
     }
     const bytes = Buffer.from(store.serialize(model), 'utf8');
     if (onDisk.equals(bytes)) return false;
-    let backup;
-    try { backup = lock.backupMemoryFile(paths.root, onDisk, baseOpt); } catch (error) {
-      throw Object.assign(Error(`备份失败，未写入: ${error.message}`), { code: 'BACKUP_FAILED' });
-    }
     try { lock.atomicReplace(file, bytes); } catch (error) {
       throw Object.assign(Error(`写入失败: ${error.message}`), { code: 'WRITE_FAILED' });
     }
-    return { backup: backup.file };
+    return {};
   }
 
   /**

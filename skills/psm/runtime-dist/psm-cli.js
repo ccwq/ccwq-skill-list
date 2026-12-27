@@ -238,7 +238,7 @@ const EVIDENCE_LOCK_FILE = 'evidence.lock';
 
 function memoryPaths(projectRoot, { baseDir } = {}) {
   const root = path.resolve(projectRoot || process.cwd());
-  // 单槽选址（4.0.0）：调用方传入所选库目录时锁与备份落在同一库；缺省即 .psm/。
+  // 单槽选址（4.0.0）：调用方传入所选库目录时锁落在同一库；缺省即 .psm/。
   const base = baseDir ? path.resolve(baseDir) : path.join(root, '.psm');
   return {
     root,
@@ -247,7 +247,6 @@ function memoryPaths(projectRoot, { baseDir } = {}) {
     ledger: path.join(base, 'evidence.jsonl'),
     lock: path.join(base, MEMORY_LOCK_FILE),
     evidenceLock: path.join(base, EVIDENCE_LOCK_FILE),
-    backups: path.join(base, 'backups'),
   };
 }
 
@@ -340,19 +339,6 @@ function tryAcquireMemoryLock(projectRoot, options = {}) {
   return tryAcquireLock(lock);
 }
 
-/** Raw-bytes backup before a durable replacement. Failure must abort the write. */
-function backupMemoryFile(projectRoot, bytes, { baseDir } = {}) {
-  const { memory, backups } = memoryPaths(projectRoot, { baseDir });
-  fs.mkdirSync(backups, { recursive: true });
-  const stamp = new Date().toISOString().replace(/[-:T]/g, '').replace(/\..*$/, '');
-  const name = `memory-${stamp}-${process.pid}-${Math.random().toString(36).slice(2, 8)}.md`;
-  const file = path.join(backups, name);
-  fs.writeFileSync(file, bytes);
-  // Read back to confirm the backup is intact before it may be trusted.
-  if (!fs.readFileSync(file).equals(bytes)) throw Error(`备份校验失败: ${file}`);
-  return { file, name, source: memory };
-}
-
 /**
  * Atomic same-directory replacement: write a temp file, fsync, rename.
  * The temp file is cleaned up on failure so a crash never leaves a torn file.
@@ -371,7 +357,7 @@ function atomicReplace(targetFile, bytes) {
   }
 }
 
-  return { MEMORY_LOCK_FILE, EVIDENCE_LOCK_FILE, memoryPaths, acquireLockSync, tryAcquireLock, tryAcquireStoreLocks, acquireStoreLocksSync, acquireMemoryLockSync, tryAcquireMemoryLock, backupMemoryFile, atomicReplace };
+  return { MEMORY_LOCK_FILE, EVIDENCE_LOCK_FILE, memoryPaths, acquireLockSync, tryAcquireLock, tryAcquireStoreLocks, acquireStoreLocksSync, acquireMemoryLockSync, tryAcquireMemoryLock, atomicReplace };
 };
 
 const ledgerFactory = (deps, crypto, fs, path) => {
@@ -2216,7 +2202,7 @@ const serverFactory = (deps) => {
  * The factory receives every dependency explicitly (the single-file builder
  * wires the same factory with inlined modules), captures no module-private
  * state and performs all writes through the shared store core + lock +
- * backup pipeline. It serves:
+ * atomic replacement. It serves:
  *
  *   GET  /                    the compact page (no record data embedded)
  *   GET  /api/snapshot        full state snapshot + diagnostics + cache section
@@ -2432,14 +2418,10 @@ function createViewerServer(deps) {
       if (revalidate.length) {
         return json(res, 500, { error: 'SERIALIZE_GUARD', message: `序列化结果校验失败，未写入: ${revalidate.map((x) => x.message).join('；')}` });
       }
-      let backup;
-      try { backup = lock.backupMemoryFile(paths.root, onDisk, baseOpt); } catch (error) {
-        return json(res, 500, { error: 'BACKUP_FAILED', message: `备份失败，未写入: ${error.message}` });
-      }
       try { lock.atomicReplace(paths.memory, bytes); } catch (error) {
         return json(res, 500, { error: 'WRITE_FAILED', message: `写入失败: ${error.message}` });
       }
-      return json(res, 200, { applied: true, backup: backup.file, snapshot: buildSnapshot() });
+      return json(res, 200, { applied: true, snapshot: buildSnapshot() });
     } catch (error) {
       return json(res, 500, { error: 'IO_FAILED', message: error.message });
     } finally {
@@ -2493,7 +2475,7 @@ function createViewerServer(deps) {
   /**
    * CLI save 的无锁复刻：调用方已持有 memory.lock + evidence.lock。
    * mustWritable 式全量校验 → syncProjections → 基线比对（与 CLI save 同口径）
-   * → serialize → 复查 → 备份 → 原子替换。任何失败先于持久化抛出。
+   * → serialize → 复查 → 原子替换。任何失败先于持久化抛出。
    */
   function saveModel(model) {
     const writeErrors = store.writeErrors(model);
@@ -2535,14 +2517,10 @@ function createViewerServer(deps) {
     }
     const bytes = Buffer.from(store.serialize(model), 'utf8');
     if (onDisk.equals(bytes)) return false;
-    let backup;
-    try { backup = lock.backupMemoryFile(paths.root, onDisk, baseOpt); } catch (error) {
-      throw Object.assign(Error(`备份失败，未写入: ${error.message}`), { code: 'BACKUP_FAILED' });
-    }
     try { lock.atomicReplace(file, bytes); } catch (error) {
       throw Object.assign(Error(`写入失败: ${error.message}`), { code: 'WRITE_FAILED' });
     }
-    return { backup: backup.file };
+    return {};
   }
 
   /**
@@ -3283,7 +3261,7 @@ function save() {
       if (r.body.applied) {
         state.edit.status = 'saved';
         state.edit.baseline = draft;
-        setStatus('已保存' + (r.body.backup ? ' · 备份: ' + r.body.backup : ''));
+        setStatus('已保存');
       } else {
         state.edit.status = 'clean';
         state.edit.baseline = draft;
@@ -3412,7 +3390,7 @@ function createCli(deps) {
     assertContentContract, canonicalId, contentContractErrors, escapeXml, issue,
     parseStore, serialize, timestamp, validateModel, writeErrors,
   } = store;
-  const { acquireLockSync, acquireMemoryLockSync, atomicReplace, backupMemoryFile } = lock;
+  const { acquireLockSync, acquireMemoryLockSync, atomicReplace } = lock;
   const { loadTagTaxonomy, normaliseTaxonomy, tagRecords, suggestTaxonomy } = tags;
   const {
     AUTOMATIC_EVIDENCE_KINDS, CACHE_OPS, CACHE_VERSION, PENDING_WARNING_THRESHOLD,
@@ -3509,7 +3487,7 @@ function createCli(deps) {
   /**
    * Durable write path shared by every CLI command and (via the same factory
    * sources) the viewer server: lock → re-read → optimistic check → validate →
-   * backup → atomic replace. A model that no longer matches the file on disk is
+   * lock → atomic replace. A model that no longer matches the file on disk is
    * rejected as PSM_CONFLICT instead of silently overwriting another writer.
    */
   function save(model) {
@@ -3552,10 +3530,8 @@ function createCli(deps) {
         }
       }
       const bytes = Buffer.from(serialize(model), 'utf8');
-      if (onDisk.equals(bytes)) return false; // no change: no backup, no rewrite
-      const backup = backupMemoryFile(root, onDisk, baseOpt());
+      if (onDisk.equals(bytes)) return false; // no change: no rewrite
       atomicReplace(file, bytes);
-      process.env.PSM_QUIET || console.error(`PSM_BACKUP: ${backup.file}`);
       return true;
     } finally {
       lease.release();
@@ -3724,12 +3700,11 @@ min_freshness: ${config.min_freshness}
   // 普通路径既不建库也不修库：判定只读取已存在的文件，不创建目录、不写文件。
   // 状态供读路径降级（说明「未使用项目记忆」或只读诊断）与写路径门禁使用。
   const LIBRARY_CORE_FILES = ['config.yaml', 'memory.md', 'evidence.jsonl'];
-  // 库内 .gitignore（5.1.2）：忽略备份、锁与退役暂存区。setup 通道不碰项目根
-  // .gitignore，故由库内文件自包含地守住运行时产物；已有文件原样保留。
+  // 库内 .gitignore：缺失时创建；已存在普通文件原样保留；非普通文件（含链接）
+  // 拒绝写入，避免沿链接写到项目外。dry-run 与真实 init 共用同一判定。
   const LIBRARY_GITIGNORE_FILE = '.gitignore';
   const LIBRARY_GITIGNORE = [
-    '# PSM 运行时产物：备份、锁与退役暂存区，不入版本库',
-    'backups/',
+    '# PSM 运行时产物：锁与退役暂存区，不入版本库',
     'cache.jsonl',
     'cache.lock',
     'memory.lock',
@@ -3740,7 +3715,8 @@ min_freshness: ${config.min_freshness}
   const LIBRARY_KNOWN_ENTRIES = new Set([
     'config.yaml', 'memory.md', 'evidence.jsonl', 'tags.json',
     'cache.jsonl', 'cache.lock', 'memory.lock', 'evidence.lock',
-    'backups', 'psm-cli.js', 'view-memoery.js',
+    'psm-cli.js', 'view-memoery.js', 'backups',
+    // 旧版本可能遗留 .psm/backups/；保留读取兼容，但不再创建或使用。
     LIBRARY_GITIGNORE_FILE,
     // 库内说明文件（spec §3.5，工单 14）：README 是可选文档，不是核心文件；
     // 它的存在不得把有效库判为来源不明，也不得被当成核心库。
@@ -4093,12 +4069,6 @@ min_freshness: ${config.min_freshness}
     if (!knownRuntimeHashes().includes(hash)) {
       throw Error('PSM_RUNTIME_REFUSED: 目标不是已知官方旧产物（可能已本地修改），拒绝覆盖');
     }
-    // 先备份再原子替换：备份或准备阶段失败时原文件保持不变。
-    const backups = path.join(paths().base, 'backups');
-    fs.mkdirSync(backups, { recursive: true });
-    const backup = path.join(backups, `psm-cli-${hash.slice(0, 12)}.js`);
-    fs.writeFileSync(backup, fs.readFileSync(target));
-    if (shaBytes(fs.readFileSync(backup)) !== hash) throw Error('PSM_RUNTIME_REFUSED: 备份校验失败，未替换原文件');
     const temp = `${target}.psm-${process.pid}.tmp`;
     try {
       fs.writeFileSync(temp, fs.readFileSync(source));
@@ -4108,7 +4078,6 @@ min_freshness: ${config.min_freshness}
       throw error;
     }
     console.log(`PSM_RUNTIME_UPDATED: ${target}`);
-    console.log(`PSM_BACKUP: ${backup}`);
   }
   function runtimeCommand() {
     const sub = args[1] || 'status';
@@ -4119,7 +4088,7 @@ min_freshness: ${config.min_freshness}
   }
 
   // --- preview（统一 Web 查看器入口）---------------------------------------
-  // 复用既有查看器服务与页面：同一套存储核心、锁、备份、乐观并发与安全边界。
+  // 复用既有查看器服务与页面：同一套存储核心、锁、乐观并发与安全边界。
   // 缺库或损坏库保持只读诊断，不隐式 init、修复或迁移。
   async function preview() {
     const portFlag = args.indexOf('--port');
@@ -4782,11 +4751,6 @@ min_freshness: ${config.min_freshness}
       if (fs.existsSync(target)) {
         const original = fs.readFileSync(target);
         if (original.equals(bytes)) return false;
-        const backups = path.join(p.base, 'backups');
-        fs.mkdirSync(backups, { recursive: true });
-        const backup = path.join(backups, `tags-${crypto.randomUUID()}.json`);
-        fs.writeFileSync(backup, original, { flag: 'wx' });
-        if (!fs.readFileSync(backup).equals(original)) throw Error('标签备份校验失败');
       }
       atomicReplace(target, bytes);
       return true;
@@ -5045,10 +5009,10 @@ min_freshness: ${config.min_freshness}
 
   function ensureCacheIgnored(root) {
     const file = path.join(root, '.gitignore');
-    // 运行时产物一律不入库：暂存区、锁文件与备份目录。
+    // 运行时产物一律不入库：暂存区与锁文件。
     // 屏蔽路径跟随实际选中的库目录（4.0.0 起固定为 .psm/）。
     const slot = path.basename(paths().base);
-    const block = `${CACHE_IGNORE_START}\n# 运行时产物：跨会话暂存与并发锁，不入版本库\n/${slot}/cache.jsonl\n/${slot}/cache.lock\n/${slot}/memory.lock\n/${slot}/evidence.lock\n/${slot}/backups\n${CACHE_IGNORE_END}\n`;
+    const block = `${CACHE_IGNORE_START}\n# 运行时产物：跨会话暂存与并发锁，不入版本库\n/${slot}/cache.jsonl\n/${slot}/cache.lock\n/${slot}/memory.lock\n/${slot}/evidence.lock\n${CACHE_IGNORE_END}\n`;
     const current = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
     const from = current.indexOf(CACHE_IGNORE_START);
     const to = current.indexOf(CACHE_IGNORE_END);

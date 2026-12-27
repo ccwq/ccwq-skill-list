@@ -76,7 +76,7 @@ test('runtime install deploys exactly one file and is idempotent', () => {
   assert.match(out, /PSM_RUNTIME_INSTALLED/);
   assert.ok(fs.existsSync(target(root)));
   const base = path.join(root, '.psm');
-  const files = fs.readdirSync(base).filter((name) => name !== 'backups');
+  const files = fs.readdirSync(base);
   assert.deepEqual(files.sort(), ['.gitignore', 'config.yaml', 'evidence.jsonl', 'memory.md', 'psm-cli.js']);
   assert.match(run(root, 'runtime', 'install'), /PSM_RUNTIME_CURRENT/);
 });
@@ -171,10 +171,10 @@ test('runtime status distinguishes a locally modified copy', () => {
 /**
  * Given：项目里已有官方旧版运行时副本
  * When：runtime update
- * Then：备份原文件后原子替换为当前官方产物；记忆数据字节不变
- * 防回归：升级无备份、或升级过程连带改动记忆库
+ * Then：原子替换为当前官方产物；记忆数据字节不变
+ * 防回归：升级过程连带改动记忆库
  */
-test('runtime update replaces a known official older copy after backing it up', () => {
+test('runtime update replaces a known official older copy without backup artifacts', () => {
   const root = temp();
   run(root, 'init');
   // 构造一个「已发布的官方旧版」：用改了版本号的发行信息重新构建一次产物，
@@ -192,37 +192,8 @@ test('runtime update replaces a known official older copy after backing it up', 
   const result = execFileSync(process.execPath, [newer.path, 'runtime', 'update', '--project-root', root], { encoding: 'utf8' });
   assert.match(result, /PSM_RUNTIME_UPDATED/);
   assert.equal(fs.readFileSync(target(root)).equals(newer.bytes), true);
-  const backups = fs.readdirSync(path.join(root, '.psm', 'backups'));
-  assert.ok(backups.some((name) => name.startsWith('psm-cli-')));
+  assert.equal(fs.existsSync(path.join(root, '.psm', 'backups')), false);
   assert.ok(fs.readFileSync(memory).equals(memoryBefore));
-});
-
-/**
- * Given：项目里已有官方旧版运行时副本，但备份目录不可用
- * When：runtime update
- * Then：升级失败并保留原文件，不留下半替换状态
- * 防回归：备份阶段失败仍继续替换，原文件丢失
- */
-test('runtime update keeps the original file when the backup cannot be written', () => {
-  const root = temp();
-  run(root, 'init');
-  const older = buildRelease({ version: '0.9.0' });
-  fs.writeFileSync(target(root), older.bytes);
-  const before = fs.readFileSync(target(root));
-
-  // 用同名普通文件占住备份目录，使备份写入必然失败。
-  const backups = path.join(root, '.psm', 'backups');
-  fs.writeFileSync(backups, 'not a directory');
-
-  const newer = buildRelease({ knownHashes: [older.hash] });
-  const error = (() => {
-    try {
-      execFileSync(process.execPath, [newer.path, 'runtime', 'update', '--project-root', root], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-      return null;
-    } catch (failure) { return failure; }
-  })();
-  assert.ok(error, '备份不可写时升级应当失败');
-  assert.ok(fs.readFileSync(target(root)).equals(before), '原文件应保持不变');
 });
 
 /**

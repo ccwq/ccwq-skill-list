@@ -1,4 +1,4 @@
-// 选址感知夹具（工单 14）：锁与备份跟随统一选址。
+// 选址感知夹具（工单 14）：锁跟随统一选址。
 import { dataBase } from './helpers/data-base.mjs';
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
@@ -26,22 +26,6 @@ const lock = (root) => path.join(dataBase(root), 'memory.lock');
 const body = (root, text) => { const f = path.join(root, 'body.txt'); fs.writeFileSync(f, text); return f; };
 const record = (id, content) => `<!-- <psm id="${id}" type="fact" status="active" positive="0" negative="0" created_at="2026-08-05T00:00:00Z" last_scored_at="" /> -->\n${content}\n`;
 const store = (next = '0002') => `<!-- <psm-store version="1" next_id="${next}" group_dimension="" /> -->\n`;
-
-/**
- * Given：已 init 的库
- * When：执行一次 add
- * Then：写入前产生带时间戳的备份，备份字节与原文件一致
- * 防回归：写入失败时无恢复点
- */
-test('every durable write creates a verified backup', () => {
-  const root = temp(); run(root, 'init');
-  const before = fs.readFileSync(memory(root));
-  run(root, 'add', '--type', 'fact', '--content-file', body(root, '甲'));
-  const dir = path.join(dataBase(root), 'backups');
-  const names = fs.readdirSync(dir);
-  assert.equal(names.length, 1);
-  assert.ok(fs.readFileSync(path.join(dir, names[0])).equals(before));
-});
 
 /**
  * Given：一个活进程持有的 memory.lock（当前进程 pid）
@@ -107,18 +91,16 @@ test('dead-owner lock is reclaimed', () => {
 /**
  * Given：无实际内容变化的 status 设置（状态已是目标值）
  * When：再次执行 status
- * Then：文件字节不变且不新增备份
- * 防回归：无变化保存制造噪音备份与假版本
+ * Then：文件字节不变且不产生额外文件
+ * 防回归：无变化保存制造无关文件或假版本
  */
-test('no-change save skips backup and rewrite', () => {
+test('no-change save skips rewrite', () => {
   const root = temp(); run(root, 'init');
   run(root, 'add', '--type', 'fact', '--content-file', body(root, '甲'));
-  const dir = path.join(dataBase(root), 'backups');
-  const backupsBefore = fs.readdirSync(dir).length;
   const before = fs.readFileSync(memory(root));
   run(root, 'status', '0001', 'active');
-  assert.equal(fs.readdirSync(dir).length, backupsBefore);
   assert.ok(fs.readFileSync(memory(root)).equals(before));
+  assert.deepEqual(fs.readdirSync(dataBase(root)).sort(), ['.gitignore', 'config.yaml', 'evidence.jsonl', 'memory.md']);
 });
 
 /**
@@ -237,22 +219,6 @@ test('a same-shaped orphan temp with a dead owner pid remains unknown', () => {
 
   assert.equal(status.state, 'half_initialized');
   assert.deepEqual(status.unknown_entries, [tempName]);
-});
-
-/**
- * Given：备份目录不可写（文件占用同名路径）
- * When：执行 add
- * Then：命令失败且原文件保持可用
- * 防回归：备份失败仍提交写入造成无恢复点
- */
-test('backup failure aborts the write and keeps the original readable', () => {
-  const root = temp(); run(root, 'init');
-  // Occupy the backups path with a file so mkdir fails.
-  fs.writeFileSync(path.join(dataBase(root), 'backups'), 'blocked');
-  const before = fs.readFileSync(memory(root));
-  assert.throws(() => run(root, 'add', '--type', 'fact', '--content-file', body(root, '甲')));
-  assert.ok(fs.readFileSync(memory(root)).equals(before));
-  assert.match(run(root, 'validate'), /PSM_VALID/);
 });
 
 /**

@@ -51,7 +51,7 @@ npx -y skills add https://github.com/ccwq/ccwq-skill-list --agent claude-code --
 
 **5.1.0 根规则改为 `<psm>` 标签块**：`/psm --setup` 写入项目根 `AGENTS.md` 的不再是单行提示句，而是一个 `<psm>…</psm>` 标签块（召回门槛 + 收尾可请用户以 `-g`/`-r` 盘点与打分）。已接入项目重跑 `--setup` 会展示「旧单行句 → 标签块」的替换差异，确认后才替换；块被改动过则按冲突处理，确认前零写入。数据目录、存储格式与 CLI 契约不变。
 
-**5.1.2 库内 `.psm/.gitignore`**：新增库内忽略文件，忽略 `backups/`、`cache.jsonl` 与三个锁文件（`cache.lock`、`memory.lock`、`evidence.lock`）。`init`（含 setup 的 `--no-gitignore` 通道）在缺失时创建、已有则原样保留；`--setup` 为存量有效库补写（`plan` 动作 `library-ignore:create`），不触碰项目根 `.gitignore`；`migrate-slot` 在源库没有该文件时一并生成。库内 `.gitignore` 纳入 `init --dry-run` 目标与中断恢复凭据摘要。数据目录、存储格式与 CLI 契约不变。
+**5.1.2 库内 `.psm/.gitignore`**：新增库内忽略文件，忽略 `backups/`（旧版本遗留兼容，5.4.1 起不再创建）、`cache.jsonl` 与三个锁文件（`cache.lock`、`memory.lock`、`evidence.lock`）。`init`（含 setup 的 `--no-gitignore` 通道）在缺失时创建、已有则原样保留；`--setup` 为存量有效库补写（`plan` 动作 `library-ignore:create`），不触碰项目根 `.gitignore`；`migrate-slot` 在源库没有该文件时一并生成。库内 `.gitignore` 纳入 `init --dry-run` 目标与中断恢复凭据摘要。数据目录、存储格式与 CLI 契约不变。
 
 **5.1.1 召回触发与命中后行为修正（纯 skill）**：根规则补充「项目内部术语或缩写含义（含『X 是什么』）」信号、Pi `$psm` 显式调用，并要求召回命中后直接作答、不再文本搜索；旧版 `/psm` 提示句与历史 `<psm>` 块纳入可迁移旧版，重跑 `--setup` 展示差异后替换。SKILL.md 说明显式调用可由 `/psm`、`$psm` 或宿主展开本 skill 正文触发，命中（输出含 `[编号][类型]` 记录头）后直接消费结果，不再运行 `grep`/`rg`/`find` 等文本搜索，确需核验只 `read` 已知路径单文件；不得直接读写 `.psm/` 下除 `.psm/wiki/` 外的路径。新增 `scripts/setup.mjs plan/apply` 统一接入入口（`planId` 绑定现场快照；无写入动作时 `plan` 直接报告已接入；`apply` 拒绝缺失 `contentAtPlan` 的批准计划）。不引入任何 hook 或 extension。数据目录、存储格式与 CLI 契约不变。
 
@@ -145,7 +145,7 @@ $psm -l      # 显式读取
 npx @ccwq/psm preview
 ```
 
-它只监听 127.0.0.1 并输出带 `#token=` 的地址，并自动用系统默认浏览器打开。关闭自动打开等启动参数见[根 README](../../README.md#psm)。写入与 CLI 共用锁、备份与乐观并发。查看器不再提供暂存区（spec §6.1）；旧项目遗留候选经快照 cache 节只读可见，不提供落库、丢弃或清理操作。HTTP 契约与安全模型见 [viewer.md](references/viewer.md)。
+它只监听 127.0.0.1 并输出带 `#token=` 的地址，并自动用系统默认浏览器打开。关闭自动打开等启动参数见[根 README](../../README.md#psm)。写入与 CLI 共用锁、原子替换与乐观并发。查看器不再提供暂存区（spec §6.1）；旧项目遗留候选经快照 cache 节只读可见，不提供落库、丢弃或清理操作。HTTP 契约与安全模型见 [viewer.md](references/viewer.md)。
 
 只有需要项目独立运行时才部署一个运行时副本到项目：
 

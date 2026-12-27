@@ -31,7 +31,7 @@ test('只读常用命令清单齐全：preview / recall / read / library-status 
   }
 });
 
-test('模板必备条款齐全：关闭/移除/卸载保留/备份后手动删除/不建 Wiki', () => {
+test('模板必备条款齐全：关闭/移除/卸载保留/手动删除/不建 Wiki', () => {
   // Given 渲染库内 README
   const text = renderLibraryReadme();
 
@@ -40,7 +40,7 @@ test('模板必备条款齐全：关闭/移除/卸载保留/备份后手动删�
   assert.ok(text.includes('--no-load-session'), '须说明会话级关闭');
   assert.ok(text.includes('AGENTS.md'), '须说明移除项目触发规则');
   assert.ok(text.includes('卸载') && /保留|不删除/.test(text), '须说明卸载保留数据');
-  assert.ok(text.includes('备份') && text.includes('手动删除'), '须说明备份后手动删除');
+  assert.ok(text.includes('手动删除') && !text.includes('备份'), '须说明由用户手动删除，不引入备份机制');
   assert.ok(!/创建 Wiki|创建 wiki/.test(text.replace('才创建，帮助与任务开始不创建', '')), '除「首次确认才创建」说明外，不得含创建 Wiki 指示');
   // 4.0.0：库目录名唯一，模板不再出现旧目录名
   assert.ok(!text.includes('.project-self-memory'), '模板不得再引用已废弃的旧目录名');

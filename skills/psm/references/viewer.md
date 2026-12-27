@@ -49,7 +49,7 @@ node .psm/view-memoery.js
 
 ## 写入管线
 
-PATCH 依次执行：字段白名单 → `editGuard`（拒绝结构标记、非法类型/状态、空正文）→ **单行契约**（正文与磁盘不一致时执行；拒绝内部换行、Unicode 行/段分隔符与标题/列表/围栏开头，400 `CONTRACT`）→ 非阻塞取锁（`memory.lock` → `evidence.lock`，忙即 503，不阻塞事件循环）→ `store_revision` 比对（`memory.md` + `evidence.jsonl` 原始字节 SHA-256，陈旧即 409，页面保留草稿）→ 全量校验失败即 422 只读 → 字节无变化返回 `applied:false`（不备份、不写盘）→ 备份到 `backups/`（失败即 500 `BACKUP_FAILED`，不提交）→ 同目录临时文件原子替换。
+PATCH 依次执行：字段白名单 → `editGuard`（拒绝结构标记、非法类型/状态、空正文）→ **单行契约**（正文与磁盘不一致时执行；拒绝内部换行、Unicode 行/段分隔符与标题/列表/围栏开头，400 `CONTRACT`）→ 非阻塞取锁（`memory.lock` → `evidence.lock`，忙即 503，不阻塞事件循环）→ `store_revision` 比对（`memory.md` + `evidence.jsonl` 原始字节 SHA-256，陈旧即 409，页面保留草稿）→ 全量校验失败即 422 只读 → 字节无变化返回 `applied:false`（不写盘）→ 同目录临时文件原子替换。
 
 单行契约只约束**实际变化**的正文：重新提交记录自身的多行正文（用于只改类型/状态）仍然合法，与 CLI 的 no-op 语义一致。查看器只校验人工提交的最终正文，不做语义改写；历史多行记录保持可读。规则见 [expression-contract.md](expression-contract.md) 与 [memory-format.md](memory-format.md)。
 
@@ -68,10 +68,6 @@ PATCH 依次执行：字段白名单 → `editGuard`（拒绝结构标记、非�
 - `viewer update` 只在现有文件整文件 SHA-256 命中官方 `viewer-dist/manifest.json` 时替换；本地修改与符号链接一律拒绝，不信任文件自报版本。
 - `viewer status` 输出 `{exists, official, up_to_date}`。
 - 产物由 `node scripts/build-viewer.mjs` 确定性生成；`--check` 校验产物与源码一致（漂移退出 1）。
-
-## 备份增长
-
-每次实际写入在 `.psm/backups/` 留一份 `memory-<时间戳>-<pid>-<随机>.md`。无变化保存不产生备份。目录只增不减；需要清理时手动删除旧文件即可，不影响运行。
 
 ## 并发限制
 

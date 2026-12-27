@@ -344,7 +344,7 @@ const EVIDENCE_LOCK_FILE = 'evidence.lock';
 
 function memoryPaths(projectRoot, { baseDir } = {}) {
   const root = path.resolve(projectRoot || process.cwd());
-  // 单槽选址（4.0.0）：调用方传入所选库目录时锁与备份落在同一库；缺省即 .psm/。
+  // 单槽选址（4.0.0）：调用方传入所选库目录时锁落在同一库；缺省即 .psm/。
   const base = baseDir ? path.resolve(baseDir) : path.join(root, '.psm');
   return {
     root,
@@ -353,7 +353,6 @@ function memoryPaths(projectRoot, { baseDir } = {}) {
     ledger: path.join(base, 'evidence.jsonl'),
     lock: path.join(base, MEMORY_LOCK_FILE),
     evidenceLock: path.join(base, EVIDENCE_LOCK_FILE),
-    backups: path.join(base, 'backups'),
   };
 }
 
@@ -446,19 +445,6 @@ function tryAcquireMemoryLock(projectRoot, options = {}) {
   return tryAcquireLock(lock);
 }
 
-/** Raw-bytes backup before a durable replacement. Failure must abort the write. */
-function backupMemoryFile(projectRoot, bytes, { baseDir } = {}) {
-  const { memory, backups } = memoryPaths(projectRoot, { baseDir });
-  fs.mkdirSync(backups, { recursive: true });
-  const stamp = new Date().toISOString().replace(/[-:T]/g, '').replace(/\..*$/, '');
-  const name = `memory-${stamp}-${process.pid}-${Math.random().toString(36).slice(2, 8)}.md`;
-  const file = path.join(backups, name);
-  fs.writeFileSync(file, bytes);
-  // Read back to confirm the backup is intact before it may be trusted.
-  if (!fs.readFileSync(file).equals(bytes)) throw Error(`备份校验失败: ${file}`);
-  return { file, name, source: memory };
-}
-
 /**
  * Atomic same-directory replacement: write a temp file, fsync, rename.
  * The temp file is cleaned up on failure so a crash never leaves a torn file.
@@ -477,7 +463,7 @@ function atomicReplace(targetFile, bytes) {
   }
 }
 
-  return { MEMORY_LOCK_FILE, EVIDENCE_LOCK_FILE, memoryPaths, acquireLockSync, tryAcquireLock, tryAcquireStoreLocks, acquireStoreLocksSync, acquireMemoryLockSync, tryAcquireMemoryLock, backupMemoryFile, atomicReplace };
+  return { MEMORY_LOCK_FILE, EVIDENCE_LOCK_FILE, memoryPaths, acquireLockSync, tryAcquireLock, tryAcquireStoreLocks, acquireStoreLocksSync, acquireMemoryLockSync, tryAcquireMemoryLock, atomicReplace };
 };
 
 const ledgerFactory = (deps, crypto, fs, path) => {
@@ -1203,7 +1189,7 @@ const serverFactory = (deps) => {
  * The factory receives every dependency explicitly (the single-file builder
  * wires the same factory with inlined modules), captures no module-private
  * state and performs all writes through the shared store core + lock +
- * backup pipeline. It serves:
+ * atomic replacement. It serves:
  *
  *   GET  /                    the compact page (no record data embedded)
  *   GET  /api/snapshot        full state snapshot + diagnostics + cache section
@@ -1419,14 +1405,10 @@ function createViewerServer(deps) {
       if (revalidate.length) {
         return json(res, 500, { error: 'SERIALIZE_GUARD', message: `序列化结果校验失败，未写入: ${revalidate.map((x) => x.message).join('；')}` });
       }
-      let backup;
-      try { backup = lock.backupMemoryFile(paths.root, onDisk, baseOpt); } catch (error) {
-        return json(res, 500, { error: 'BACKUP_FAILED', message: `备份失败，未写入: ${error.message}` });
-      }
       try { lock.atomicReplace(paths.memory, bytes); } catch (error) {
         return json(res, 500, { error: 'WRITE_FAILED', message: `写入失败: ${error.message}` });
       }
-      return json(res, 200, { applied: true, backup: backup.file, snapshot: buildSnapshot() });
+      return json(res, 200, { applied: true, snapshot: buildSnapshot() });
     } catch (error) {
       return json(res, 500, { error: 'IO_FAILED', message: error.message });
     } finally {
@@ -1480,7 +1462,7 @@ function createViewerServer(deps) {
   /**
    * CLI save 的无锁复刻：调用方已持有 memory.lock + evidence.lock。
    * mustWritable 式全量校验 → syncProjections → 基线比对（与 CLI save 同口径）
-   * → serialize → 复查 → 备份 → 原子替换。任何失败先于持久化抛出。
+   * → serialize → 复查 → 原子替换。任何失败先于持久化抛出。
    */
   function saveModel(model) {
     const writeErrors = store.writeErrors(model);
@@ -1522,14 +1504,10 @@ function createViewerServer(deps) {
     }
     const bytes = Buffer.from(store.serialize(model), 'utf8');
     if (onDisk.equals(bytes)) return false;
-    let backup;
-    try { backup = lock.backupMemoryFile(paths.root, onDisk, baseOpt); } catch (error) {
-      throw Object.assign(Error(`备份失败，未写入: ${error.message}`), { code: 'BACKUP_FAILED' });
-    }
     try { lock.atomicReplace(file, bytes); } catch (error) {
       throw Object.assign(Error(`写入失败: ${error.message}`), { code: 'WRITE_FAILED' });
     }
-    return { backup: backup.file };
+    return {};
   }
 
   /**
@@ -2270,7 +2248,7 @@ function save() {
       if (r.body.applied) {
         state.edit.status = 'saved';
         state.edit.baseline = draft;
-        setStatus('已保存' + (r.body.backup ? ' · 备份: ' + r.body.backup : ''));
+        setStatus('已保存');
       } else {
         state.edit.status = 'clean';
         state.edit.baseline = draft;

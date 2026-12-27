@@ -6,7 +6,7 @@
 <!-- <psm-store version="1" next_id="0001" group_dimension="" /> -->
 ```
 
-同目录下的其他活动文件：`<project-root>/.psm/evidence.jsonl`（只追加评分账本）、`<project-root>/.psm/cache.jsonl`（自动流程的跨会话候选暂存区）、`<project-root>/.psm/tags.json`（可选分类标准）、`<project-root>/.psm/backups/`（写库前备份）、`<project-root>/.psm/.gitignore`（5.1.2 起忽略备份、锁与缓存；已有文件不覆盖）。裸 `init` 仍会在项目根 `.gitignore` 写入缓存屏蔽块；setup 通道不碰项目根 `.gitignore`。
+同目录下的其他活动文件：`<project-root>/.psm/evidence.jsonl`（只追加评分账本）、`<project-root>/.psm/cache.jsonl`（自动流程的跨会话候选暂存区）、`<project-root>/.psm/tags.json`（可选分类标准）、`<project-root>/.psm/.gitignore`（忽略锁与缓存；已有文件不覆盖）。裸 `init` 仍会在项目根 `.gitignore` 写入缓存屏蔽块；setup 通道不碰项目根 `.gitignore`。
 
 记录为单行 XML-like 元数据后接正文。只允许 `psm-store`、`psm-group`、`psm` 自闭合元素、双引号和必要实体转义；拒绝未知/重复属性、嵌套、DOCTYPE、CDATA、命名空间。
 
@@ -26,7 +26,7 @@
 
 自动流程的候选正文在收尾预览生成时过一次校验，直写那一刻再过一次。自动保存本身不是记忆库的写入点：暂存已退役，预览未确认不落任何文件。
 
-单行契约与宿主侧 STE 改写原则的完整说明见 [expression-contract.md](expression-contract.md)；校验失败时 CLI 输出 `PSM_CONTRACT` 错误并在任何持久化副作用（含账本追加、备份）之前拒绝。宿主在调用写入入口前按契约改写候选正文；改写不增加写操作授权。
+单行契约与宿主侧 STE 改写原则的完整说明见 [expression-contract.md](expression-contract.md)；校验失败时 CLI 输出 `PSM_CONTRACT` 错误并在任何持久化副作用（含账本追加）之前拒绝。宿主在调用写入入口前按契约改写候选正文；改写不增加写操作授权。
 
 ## 可选主题标签：`tags.json`
 
@@ -64,5 +64,5 @@
 - 文件缺失或仅有空白：启用空 taxonomy，仍使用内置前缀规则，不发 warning，不自动创建文件。
 - JSON/结构非法、非法标签、超出大小限制（1 MiB）或读取失败：全部标签关闭（包括内置规则），返回 `kind: "tags"`、`impact: "warning"` 的诊断；记忆读写、评分与自动任务继续按既有规则工作。通过 `diagnose`、`tags show`/`stats` 或查看器快照查看原因。
 - 读取、建议与统计不写盘。人工先审阅提案，再通过已授权的 `tags apply` 或 `tags set` 修改分类标准；不直接编辑活动 `tags.json`。计划文件可以人工编辑，格式为上面的完整 taxonomy 对象。
-- 写入共用 `memory.lock`，已有文件在替换前备份到 `backups/tags-<UUID>.json` 并校验，再原子替换；字节相同不备份、不替换，拒绝替换符号链接。首次创建没有旧文件可备份。`memory.md` 与 `evidence.jsonl` 不受该写入影响。
+- 写入共用 `memory.lock`，原子替换并拒绝覆盖符号链接；字节相同不替换。`memory.md` 与 `evidence.jsonl` 不受该写入影响。
 - `group` 的解析、序列化与哈希语义保持不变，不自动迁移或删除旧分组；详见 [grouping-rules.md](grouping-rules.md)。命令参数仅在[根 README](../../../README.md#psm)维护，输出契约见 [cli-contract.md](cli-contract.md)。

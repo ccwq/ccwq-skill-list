@@ -88,25 +88,6 @@ test('MemorySession receives derived tags through the real inspect command', asy
 });
 
 /**
- * Given：项目已有分类标准，备份目录后来被文件占用
- * When：显式替换标准触发备份失败
- * Then：命令失败，原分类标准保持逐字节不变
- * 防回归：缺少恢复点时仍然覆盖用户分类标准
- */
-test('taxonomy replacement fails closed when its backup cannot be written', () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'psm-tags-backup-'));
-  run(root, 'init');
-  const base = dataBase(root);
-  const file = path.join(base, 'tags.json');
-  const old = '{"version":1,"tags":[],"overrides":{}}'; fs.writeFileSync(file, old);
-  fs.writeFileSync(path.join(base, 'backups'), 'blocked');
-  const plan = path.join(root, 'plan.json'); fs.writeFileSync(plan, '{"version":1,"tags":[{"name":"new"}]}');
-  assert.throws(() => run(root, 'tags', 'apply', '--plan-file', plan));
-  assert.equal(fs.readFileSync(file, 'utf8'), old);
-  assert.equal(fs.existsSync(path.join(base, 'memory.lock')), false);
-});
-
-/**
  * Given：记忆库存在 active 记录，但没有旧 group 目录
  * When：执行默认 catalog
  * Then：命令返回 group 模式、group_count=0，并提示使用标签目录

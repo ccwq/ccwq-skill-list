@@ -333,9 +333,7 @@ function checkResumable(projectRoot, credential) {
     return { resumable: false, reason: '接入凭据与当前库目录身份不匹配' };
   }
   const entries = fs.existsSync(base) ? fs.readdirSync(base) : [];
-  // 凭据 targets 内的文件属预期进度（init 可能已写完一部分）；README 只会在库验证后写入。
-  // README 更新会保留 `.psm/backups/` 及其中的历史备份；目录本身是
-  // setup 的声明写入边界，不能在恢复预检中被误报为不明内容，也不删除旧备份。
+  // 旧版本可能遗留 backups/；保留读取兼容，但不再创建或使用。
   const declared = new Set([...targets, RESUME_CREDENTIAL_FILE, 'README.md', 'backups']);
   const unexpected = entries.filter((name) => !declared.has(name));
   if (unexpected.length > 0) {
@@ -404,7 +402,7 @@ export function planSetup({ projectRoot, lockFiles = [], runCli = defaultRunCli 
     resume: { ...resume, check: resumeCheck },
     // 库内 .gitignore 计划（5.1.2）：缺失才创建；已有普通文件原样保留。
     libraryIgnore,
-    // 库内说明文件计划（spec §3.5/§3.6）：确认后创建缺项，或备份并更新已有普通文件。
+    // 库内说明文件计划（spec §3.5/§3.6）：确认后创建缺项，或更新已有普通文件。
     readme,
     containment,
     blocked,
