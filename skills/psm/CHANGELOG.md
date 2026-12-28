@@ -2,6 +2,12 @@
 
 All notable changes to this skill will be documented in this file.
 
+## [5.5.1] - 2026-12-28
+
+### Fixed / 修复
+- CLI 空调用、`help`、`-h` 和 `--help` 显示用法，不访问记忆库；支持 `help recall`、`wiki save --help` 等分级帮助。
+- `read` 拒绝未知选项和缺失、空白的过滤值，避免误输出全部有效记忆。`recall -- --help` 仍按查询正文处理。
+
 ## [5.5.0] - 2026-12-28
 
 ### Added / 新增

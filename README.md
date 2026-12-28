@@ -81,7 +81,7 @@ npx -y skills add https://github.com/ccwq/ccwq-skill-list --agent claude-code --
 | `pro-grilling` | 手动逐层厘清复杂决策，在共同理解前保持只读 | [速查](#pro-grilling) · [SKILL](skills/pro-grilling/SKILL.md) |
 | `progressive-doc` | 用渐进式披露结构创建、改写或审查中文技术文章 | [速查](#progressive-doc) · [SKILL](skills/progressive-doc/SKILL.md) |
 | `prompt-refine` | 仅显式调用的提示词优化器：语义去重、分层归并、结构重构与深度文言凝练，默认保义，支持 `--l1/--l2/--l3/--l-full` 分级输出 | [速查](#prompt-refine) · [SKILL](skills/prompt-refine/SKILL.md) |
-| `psm` | 用单文件 CLI 维护项目结论与固定根 Wiki；裸 `recall` 输出正文纯文本（`--json` 出旧契约、`--list` 出候选简表），轻量入口按需加载，`NEXT_KNOWN` 仅回传增量，Wiki 按需定向读取；`-c` 主题整理按主题盘点、授权后实施并用同一问法复测召回；附 Web 预览与离线手册 | [速查](#psm) · [README](skills/psm/README.md) · [手册](skills/psm/manual.html) |
+| `psm` | 用单文件 CLI 维护项目结论与固定根 Wiki，支持离线命令帮助；裸 `recall` 输出正文纯文本（`--json` 出旧契约、`--list` 出候选简表），轻量入口按需加载，`NEXT_KNOWN` 仅回传增量，Wiki 按需定向读取；`-c` 主题整理按主题盘点、授权后实施并用同一问法复测召回；附 Web 预览与离线手册 | [速查](#psm) · [README](skills/psm/README.md) · [手册](skills/psm/manual.html) |
 | `rd-mode` | 远程开发模式规则，统一通过 `abc` 命令操作 host 浏览器 | [速查](#rd-mode) · [README](skills/rd-mode/README.md) |
 | `reptlite` | 显式调用的轻量任务简报：周期简报、立即简报与状态查询，含耗时与子 Agent 状态 | [速查](#reptlite) · [SKILL](skills/reptlite/SKILL.md) |
 | `skill-to-prompt` | 把技能源文提炼为文言式执行提示词，删除低频分支并以 `agent-skill` 标签封装 | [速查](#skill-to-prompt) · [SKILL](skills/skill-to-prompt/SKILL.md) |
@@ -1081,6 +1081,8 @@ npm 客户端提供同一套命令，入口是包内 `bin/psm.mjs`，运行时�
 node <skill-path>/runtime-dist/psm-cli.js <command> [options]
 npx @ccwq/psm <command> [options]
 ```
+
+CLI 空调用、`help`、`-h` 或 `--help` 显示总览；用 `help recall`、`read --help` 或 `wiki save -h` 查看具体用法。帮助不读写记忆库。`recall -- --help` 中的 `--help` 是查询正文。
 
 记忆库位置按 `--project-root` → 运行时所在项目的库目录（`.psm/`）绑定 → 启动工作目录依次判定。skill 安装位置与项目记忆库位置互相独立：读取或维护某个项目的记忆，不需要在那个项目里再装一份 skill。
 

@@ -3,7 +3,7 @@ name: psm
 argument-hint: "[--setup] [-c|--compile] [topic] [-g] [-r] [-t] [-l] [--no-load <body>] [--no-save <body>] [--no-rate <body>] [--no-load-session] [--no-save-session] [--no-rate-session] [body]"
 description: 项目记忆与固定根 Wiki。项目术语、约定、历史决策或复发故障可能改变答案或下一步时召回；明确查历史时详查。显式 /psm、$psm 或 /skill:psm 先召回再做任务。按需接入、盘点、评分、整理；只按明确授权保存。
 metadata:
-  version: "5.5.0"
+  version: "5.5.1"
 ---
 
 # 项目自记忆

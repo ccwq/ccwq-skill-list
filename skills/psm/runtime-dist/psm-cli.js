@@ -4795,6 +4795,26 @@ min_freshness: ${config.min_freshness}
     } finally { lease.release(); }
   }
 
+  // read 不带过滤条件时会列出所有有效记录，不能将拼错或空的过滤条件当作省略。
+  function validateReadArgs() {
+    const seen = new Set();
+    for (let i = 1; i < args.length; i++) {
+      const flag = args[i];
+      if (seen.has(flag)) throw Error(`重复 read 选项: ${flag}`);
+      seen.add(flag);
+      if (flag === '--all') continue; // 旧入口仍只列 active 记录。
+      if (!['--ids', '--group', '--tag', '--type'].includes(flag)) {
+        throw Error(`未知 read 参数: ${flag}；用 read --help 查看用法`);
+      }
+      const value = args[++i];
+      if (!value || value.startsWith('-') || value.split(',').some((item) => !item.trim())) {
+        throw Error(`${flag} 需要非空值`);
+      }
+      if (flag === '--ids' && !value.split(',').every(canonicalId)) throw Error('--ids 需要逗号分隔的记忆编号，如 0001,0002');
+      if (flag === '--type' && !TYPES.has(value)) throw Error('--type 必须是合法类型');
+    }
+  }
+
   function read() {
     // 读路径按库状态降级：缺库说明「未使用项目记忆」并给出接入方法（不中断任务）；
     // 半初始化与核心损坏都停读——前者只给只读诊断，后者指出失败点。
@@ -5421,6 +5441,75 @@ min_freshness: ${config.min_freshness}
       + '仅保留只读的 list / show 用于旧候选复核');
   }
 
+  // 帮助只依赖静态语法。嵌套命令按同一份用法表列出，避免运行子命令来探测能力。
+  const helpUsage = () => ({
+    recall: `[--json | --list | --incremental | --known <id@version,...>] [--wiki-need <short|procedure|major-change>] [--wiki-page <link>] [--no-load] -- <正文>
+  默认输出正文；--list 列候选，--json 显示审计。首次增量用 --incremental，后续传 --known。
+  增量不与 --json、--list 或 --wiki-page 组合。独立 -- 后都是查询正文。
+  示例：recall --incremental -- "升级失败怎么回滚"`,
+    read: `[--ids <id,...>] [--type <${[...TYPES].join('|')}>] [--group <group,...>] [--tag <tag,...>]
+  不加过滤条件会列出全部有效记忆。示例：read --ids 0001,0002`,
+    'library-status': '  查看记忆库状态',
+    init: '[--dry-run] [--no-gitignore]',
+    diagnose: '  诊断记忆库',
+    validate: '  校验记忆库',
+    catalog: '[--by tag]',
+    inspect: '[<id> | --groups | --trim-candidates]',
+    preview: '[--port <port>] [--no-open]',
+    'wiki save': '--proposal-file <file> [--apply <revision>]  默认只预览；确认后用预览版本写入',
+    add: '--type <type> [--group <group>] [--content-file <file>]  省略文件时从标准输入读取正文',
+    update: '<id> [--content-file <file>] [--expect-version <version>] [--keep-score]',
+    status: `<id> <${[...STATUS].join('|')}> [--expect-version <version>]`,
+    delete: '--ids <id,...> [--expect-version <version>]',
+    merge: '--keep <id> --remove <id> [--content-file <file>]',
+    score: '<id> <+1|-1>',
+    'score-reset': '<id>',
+    'score-repair': '<id> --positive <n> --negative <n>',
+    'tags show': '', 'tags suggest': '', 'tags stats': '',
+    'tags apply': '--plan-file <file>',
+    'tags set': '<id> [--add <tag,...>] [--remove <tag,...>]',
+    'groups show': '', 'groups apply': '--plan-file <file>',
+    'groups rename': '<group> --title <title> [--scope <scope>]',
+    'groups move': '--ids <id,...> --to <group>',
+    'config show': '', 'config validate': '', 'config set': '<key> <value>',
+    'config reset': '', 'config repair': '',
+    'runtime status': '', 'runtime install': '', 'runtime update': '',
+    'viewer status': '', 'viewer install': '', 'viewer update': '',
+    'cache list': '', 'cache show': '<id>',
+    'evidence validate': '', 'evidence migrate': '',
+    'evidence inspect': '[--event-id <id>] [--record-id <id>] [--record-version <version>]',
+    'evidence append': '--event-json <json>',
+    'migrate-evidence': '  迁移旧评分',
+    'migrate-slot': '[--preview | --apply]',
+    'migrate-schema': '  检查旧版存储格式',
+  });
+
+  function showHelp(parts, fromFlag = false) {
+    const usage = helpUsage();
+    if (!parts.length) {
+      console.log(`用法：psm-cli.js [--project-root <dir>] <command> [options]
+  recall -- <正文>     召回项目记忆
+  read --ids <id,...>  读取指定记录
+  library-status       查看库状态
+  wiki save            预览或应用 Wiki 提案
+命令：${[...new Set(Object.keys(usage).map((key) => key.split(' ')[0]))].join(' ')}
+帮助：help <command> [subcommand] 或 <command> [subcommand] -h / --help`);
+      return;
+    }
+    // help <主题> 精确校验；命令后的帮助开关允许前面已有业务参数。
+    const command = parts[0] === 'group' ? 'groups' : parts[0];
+    let topic = [command, ...parts.slice(1)].join(' ');
+    if (fromFlag) {
+      topic = Object.hasOwn(usage, command) || !parts[1] || parts[1].startsWith('-')
+        ? command : `${command} ${parts[1]}`;
+    }
+    const lines = Object.entries(usage)
+      .filter(([key]) => key === topic || key.startsWith(`${topic} `))
+      .map(([key, syntax]) => `  ${key} ${syntax}`.trimEnd());
+    if (!lines.length) throw Error(`未知帮助主题：${topic}；用 --help 查看命令`);
+    console.log(`用法：psm-cli.js [--project-root <dir>]\n${lines.join('\n')}`);
+  }
+
   // 待迁移是全局硬停（4.0.0）：除诊断与迁移本身外，所有命令一律拒绝——旧目录里
   // 的数据既不能读、不能写，也不能当线索用。library-status 与 diagnose 仍可运行：
   // 它们正是报告「待迁移」并给出迁移指引的入口。
@@ -5436,9 +5525,23 @@ min_freshness: ${config.min_freshness}
     raw = Array.isArray(argv) ? argv.slice() : [];
     const sentinel = raw.indexOf('--');
     const prefix = sentinel < 0 ? raw : raw.slice(0, sentinel);
-    args = prefix.filter((v, i) => !['--project-root', '--expect-data-root'].includes(v)
-      && !['--project-root', '--expect-data-root'].includes(prefix[i - 1]));
-    if (sentinel >= 0) args.push(...raw.slice(sentinel));
+    args = [];
+    for (let i = 0; i < prefix.length; i++) {
+      const arg = prefix[i];
+      if (arg === '--project-root' || arg === '--expect-data-root') {
+        const value = prefix[++i];
+        if (!value?.trim() || value.startsWith('--') || value === '-h') return die(`${arg} 需要非空值`);
+      } else args.push(arg);
+    }
+    // 仅在哨兵前识别帮助，先于 main 的库选址和所有读写门禁。
+    const helpAt = args.findIndex((arg) => arg === '-h' || arg === '--help');
+    try {
+      if (!args.length && sentinel < 0) return showHelp([]);
+      if (args[0] === 'help') return showHelp(args.slice(1, helpAt < 0 ? undefined : helpAt));
+      if (helpAt >= 0) return showHelp(args.slice(0, helpAt), true);
+      if (sentinel >= 0) args.push(...raw.slice(sentinel));
+      if (args[0] === 'read') validateReadArgs();
+    } catch (error) { return die(error.message); }
     opt = (name) => { const i = prefix.indexOf(name); return i < 0 ? null : prefix[i + 1]; };
     has = (name) => args.includes(name);
     // 选址缓存按命令重置：run() 可能被宿主多次调用（MemorySession 等），每次
@@ -5470,7 +5573,7 @@ const core = coreFactory({});
 
 // 发行信息随产物内联：消费项目不需要额外的清单文件。
 const release = {
-  runtimeVersion: "5.5.0",
+  runtimeVersion: "5.5.1",
   knownRuntimeHashes: ["402db2f5f3cb5dd05188842991108c432ba80d01ba328972f91280497661ce36"],
   knownViewerHashes: ["0ecad1b05ee551947cb909bd37c2483857c639e0c464be298992755c3047816c","92926da30ab989988db85f33ec1d3a985989303fff664fe0097e8afe17b14ac4","6bbf63e788262f8815caa0665afb8ba089edf50986dccd49c58983e4fd228353","e73c089a2fe16d938ae977ab305b41a0d9713a00fbe6ba0c79fe3c3af3fe5485","bf9cfb7b9599cee24ed506ae47f69d955e6d7e3e45425db4dac3eb20ab2938b7","40589187a693e4d2a4328bc563887ebf51df6797e6ff09c1041fbd8f57cacadc","f11f86a6c3a7af76747adb53f75fb4dd84a1acc96dce01f51e6008f4a1f5bc37","79f9a7ab5fe8b7b56258b04a01542a3a91dcaa53ac3e14b6fdf985b6cb065ab8","16d6d8f05783d156fdbca5a38033bd3756aa61c581a1d96788de5a8cbeff08c2","4303683b6d96a35b8c4b76958a3eebf30d76166be63619c97c06f0824e7a0e16","7ad7d0dcdbfc01b7a82b24f7508a7ebb5ebb07ed9052eaae41c06061db9712f7","f95284a950a7cec1b35f1e847bf94ec88fff509f27805c41eda55ff6a59704c3","37394fac5db93becbb3b2b221dcfd260e794c971f372a2b31f4281e8a512207b","6152aa7efe83efe12cff86168e19652d144964767aa2305f3f44faf1b9fcff35","f785748a59931a0edf1b3b80050e0267c28ea92aab08432f83e08aa9ab218d27","92c487d98b8618395c489a3ed26a2236d59f7cea3893251efbb22601ceaa54ba","67ee78bf9f79f7c7fcf22051822e53201bac603d20ad360ae5d2334c43f7434f","9798a7b7c324fa2dde7b03d283075eae51590f9f3627e8b42652d8602b54947c","4baca30ab4532dc9da74480b1d6316055524a5a385af51904330d4e378a87902","88137cb4b053f329d3234b47c9f4ccc12717fd089995d06bdc292f37d9c4ef8f","9c6bec1f3d67bd7a699f77e92cab76e4fbdad648c9dca62b7d3eb91c381c92f9","286679e52510622dbf5e9a363f32b233145a3b0b3016de4cc5d75a255c9e6b4e","d193207e49ef04e700ebaa368f10d0cd2d076867c5a0b052c132e436730f05cc","436cc1c497ff8ec90c8139a0355d884fa27d53952a45885e16571d3048bd49d4","e9379af28d5aabb9061b263e6ff760fd109c1334a6305605202535d05757c267","2f293ef7748e3d0eecc743622181345f8a264c5ebc3792bda4db929d33ef1e87","c4f9467beb7dae37dff55a7f8eb70e2acb94019e6f8c2a1a6782b46caf8ff10e","4fcfc56f9ef032f12c59b6c198ac5add31de69372c77cdb1d2f20cd80c5a7658","cdc43635bbaa01149747f145a0debdf6f0d6e58c3031d07ce6efa8d868a1b7df","0201445aa16e4267179695d28e41467c99eeeb7b5e4ace4740c8c2f9848dcadf","9e2cf0e401e3cfd0c5b9ca445bb3af01d2db6465c7b1ce15380b97c9479a9780","c22d59bb6d3d6e9f5567368f2e0ae295b0ac94c80d477bec0daa90ba19e16537","11387c49bc22408c363ee8286957d9163d8947713fc8bdb6ca269ca06301ba5a"],
 };

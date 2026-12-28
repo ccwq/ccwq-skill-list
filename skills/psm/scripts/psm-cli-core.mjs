@@ -1319,6 +1319,26 @@ min_freshness: ${config.min_freshness}
     } finally { lease.release(); }
   }
 
+  // read 不带过滤条件时会列出所有有效记录，不能将拼错或空的过滤条件当作省略。
+  function validateReadArgs() {
+    const seen = new Set();
+    for (let i = 1; i < args.length; i++) {
+      const flag = args[i];
+      if (seen.has(flag)) throw Error(`重复 read 选项: ${flag}`);
+      seen.add(flag);
+      if (flag === '--all') continue; // 旧入口仍只列 active 记录。
+      if (!['--ids', '--group', '--tag', '--type'].includes(flag)) {
+        throw Error(`未知 read 参数: ${flag}；用 read --help 查看用法`);
+      }
+      const value = args[++i];
+      if (!value || value.startsWith('-') || value.split(',').some((item) => !item.trim())) {
+        throw Error(`${flag} 需要非空值`);
+      }
+      if (flag === '--ids' && !value.split(',').every(canonicalId)) throw Error('--ids 需要逗号分隔的记忆编号，如 0001,0002');
+      if (flag === '--type' && !TYPES.has(value)) throw Error('--type 必须是合法类型');
+    }
+  }
+
   function read() {
     // 读路径按库状态降级：缺库说明「未使用项目记忆」并给出接入方法（不中断任务）；
     // 半初始化与核心损坏都停读——前者只给只读诊断，后者指出失败点。
@@ -1945,6 +1965,75 @@ min_freshness: ${config.min_freshness}
       + '仅保留只读的 list / show 用于旧候选复核');
   }
 
+  // 帮助只依赖静态语法。嵌套命令按同一份用法表列出，避免运行子命令来探测能力。
+  const helpUsage = () => ({
+    recall: `[--json | --list | --incremental | --known <id@version,...>] [--wiki-need <short|procedure|major-change>] [--wiki-page <link>] [--no-load] -- <正文>
+  默认输出正文；--list 列候选，--json 显示审计。首次增量用 --incremental，后续传 --known。
+  增量不与 --json、--list 或 --wiki-page 组合。独立 -- 后都是查询正文。
+  示例：recall --incremental -- "升级失败怎么回滚"`,
+    read: `[--ids <id,...>] [--type <${[...TYPES].join('|')}>] [--group <group,...>] [--tag <tag,...>]
+  不加过滤条件会列出全部有效记忆。示例：read --ids 0001,0002`,
+    'library-status': '  查看记忆库状态',
+    init: '[--dry-run] [--no-gitignore]',
+    diagnose: '  诊断记忆库',
+    validate: '  校验记忆库',
+    catalog: '[--by tag]',
+    inspect: '[<id> | --groups | --trim-candidates]',
+    preview: '[--port <port>] [--no-open]',
+    'wiki save': '--proposal-file <file> [--apply <revision>]  默认只预览；确认后用预览版本写入',
+    add: '--type <type> [--group <group>] [--content-file <file>]  省略文件时从标准输入读取正文',
+    update: '<id> [--content-file <file>] [--expect-version <version>] [--keep-score]',
+    status: `<id> <${[...STATUS].join('|')}> [--expect-version <version>]`,
+    delete: '--ids <id,...> [--expect-version <version>]',
+    merge: '--keep <id> --remove <id> [--content-file <file>]',
+    score: '<id> <+1|-1>',
+    'score-reset': '<id>',
+    'score-repair': '<id> --positive <n> --negative <n>',
+    'tags show': '', 'tags suggest': '', 'tags stats': '',
+    'tags apply': '--plan-file <file>',
+    'tags set': '<id> [--add <tag,...>] [--remove <tag,...>]',
+    'groups show': '', 'groups apply': '--plan-file <file>',
+    'groups rename': '<group> --title <title> [--scope <scope>]',
+    'groups move': '--ids <id,...> --to <group>',
+    'config show': '', 'config validate': '', 'config set': '<key> <value>',
+    'config reset': '', 'config repair': '',
+    'runtime status': '', 'runtime install': '', 'runtime update': '',
+    'viewer status': '', 'viewer install': '', 'viewer update': '',
+    'cache list': '', 'cache show': '<id>',
+    'evidence validate': '', 'evidence migrate': '',
+    'evidence inspect': '[--event-id <id>] [--record-id <id>] [--record-version <version>]',
+    'evidence append': '--event-json <json>',
+    'migrate-evidence': '  迁移旧评分',
+    'migrate-slot': '[--preview | --apply]',
+    'migrate-schema': '  检查旧版存储格式',
+  });
+
+  function showHelp(parts, fromFlag = false) {
+    const usage = helpUsage();
+    if (!parts.length) {
+      console.log(`用法：psm-cli.js [--project-root <dir>] <command> [options]
+  recall -- <正文>     召回项目记忆
+  read --ids <id,...>  读取指定记录
+  library-status       查看库状态
+  wiki save            预览或应用 Wiki 提案
+命令：${[...new Set(Object.keys(usage).map((key) => key.split(' ')[0]))].join(' ')}
+帮助：help <command> [subcommand] 或 <command> [subcommand] -h / --help`);
+      return;
+    }
+    // help <主题> 精确校验；命令后的帮助开关允许前面已有业务参数。
+    const command = parts[0] === 'group' ? 'groups' : parts[0];
+    let topic = [command, ...parts.slice(1)].join(' ');
+    if (fromFlag) {
+      topic = Object.hasOwn(usage, command) || !parts[1] || parts[1].startsWith('-')
+        ? command : `${command} ${parts[1]}`;
+    }
+    const lines = Object.entries(usage)
+      .filter(([key]) => key === topic || key.startsWith(`${topic} `))
+      .map(([key, syntax]) => `  ${key} ${syntax}`.trimEnd());
+    if (!lines.length) throw Error(`未知帮助主题：${topic}；用 --help 查看命令`);
+    console.log(`用法：psm-cli.js [--project-root <dir>]\n${lines.join('\n')}`);
+  }
+
   // 待迁移是全局硬停（4.0.0）：除诊断与迁移本身外，所有命令一律拒绝——旧目录里
   // 的数据既不能读、不能写，也不能当线索用。library-status 与 diagnose 仍可运行：
   // 它们正是报告「待迁移」并给出迁移指引的入口。
@@ -1960,9 +2049,23 @@ min_freshness: ${config.min_freshness}
     raw = Array.isArray(argv) ? argv.slice() : [];
     const sentinel = raw.indexOf('--');
     const prefix = sentinel < 0 ? raw : raw.slice(0, sentinel);
-    args = prefix.filter((v, i) => !['--project-root', '--expect-data-root'].includes(v)
-      && !['--project-root', '--expect-data-root'].includes(prefix[i - 1]));
-    if (sentinel >= 0) args.push(...raw.slice(sentinel));
+    args = [];
+    for (let i = 0; i < prefix.length; i++) {
+      const arg = prefix[i];
+      if (arg === '--project-root' || arg === '--expect-data-root') {
+        const value = prefix[++i];
+        if (!value?.trim() || value.startsWith('--') || value === '-h') return die(`${arg} 需要非空值`);
+      } else args.push(arg);
+    }
+    // 仅在哨兵前识别帮助，先于 main 的库选址和所有读写门禁。
+    const helpAt = args.findIndex((arg) => arg === '-h' || arg === '--help');
+    try {
+      if (!args.length && sentinel < 0) return showHelp([]);
+      if (args[0] === 'help') return showHelp(args.slice(1, helpAt < 0 ? undefined : helpAt));
+      if (helpAt >= 0) return showHelp(args.slice(0, helpAt), true);
+      if (sentinel >= 0) args.push(...raw.slice(sentinel));
+      if (args[0] === 'read') validateReadArgs();
+    } catch (error) { return die(error.message); }
     opt = (name) => { const i = prefix.indexOf(name); return i < 0 ? null : prefix[i + 1]; };
     has = (name) => args.includes(name);
     // 选址缓存按命令重置：run() 可能被宿主多次调用（MemorySession 等），每次
