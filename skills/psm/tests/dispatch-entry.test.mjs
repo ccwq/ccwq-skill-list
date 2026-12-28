@@ -58,6 +58,21 @@ test('a refused invocation performs no CLI action at all', async () => {
 });
 
 /**
+ * Given：宿主收到主题整理调用（`-c`，带自由文本主题）
+ * When：经入口 seam 运行
+ * Then：分流为 compile 路由并带回主题范围，不建会话、不触发任何 CLI 调用
+ * 防回归：合法的主题整理被当成拒绝或被当成普通任务执行
+ */
+test('a compile invocation routes to the compile scope without CLI calls', async () => {
+  const runner = fakeRunner('valid');
+  const result = await runInvocation('-c 证书轮换', { projectRoot: 'X:/unused', runCli: runner.run });
+
+  assert.equal(result.route, 'compile');
+  assert.equal(result.topic, '证书轮换');
+  assert.deepEqual(runner.calls, [], 'compile 路由本身不做任何 CLI 调用');
+});
+
+/**
  * Given：宿主收到任务调用（带正文）
  * When：经入口 seam 运行
  * Then：创建会话并走库探测与召回生命周期；payload 来自同一 seam

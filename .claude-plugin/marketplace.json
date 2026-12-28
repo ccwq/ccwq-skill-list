@@ -120,8 +120,8 @@
     {
       "name": "psm",
       "source": "./skills/psm",
-      "description": "项目级结论记忆与固定根 Wiki；Node 单文件 CLI 的裸 recall 默认输出正文纯文本，--json 出旧契约，--list 出候选简表，--incremental/--known 做增量召回（轻量入口，重复记录只出短引用，清单只回传变化项）。普通任务只读，明确授权后才保存。附 Web 预览与离线手册；npm 包 @ccwq/psm 提供同一 CLI，无需安装 Skill。",
-      "version": "5.4.0",
+      "description": "项目级结论记忆与固定根 Wiki；Node 单文件 CLI 的裸 recall 默认输出正文纯文本，--json 出旧契约，--list 出候选简表，--incremental/--known 做增量召回（轻量入口，重复记录只出短引用，清单只回传变化项）。-c 主题整理按主题盘点、授权后实施并用同一问法复测召回；wiki save 支持定点更新与索引定点修补。普通任务只读，明确授权后才保存。附 Web 预览与离线手册；npm 包 @ccwq/psm 提供同一 CLI，无需安装 Skill。",
+      "version": "5.5.0",
       "category": "devtools"
     },
     {

@@ -11,7 +11,7 @@
   {"query":"迁移这个项目的鉴权方案并验证 Cookie 行为。", "should_trigger":true},
   {"query":"$psm -g 盘点这次支付改造中哪些经验值得沉淀", "should_trigger":true},
   {"query":"$psm -t 整理项目记忆中已经过时的鉴权结论", "should_trigger":true},
-  {"query":"$psm -c 把暂存区攒的候选逐条给我确认", "should_trigger":true},
+  {"query":"$psm -c 把证书轮换这个主题的旧引用和漏掉的索引整理一下", "should_trigger":true},
   {"query":"$psm -a 把这次结论先攒起来", "should_trigger":true},
   {"query":"把这次结论先攒起来，别直接写进项目记忆。", "should_trigger":true},
   {"query":"暂存本次会话的候选，等我确认后再入库。", "should_trigger":true},

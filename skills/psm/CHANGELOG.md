@@ -2,6 +2,19 @@
 
 All notable changes to this skill will be documented in this file.
 
+## [5.5.0] - 2026-12-28
+
+### Added / 新增
+- 新增 `-c` / `--compile` 主题整理：独立维护模式，可附自由文本主题；不带主题即全库盘点。流程见 `references/compile.md`。
+- 新增共享引用 `references/recall-acceptance.md`：召回验收的命中 / 未命中 / 退化 / 未验证判定、基线与复测口径、报告格式；`-c` 与 `-g` 共用同一口径。
+- `-g` 增加保存前后流程：保存前从对话提炼典型问法与预期目标并取基线，保存后用同一问法复测召回；流程见 `references/curation.md`。
+- `wiki save` 提案新增 `op: "update"`（按预览定点改写既有页正文，修旧引用）与 `indexRemovals`（按行精确删除授权的索引行，同义重复行去重、漏收录补索引）；两者同样受预览与版本保护，revision 绑定现场正文。
+
+### Changed / 更改
+- 短名 `-c` 从退役的 `--cache-write` 复用为 `--compile`；长写法 `--cache-write` 仍整次拒绝，`-a` / `--stage-candidate` 不变。
+- 不提供物理删除：去重与清理一律走「改写正文 + 索引定点修补」。
+- 召回验收口径细化：基线与复测固定同一条非增量 `recall --json -- "<问法>"`（`--json` 与 `--incremental` / `--known` 互斥）；短记忆取 `selectionAudit.selected_ids`，Wiki 目标须经 `--wiki-page` 复核可读，链接线索本身不算命中；零命中回退的索引兜底候选单列为经索引可达；基线零命中而复测命中记新增命中，仍算命中；正文精简与排序下降不判退化；每问法独立判定，并覆盖未改动的对照目标。
+
 ## [5.4.0] - 2026-12-27
 
 ### Changed / 更改

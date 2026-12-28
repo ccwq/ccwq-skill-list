@@ -1948,16 +1948,28 @@ const wikiioFactory = (deps, fs, path) => {
 //   2. 物理包含性：所有路径限固定根内；绝对路径、.. 穿越、绝对盘符一律
 //      拒绝；现存父链 realpath 核对不逃出固定根（junction/符号链接越界拒绝）；
 //      已存在目标必须是普通文件（目录/设备拒绝）。
-//   3. 真执行真回读：授权索引更新逐条追加写（已存在 snippet 不重复）、
-//      临时文件 + rename 原子替换，写后回读命中；正文回读逐字节比对。
-//   4. retryIndexOnly 重试轮：只执行授权索引更新，绝不重写页面正文。
-//   5. 现场报告：verifyWikiPage 返回 exists/current（现场正文），供并发
-//      守卫与按现状重预览取基准。
+//   3. 真执行真回读：授权索引更新与定点修补在一次原子提交里落盘
+//      （临时文件 + rename），写后回读逐行核对；正文回读逐字节比对。
+//   4. retryIndexOnly 重试轮：只执行授权索引提交，绝不重写页面正文。
+//   5. 现场报告：verifyWikiPage 返回 exists/current（现场正文）与
+//      indexText（现场索引全文），供并发守卫与按现状重预览取基准。
 
 
+
+/** 目标比较：Windows 下路径大小写不敏感，其余按字节比较。 */
+function sameTarget(a, b) {
+  const left = String(a ?? '');
+  const right = String(b ?? '');
+  return process.platform === 'win32'
+    ? left.toLowerCase() === right.toLowerCase()
+    : left === right;
+}
 
 /** 越界/非普通文件/选址缺失统一错误。 */
 const refuse = (message) => { const e = new Error(message); e.name = 'WikiIoRefused'; throw e; };
+
+/** 固定索引体积上限（64 KiB）：超限整次拒绝，不截断。 */
+const INDEX_MAX_BYTES = 64 * 1024;
 
 /**
  * 解析 rel 为固定 Wiki 根内的绝对路径，并做物理包含性检查：
@@ -2004,47 +2016,98 @@ function resolveInsideWikiRoot(wikiRootAbs, rel, { mustBeFile = false } = {}) {
   return { abs, real };
 }
 
-/**
- * 真正执行授权索引更新（只允许固定索引 index.md）：snippet 非空；追加式
- * 写入（已存在 snippet 不重复）；写后回读核对包含性；失败如实抛错。
- */
-function applyIndexUpdates(wikiRootAbs, updates) {
-  const results = [];
-  for (const u of updates || []) {
-    if (path.resolve(wikiRootAbs, String(u.path ?? '')) !== path.join(wikiRootAbs, 'index.md')) {
-      refuse(`索引更新路径越出固定索引（只允许 index.md，且不得穿越根外）: ${u.path}`);
-    }
-    const { real } = resolveInsideWikiRoot(wikiRootAbs, u.path);
-    const snippet = String(u.snippet ?? '');
-    if (!snippet.trim()) refuse(`索引更新缺少 snippet: ${u.path}`);
-    let before = '';
-    if (fs.existsSync(real)) before = fs.readFileSync(real, 'utf8');
-    if (before.includes(snippet)) { results.push({ path: u.path, already: true }); continue; }
-    const tmp = `${real}.${Math.random().toString(36).slice(2, 8)}.tmp`;
-    fs.writeFileSync(tmp, before.endsWith('\n') || before === '' ? before + snippet + '\n' : before + '\n' + snippet + '\n', { encoding: 'utf8', flag: 'wx' });
-    try {
-      fs.renameSync(tmp, real);
-    } catch (error) {
-      try { fs.unlinkSync(tmp); } catch { /* 保留实际提交错误 */ }
-      throw error;
-    }
-    const after = fs.readFileSync(real, 'utf8');
-    if (!after.includes(snippet)) refuse(`索引更新写入后回读未命中: ${u.path}`);
-    results.push({ path: u.path, applied: true });
-  }
-  return results;
+/** 索引行：按 '\n' 切分，末尾换行不算一行。 */
+function indexLines(text) {
+  if (text === null || text === undefined) return [];
+  const lines = String(text).split('\n');
+  if (lines.length && lines[lines.length - 1] === '') lines.pop();
+  return lines;
 }
 
-/** 回读校验索引更新（不写入）。 */
-function checkIndexUpdates(wikiRootAbs, updates) {
-  for (const u of updates || []) {
-    if (path.resolve(wikiRootAbs, String(u.path ?? '')) !== path.join(wikiRootAbs, 'index.md')) return false;
-    const { real } = resolveInsideWikiRoot(wikiRootAbs, u.path);
-    let body = '';
-    try { body = fs.readFileSync(real, 'utf8'); } catch { return false; }
-    if (!body.includes(String(u.snippet ?? ''))) return false;
+/**
+ * 整行判定：去首尾空白后完全相同才算同一行。
+ * 绝不按子串判定——短行被长行包含时，两者是不同的行。
+ */
+function sameLine(line, snippet) {
+  return String(line ?? '').trim() === String(snippet ?? '').trim();
+}
+
+/**
+ * 读现场索引全文。
+ * 只有 ENOENT（确实不存在）算「不存在」返回 null；其它错误（权限、目录、
+ * 读取失败等）一律拒绝——不得把读不出来的索引当成空索引覆盖掉。
+ */
+function readIndexText(wikiRootAbs) {
+  const { real } = resolveInsideWikiRoot(wikiRootAbs, 'index.md');
+  try {
+    return fs.readFileSync(real, 'utf8');
+  } catch (error) {
+    if (error && error.code === 'ENOENT') return null;
+    refuse(`固定索引读取失败，拒绝在未知内容上写入: ${error && error.message ? error.message : String(error)}`);
   }
-  return true;
+}
+
+/** 校验索引更新只落在固定索引 index.md 上。 */
+function assertFixedIndexPath(wikiRootAbs, rawPath) {
+  if (path.resolve(wikiRootAbs, String(rawPath ?? '')) !== path.join(wikiRootAbs, 'index.md')) {
+    refuse(`索引更新路径越出固定索引（只允许 index.md，且不得穿越根外）: ${rawPath}`);
+  }
+}
+
+// 旧提案允许一段包含多行；按整行判重，避免短行被长行包含时漏收录。
+function planIndexChanges(current, updates, removals) {
+  let lines = indexLines(current);
+  const existing = new Set(lines.map(line => line.trim()));
+  for (const { path: target, snippet } of updates) {
+    if (!snippet?.trim()) refuse(`索引更新缺少 snippet: ${target}`);
+    for (const line of snippet.split(/\r?\n/)) {
+      const key = line.trim();
+      if (!key || existing.has(key)) continue;
+      lines.push(line);
+      existing.add(key);
+    }
+  }
+  for (const { snippet, keep = 1 } of removals) {
+    let count = 0;
+    lines = lines.filter(line => !sameLine(line, snippet) || ++count <= keep);
+  }
+  const trailing = current === null || current.endsWith('\n');
+  const body = lines.length ? lines.join('\n') + (trailing ? '\n' : '') : '';
+  if (Buffer.byteLength(body, 'utf8') > INDEX_MAX_BYTES) refuse('固定索引超过 64 KiB 上限；未写入');
+  return body;
+}
+
+// 在预览和执行时使用同一份计划，先检查整份提案，再写正文。
+function prepareIndex(wikiRootAbs, page) {
+  const { indexUpdates = [], indexRemovals = [] } = page;
+  if (!indexUpdates.length && !indexRemovals.length) return null;
+  for (const u of indexUpdates) assertFixedIndexPath(wikiRootAbs, u.path);
+  const { real, abs } = resolveInsideWikiRoot(wikiRootAbs, 'index.md');
+  if (!sameTarget(real, abs)) refuse('Wiki 固定索引不能指向其他文件');
+  const current = readIndexText(wikiRootAbs);
+  if (page.expectedIndex !== undefined && current !== page.expectedIndex) {
+    throw Error('PSM_CONFLICT: 固定索引已变化；请重新预览');
+  }
+  return { current, body: planIndexChanges(current, indexUpdates, indexRemovals) };
+}
+
+function commitIndex(wikiRootAbs, plan) {
+  if (!plan || plan.body === (plan.current ?? '')) return;
+  const { body, current } = plan;
+  const { real, abs } = resolveInsideWikiRoot(wikiRootAbs, 'index.md');
+  if (!sameTarget(real, abs) || readIndexText(wikiRootAbs) !== current) {
+    throw Error('PSM_CONFLICT: 固定索引已变化；请重新预览');
+  }
+  const tmp = `${real}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+  fs.writeFileSync(tmp, body, { encoding: 'utf8', flag: 'wx' });
+  try {
+    fs.renameSync(tmp, real);
+  } catch (error) {
+    try { fs.unlinkSync(tmp); } catch { /* 保留实际提交错误 */ }
+    throw error;
+  }
+  const readBack = fs.readFileSync(real, 'utf8');
+  if (readBack !== body) refuse('固定索引写入后回读未通过');
 }
 
 /**
@@ -2062,66 +2125,51 @@ function defaultWikiIo(projectRoot, { expectedRoot } = {}) {
   return {
     async applyWikiPage(page) {
       checkRoot();
-      // 先验证整份提案（页 + 全部索引更新都限固定根内），再写：
-      // 任一路径越界 → 整体拒绝、零创建零写入。
-      const resolvedPage = resolveInsideWikiRoot(wikiRootAbs, page.path);
-      for (const u of page.indexUpdates || []) {
-        if (path.resolve(wikiRootAbs, String(u.path ?? '')) !== path.join(wikiRootAbs, 'index.md')) {
-          refuse(`索引更新路径越出固定索引（只允许 index.md，且不得穿越根外）: ${u.path}`);
-        }
-        const index = resolveInsideWikiRoot(wikiRootAbs, u.path);
-        if (page.createOnly === true && index.real !== index.abs) refuse('Wiki 固定索引不能指向其他文件');
-      }
-      if (page.createOnly === true && resolvedPage.real !== resolvedPage.abs) refuse('Wiki 页面不能指向其他文件');
-      if (page.retryIndexOnly === true) {
-        // 重试轮：只补授权索引，正文保持已写（绝不整页重写、不建目录）。
-        const before = fs.readFileSync(resolveInsideWikiRoot(wikiRootAbs, page.path, { mustBeFile: true }).real, 'utf8');
+      const target = resolveInsideWikiRoot(wikiRootAbs, page.path);
+      if (!sameTarget(target.real, target.abs)) refuse('Wiki 页面不能指向其他文件');
+      const plan = prepareIndex(wikiRootAbs, page);
+      if (page.retryIndexOnly) {
+        const before = fs.readFileSync(target.real, 'utf8');
         if (before !== String(page.content)) refuse('重试前正文与批准内容不符；不补索引，须重新预览');
-        const applied = applyIndexUpdates(wikiRootAbs, page.indexUpdates);
-        return { ok: true, indexOnly: true, applied };
+        commitIndex(wikiRootAbs, plan);
+        return { ok: true, indexOnly: true };
       }
-      // 首写创建（spec §3.1）：只有走到这条确认写入路径才建固定根目录。
-      fs.mkdirSync(path.dirname(resolvedPage.abs), { recursive: true });
-      const tmp = `${resolvedPage.abs}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+      if (page.op === 'update') {
+        if (!fs.existsSync(target.real) || fs.readFileSync(target.real, 'utf8') !== page.expectedCurrent) {
+          throw Error('PSM_CONFLICT: Wiki 页面正文已变化；不覆盖，请重新预览');
+        }
+      } else {
+        fs.mkdirSync(path.dirname(target.abs), { recursive: true });
+      }
+      const tmp = `${target.abs}.${Math.random().toString(36).slice(2, 8)}.tmp`;
       fs.writeFileSync(tmp, String(page.content), { encoding: 'utf8', flag: 'wx' });
       try {
-        // CLI 的新增预览若过期，排他发布也不会覆盖另一个写入方的新页。
-        if (page.createOnly === true) fs.linkSync(tmp, resolvedPage.abs);
-        else fs.renameSync(tmp, resolvedPage.abs);
+        if (page.createOnly === true) fs.linkSync(tmp, target.abs);
+        else fs.renameSync(tmp, target.abs);
       } finally {
         fs.rmSync(tmp, { force: true });
       }
+      if (fs.readFileSync(target.real, 'utf8') !== String(page.content)) refuse('Wiki 正文写入后回读未通过');
       try {
-        const applied = applyIndexUpdates(wikiRootAbs, page.indexUpdates);
-        return { ok: true, path: resolvedPage.abs, applied };
+        commitIndex(wikiRootAbs, plan);
+        return { ok: true, path: target.abs };
       } catch (error) {
-        // 正文已经提交，交给本轮句柄记录部分失败；不要重新走正文写入。
+        // 正文已经提交，重试时只能补索引。
         return { ok: false, indexError: error.message };
       }
     },
     async verifyWikiPage(page) {
       checkRoot();
       const { abs, real } = resolveInsideWikiRoot(wikiRootAbs, page.path);
-      if (page.createOnly === true) {
-        if (real !== abs) refuse('Wiki 页面不能指向其他文件');
-        for (const update of page.indexUpdates || []) {
-          const index = resolveInsideWikiRoot(wikiRootAbs, update.path);
-          if (index.real !== index.abs) refuse('Wiki 固定索引不能指向其他文件');
-        }
-      }
-      // 现场报告（并发守卫依据）：exists + current（现场正文逐字回读）。
-      // 全程只读：不创建固定根、不创建索引。
-      let exists = false;
+      if (!sameTarget(real, abs)) refuse('Wiki 页面不能指向其他文件');
+      const plan = prepareIndex(wikiRootAbs, page);
       let current = null;
-      let bodyOk = false;
-      try {
-        current = fs.readFileSync(real, 'utf8');
-        exists = true;
-        bodyOk = current === String(page.content);
-      } catch { exists = false; current = null; bodyOk = false; }
-      const updates = page.indexUpdates || [];
-      const indexOk = checkIndexUpdates(wikiRootAbs, updates);
-      return { ok: true, body: bodyOk, index: indexOk, exists, current };
+      try { current = fs.readFileSync(real, 'utf8'); } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+      }
+      const indexText = plan?.current ?? null;
+      const index = !plan || plan.body === (indexText ?? '');
+      return { ok: true, body: current === String(page.content), index, exists: current !== null, current, indexText };
     },
   };
 }
@@ -2134,10 +2182,57 @@ function defaultWikiIo(projectRoot, { expectedRoot } = {}) {
 const wikisaveFactory = (deps, crypto, path) => {
   const { defaultWikiIo } = deps;
 // 显式 Wiki 保存：预览必须绑定所选库、提案与现场；不参与任务收尾。
+//
+// 受控写入的最小能力（主题整理用）：
+//   - create：新建页 + 固定索引追加（既有行为）。
+//   - update：定点更新既有页正文（修旧引用、补正文），可同时定点修补索引。
+//   - 索引定点修补 indexRemovals：按整行处理授权行（同义重复行去重时
+//     保留一份、旧引用条目整行移除时保留 0 份）；只按整行判定，用途不同
+//     的行一律保留。
+// 不提供物理删除：去重与清理一律走「改写正文 + 索引定点修补」。
+//
+// 版本与确认保护：预览返回 revision（绑定提案、现场正文，动索引时另绑
+// 现场索引全文），应用时必须与批准值一致；现场变了即 PSM_CONFLICT，
+// 不覆盖。
 
 
+
+const OPS = new Set(['create', 'update']);
+
+/** 归一化固定索引追加项：只允许 index.md，snippet 非空。 */
+function normalizeIndexUpdates(raw) {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw)) throw Error('Wiki 索引追加必须是数组');
+  return raw.map((item) => {
+    if (item?.path !== 'index.md' || typeof item.snippet !== 'string' || !item.snippet.trim()) {
+      throw Error('Wiki 提案须列明固定索引 index.md 的非空追加内容');
+    }
+    return { path: item.path, snippet: item.snippet };
+  });
+}
+
+/**
+ * 归一化索引定点修补项：非空单行片段 + 保留份数。
+ * 片段写成字符串时默认 keep=1（同义重复行去重：保留一份，删掉多余的整行）；
+ * 写成 { snippet, keep } 时显式指定保留份数，keep=0 表示该整行全部移除
+ * （旧引用条目替换用）。判定一律按整行，不按子串。
+ */
+function normalizeIndexRemovals(raw) {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw)) throw Error('Wiki 索引定点修补必须是数组');
+  return raw.map((item) => {
+    const snippet = typeof item === 'string' ? item : item?.snippet;
+    if (typeof snippet !== 'string' || !snippet.trim()) throw Error('Wiki 索引定点修补片段必须是非空字符串');
+    if (/[\r\n]/.test(snippet)) throw Error('Wiki 索引定点修补片段必须是单行');
+    const keep = item?.keep === undefined ? 1 : item.keep;
+    if (!Number.isInteger(keep) || keep < 0) throw Error('Wiki 索引定点修补的保留份数 keep 必须是非负整数');
+    return { snippet, keep };
+  });
+}
 
 function wikiProposal(raw) {
+  const op = typeof raw?.op === 'string' && raw.op ? raw.op : 'create';
+  if (!OPS.has(op)) throw Error('Wiki 操作只能是 create 或 update');
   const rel = typeof raw?.path === 'string' ? raw.path.replaceAll('\\', '/') : '';
   if (rel.startsWith('/') || /[:\0\r\n]/.test(rel) || rel.split('/').some((part) => !part || part === '.' || part === '..')
       || path.posix.extname(rel).toLowerCase() !== '.md' || rel.toLowerCase() === 'index.md') {
@@ -2146,42 +2241,81 @@ function wikiProposal(raw) {
   if (typeof raw.content !== 'string' || !raw.content.trim()) throw Error('Wiki 正文必须为非空字符串');
   if (Buffer.byteLength(raw.content, 'utf8') > 64 * 1024) throw Error('Wiki 正文超过 64 KiB 召回上限');
   if (typeof raw.evidence !== 'string' || !raw.evidence.trim()) throw Error('Wiki 提案必须附可核验的依据');
-  if (!Array.isArray(raw.indexUpdates) || !raw.indexUpdates.length || raw.indexUpdates.some((item) =>
-    item?.path !== 'index.md' || typeof item.snippet !== 'string' || !item.snippet.trim())) {
+  const indexUpdates = normalizeIndexUpdates(raw.indexUpdates);
+  const indexRemovals = normalizeIndexRemovals(raw.indexRemovals);
+  if (op === 'create' && !indexUpdates.length) {
     throw Error('Wiki 提案须列明固定索引 index.md 的非空追加内容');
   }
-  const indexUpdates = raw.indexUpdates.map(({ path: target, snippet }) => ({ path: target, snippet }));
-  return { path: rel, content: raw.content, evidence: raw.evidence, indexUpdates };
+  // 自相矛盾提案在预览就拒绝：同一索引行既要追加、又要整行移除（keep=0），
+  // 执行结果取决于顺序，整次拒绝而不是猜一个顺序。
+  const appended = new Set(indexUpdates.flatMap(({ snippet }) => snippet.split(/\r?\n/).map(line => line.trim())));
+  for (const r of indexRemovals) {
+    if (r.keep === 0 && appended.has(r.snippet.trim())) {
+      throw Error('Wiki 提案自相矛盾：同一索引行既要追加又要整行移除');
+    }
+  }
+  return { op, path: rel, content: raw.content, evidence: raw.evidence, indexUpdates, indexRemovals };
 }
 
 function createWikiSave(projectRoot, expectedRoot, raw) {
   const page = wikiProposal(raw);
-  const request = { ...page, createOnly: true };
+  const request = { ...page, createOnly: page.op === 'create' };
   const io = defaultWikiIo(projectRoot, { expectedRoot });
+
+  /**
+   * revision 绑定提案与现场（含现场正文；动索引时另绑现场索引全文）：
+   * 正文或索引一变即失配，批准不可套用到别的现场。
+   * 没有索引动作时不绑索引：索引的无关变动不该卡住一次纯正文更新。
+   */
+  const touchesIndex = page.indexUpdates.length > 0 || page.indexRemovals.length > 0;
+  const revisionOf = (scene) => crypto.createHash('sha256')
+    .update(JSON.stringify([expectedRoot, page, scene.exists, scene.index, scene.current,
+      touchesIndex ? scene.indexText : null]))
+    .digest('hex');
+
+  /** 现场判定：ready / already-done / conflict。 */
+  const statusOf = (scene) => {
+    if (page.op === 'update') {
+      // 定点更新的目标必须已存在：不存在即冲突（新建请用 create）。
+      if (!scene.exists) return 'conflict';
+      if (scene.body && scene.index) return 'already-done';
+      return 'ready';
+    }
+    if (scene.exists && !scene.body) return 'conflict';
+    if (scene.body && scene.index) return 'already-done';
+    return 'ready';
+  };
+
   async function preview() {
     const scene = await io.verifyWikiPage(request);
-    if (scene.exists && !scene.body) return { status: 'conflict', path: page.path, current: scene.current };
-    if (scene.body && scene.index) return { status: 'already-done', path: page.path };
-    const revision = crypto.createHash('sha256').update(JSON.stringify([expectedRoot, page, scene.exists, scene.index])).digest('hex');
-    return { status: 'ready', page, revision };
+    const status = statusOf(scene);
+    if (status === 'conflict') return { status, path: page.path, current: scene.current };
+    if (status === 'already-done') return { status, path: page.path };
+    return { status: 'ready', page, revision: revisionOf(scene) };
   }
+
   async function apply(approvedRevision) {
-    const current = await preview();
-    if (current.status !== 'ready' || current.revision !== approvedRevision) {
+    const scene = await io.verifyWikiPage(request);
+    const status = statusOf(scene);
+    if (status !== 'ready' || revisionOf(scene) !== approvedRevision) {
       throw Error('PSM_CONFLICT: Wiki 提案或现场与批准的预览不符；请重新预览');
     }
-    const scene = await io.verifyWikiPage(request);
-    if (scene.exists && !scene.body) throw Error('PSM_CONFLICT: Wiki 正文已变化；不覆盖');
-    // 同正文只补索引；部分失败也只重试索引，不重写正文。
+    // 正文已与批准内容一致时只补索引，绝不重写正文。
+    const needsBody = !scene.body;
+    // 现场索引一并绑定：预览到应用之间索引被改过 → 冲突，不按旧现场删行。
+    // 没有索引动作时完全不绑、不碰索引。
+    const expectedIndex = touchesIndex ? scene.indexText : undefined;
     let result;
     try {
-      result = await io.applyWikiPage({ ...request, retryIndexOnly: scene.body });
+      result = await io.applyWikiPage({ ...request, expectedCurrent: scene.current, expectedIndex, retryIndexOnly: !needsBody });
     } catch (error) {
-      if (!scene.body) throw error;
+      if (needsBody) throw error;
       return { status: 'partial-failure', path: page.path, message: error.message };
     }
     if (!result.ok) {
-      try { result = await io.applyWikiPage({ ...request, retryIndexOnly: true }); } catch (error) {
+      try {
+        result = await io.applyWikiPage({ ...request, expectedCurrent: scene.current, expectedIndex, retryIndexOnly: true });
+      } catch (error) {
         return { status: 'partial-failure', path: page.path, message: error.message };
       }
     }
@@ -5336,7 +5470,7 @@ const core = coreFactory({});
 
 // 发行信息随产物内联：消费项目不需要额外的清单文件。
 const release = {
-  runtimeVersion: "5.4.0",
+  runtimeVersion: "5.5.0",
   knownRuntimeHashes: ["402db2f5f3cb5dd05188842991108c432ba80d01ba328972f91280497661ce36"],
   knownViewerHashes: ["0ecad1b05ee551947cb909bd37c2483857c639e0c464be298992755c3047816c","92926da30ab989988db85f33ec1d3a985989303fff664fe0097e8afe17b14ac4","6bbf63e788262f8815caa0665afb8ba089edf50986dccd49c58983e4fd228353","e73c089a2fe16d938ae977ab305b41a0d9713a00fbe6ba0c79fe3c3af3fe5485","bf9cfb7b9599cee24ed506ae47f69d955e6d7e3e45425db4dac3eb20ab2938b7","40589187a693e4d2a4328bc563887ebf51df6797e6ff09c1041fbd8f57cacadc","f11f86a6c3a7af76747adb53f75fb4dd84a1acc96dce01f51e6008f4a1f5bc37","79f9a7ab5fe8b7b56258b04a01542a3a91dcaa53ac3e14b6fdf985b6cb065ab8","16d6d8f05783d156fdbca5a38033bd3756aa61c581a1d96788de5a8cbeff08c2","4303683b6d96a35b8c4b76958a3eebf30d76166be63619c97c06f0824e7a0e16","7ad7d0dcdbfc01b7a82b24f7508a7ebb5ebb07ed9052eaae41c06061db9712f7","f95284a950a7cec1b35f1e847bf94ec88fff509f27805c41eda55ff6a59704c3","37394fac5db93becbb3b2b221dcfd260e794c971f372a2b31f4281e8a512207b","6152aa7efe83efe12cff86168e19652d144964767aa2305f3f44faf1b9fcff35","f785748a59931a0edf1b3b80050e0267c28ea92aab08432f83e08aa9ab218d27","92c487d98b8618395c489a3ed26a2236d59f7cea3893251efbb22601ceaa54ba","67ee78bf9f79f7c7fcf22051822e53201bac603d20ad360ae5d2334c43f7434f","9798a7b7c324fa2dde7b03d283075eae51590f9f3627e8b42652d8602b54947c","4baca30ab4532dc9da74480b1d6316055524a5a385af51904330d4e378a87902","88137cb4b053f329d3234b47c9f4ccc12717fd089995d06bdc292f37d9c4ef8f","9c6bec1f3d67bd7a699f77e92cab76e4fbdad648c9dca62b7d3eb91c381c92f9","286679e52510622dbf5e9a363f32b233145a3b0b3016de4cc5d75a255c9e6b4e","d193207e49ef04e700ebaa368f10d0cd2d076867c5a0b052c132e436730f05cc","436cc1c497ff8ec90c8139a0355d884fa27d53952a45885e16571d3048bd49d4","e9379af28d5aabb9061b263e6ff760fd109c1334a6305605202535d05757c267","2f293ef7748e3d0eecc743622181345f8a264c5ebc3792bda4db929d33ef1e87","c4f9467beb7dae37dff55a7f8eb70e2acb94019e6f8c2a1a6782b46caf8ff10e","4fcfc56f9ef032f12c59b6c198ac5add31de69372c77cdb1d2f20cd80c5a7658","cdc43635bbaa01149747f145a0debdf6f0d6e58c3031d07ce6efa8d868a1b7df","0201445aa16e4267179695d28e41467c99eeeb7b5e4ace4740c8c2f9848dcadf","9e2cf0e401e3cfd0c5b9ca445bb3af01d2db6465c7b1ce15380b97c9479a9780","c22d59bb6d3d6e9f5567368f2e0ae295b0ac94c80d477bec0daa90ba19e16537","11387c49bc22408c363ee8286957d9163d8947713fc8bdb6ca269ca06301ba5a"],
 };

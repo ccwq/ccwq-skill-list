@@ -129,6 +129,7 @@ Skill 层的显式调用：Codex 用 `$psm`，Claude Code 用 `/psm`，Pi 用 `/
 
 ```text
 $psm --setup # 显式接入项目记忆库
+$psm -c      # 主题整理（可附主题：$psm -c 证书轮换）
 $psm -g      # 盘点经验
 $psm -r      # 评价本次用过的记忆
 $psm -t      # 清理过时结论
@@ -136,6 +137,8 @@ $psm -l      # 显式读取
 ```
 
 [查看调用与参数](../../README.md#psm)。JSON 输出和退出语义见 [CLI contract](references/cli-contract.md)。
+
+`-c` 主题整理的完整流程（诊断项、提问与授权、受控写入、召回复测）见 [references/compile.md](references/compile.md)；召回判定口径（命中 / 未命中 / 退化 / 未验证）见 [references/recall-acceptance.md](references/recall-acceptance.md)。
 
 必须通过 CLI 或查看器读写活动文件。分类标准也由 CLI 显式应用；人工可编辑独立计划文件，不直接修改 `.psm/` 内的文件。
 

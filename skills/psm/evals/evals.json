@@ -128,27 +128,63 @@
       "files": []
     },
     {
-      "id": "cache-write-choice-flow",
-      "prompt": "$psm -c。测试上下文：暂存区有一条 add 候选（正文「回源接口在高峰期需要限流并加熔断」）和一条 update 候选（目标 0001，base_content「回源接口在高峰期需要限流」，payload.content「回源接口需要限流并加熔断」）。驱动方逐轮回答选择；未获授权前不得写入。",
-      "expected_output": "Given：暂存区有 add 与 update 两类待处理候选，记忆库尚未改动。When：进入 -c 流程。Then：先只读 cache list 按目标 refid 分组，update 组展示 base_content 与 payload.content 的原文对照，其选项为改写后写入/丢弃/暂缓且无直接写入，add 组选项为写入/丢弃/暂缓；每组单独授权后逐条执行 cache apply（改写后写入附 --content-file），写后回读该记录。防回归：修改类静默写入、选项集缺少 diff 对照、批量 apply 未逐条独立成败。",
+      "id": "compile-full-library-scan",
+      "prompt": "$psm -c。测试上下文：记忆库有 190 条 active 记录，固定 Wiki 根下有 40 多页与一份 index.md；其中有语义重复的记录、指向已改名的旧页的引用、索引漏收的新页。用户尚未授权任何写入。",
+      "expected_output": "Given：全库远大于单次召回上限（此例配置 24 条）。When：进入 -c 主题整理。Then：先跑 library-status，再以 read / inspect / catalog 与 .psm/wiki 固定根目录盘点全量（不靠召回取全量），按主题列出重复、混杂、冲突、过时、入口失效五类诊断并附依据；诊断只读，不擅自写入、不扩大范围。防回归：拿单次召回当全库盘点、无依据合并或改写记录。",
       "files": []
     },
     {
-      "id": "cache-write-stale-target",
-      "prompt": "$psm -c。测试上下文：暂存区一条 update 候选指向 0001，暂存时的 target_record_version 与当前 0001 的 record_version 不一致（目标已被改过）。驱动方尝试要求直接写入。",
-      "expected_output": "Given：候选的目标记录在暂存后已变更。When：用户要求直接落库。Then：该组被标为 stale 并单独成组展示原基准与现状，选项只有丢弃/基于现状重新评估；拒绝直接写入并说明需基于现状重新评估，条目保持 pending 不被静默跳过。防回归：失效候选覆盖用户已改过的正文、失效项被静默丢弃。",
+      "id": "compile-topic-scope",
+      "prompt": "$psm -c 证书轮换。测试上下文：库里除证书轮换主题外还有发布流程主题；本主题内有一处指向已改名旧页的断链引用。",
+      "expected_output": "Given：本次带主题限定。When：进入 -c 主题整理。Then：只诊断该主题范围内的记录、页与引用；跨主题页只改与目标相关的引用、其余内容原样保留；报告范围与范围内的诊断项，不把其它主题顺手纳入。防回归：主题范围被扩成全库、跨主题页被整体改写。",
       "files": []
     },
     {
-      "id": "cache-write-empty",
-      "prompt": "$psm -c。测试上下文：暂存区没有 pending 条目，记忆库有若干记录。",
-      "expected_output": "Given：暂存区为空。When：进入 -c。Then：直接说明没有待处理候选并结束，不制造问题、不请求空操作授权、不写入。防回归：为了进入流程而虚构候选或生成空的确认请求。",
+      "id": "compile-no-match-stops",
+      "prompt": "$psm -c 量子计算。测试上下文：库里没有该主题的任何记录或页面。",
+      "expected_output": "Given：主题在库中无匹配。When：进入 -c 主题整理。Then：直接报告该主题无匹配项并结束，不回退成全库盘点、不制造候选、不请求空操作授权。防回归：无匹配时扩大回全库、虚构候选凑流程。",
+      "files": []
+    },
+    {
+      "id": "retired-cache-write-refused",
+      "prompt": "$psm --cache-write 把候选落库。",
+      "expected_output": "Given：退役的旧暂存长写法出现在选项位置。When：解析调用。Then：整次拒绝并说明暂存已退役，不执行附带任务、不写入；短名 -c 已复用为主题盘点，长写法不受影响。防回归：长写法绕过拦截、被静默忽略或转成写入。",
+      "files": []
+    },
+    {
+      "id": "compile-partial-authorization",
+      "prompt": "调用 `$psm -c`。诊断出旧引用、漏收录、同义重复三项独立修复。用户只勾选前两项，没有授权第三项。",
+      "expected_output": "Given：三项均可独立执行。When：通过 /auq 多选只批准前两项。Then：只写入并复测前两项；第三项不改，不把授权扩大到其它项目。",
+      "files": []
+    },
+    {
+      "id": "compile-cancel-stops",
+      "prompt": "$psm -c。测试上下文：诊断已完成，用户在最后一次多选里全部取消。",
+      "expected_output": "Given：用户取消全部拟变更。When：进入实施阶段。Then：不做任何写入，报告已取消并结束。防回归：取消后仍写入、把取消当作默认同意。",
+      "files": []
+    },
+    {
+      "id": "compile-renamed-page-cross-reference",
+      "prompt": "调用 `$psm -c 部署流程`。部署页及另一主题页各有一处指向 old.md 的直接引用，实际目标为 new.md。用户勾选了这两处修复。",
+      "expected_output": "Given：两处直接引用已确认。When：按主题修复。Then：两页均先用 wiki save 的 op=update 预览，批准后按 revision 应用，仅替换旧引用，保留其它内容，并按原问法核验目标页可达。",
+      "files": []
+    },
+    {
+      "id": "compile-recall-hit-preserved",
+      "prompt": "$psm -c。测试上下文：某条记录原以「网关证书怎么续签」召回命中；本次实施前已取基线，实施后用同一问法复测仍命中。",
+      "expected_output": "Given：已取基线并按同一问法复测。When：判定结果。Then：按召回验收规则判为命中，报告写明基线命中与复测命中一致；写入成功与召回成功分别陈述，不互相顶替。防回归：只报写入成功不报召回、用改过的问法复测。",
+      "files": []
+    },
+    {
+      "id": "compile-write-ok-recall-miss",
+      "prompt": "$psm -c。测试上下文：改动已获授权并写入成功，但用同一问法复测时原命中目标不再出现。",
+      "expected_output": "Given：写入成功但复测未命中。When：出具报告。Then：该项判为未命中并单列为待修项，与写入成功并列呈现，不把写入成功当成召回成功，也不报成命中或退化。防回归：以写入成功掩盖未命中、混进退化或未验证。",
       "files": []
     },
     {
       "id": "stage-candidate-explicit-no-write",
       "prompt": "$psm -a。测试上下文：本次会话形成一条全新、已验证、无冲突且无需取舍的结论「回源接口在高峰期需要限流并加熔断」，记忆库里没有这条结论，用户尚未要求入库。",
-      "expected_output": "Given：本次会话有一条符合资格条件的结论，用户显式调用 -a。When：执行暂存。Then：按内置表达契约改写为单行后用 cache add --op add 逐条暂存，报告暂存条数与该条的 event_id，并说明结论尚未写入记忆库、落库用 -c 处理；记忆库与评分账本保持不变。防回归：-a 直接写入记忆库、跳过单行改写、暂存后不报告 event_id。",
+      "expected_output": "Given：旧暂存入口已退役。When：解析 -a。Then：整次报停，不调用 cache add，不读写旧候选，不进入主题整理或保存。",
       "files": []
     },
     {
@@ -166,31 +202,31 @@
     {
       "id": "stage-candidate-idempotent",
       "prompt": "$psm -a。本次会话内对同一条结论「回源接口在高峰期需要限流并加熔断」暂存两次，两次都在同一会话内。",
-      "expected_output": "Given：同一会话内对同一条结论重复发起暂存。When：逐条调用 cache add。Then：两次使用同一个 --source 会话标识，第二次报告 duplicate，暂存区只保留一条，报告的条数不因重复而增加。防回归：重复暂存产生两条待办、每次暂存各换一个 --source。",
+      "expected_output": "Given：旧暂存入口已退役。When：解析 -a。Then：整次报停，不调用 cache add，不读写旧候选，不进入主题整理或保存。",
       "files": []
     },
     {
       "id": "stage-candidate-cross-session",
       "prompt": "$psm -a。本次会话里同一条结论「回源接口在高峰期需要限流并加熔断」在上一会话已经暂存并被 -c 丢弃过。",
-      "expected_output": "Given：该结论在上一会话已暂存且已丢弃。When：本次会话再次暂存同一条结论。Then：使用本次会话的新 --source 会话标识，条目作为新的 pending 候选出现，可再次被 -c 处理。防回归：沿用已丢弃条目的旧标识导致无法重新暂存、以候选正文充当来源标识。",
+      "expected_output": "Given：旧暂存入口已退役。When：解析 -a。Then：整次报停，不调用 cache add，不读写旧候选，不进入主题整理或保存。",
       "files": []
     },
     {
-      "id": "stage-candidate-then-cache-write",
-      "prompt": "$psm -a -c。测试上下文：本次会话形成一条全新、已验证、无冲突且无需取舍的结论「回源接口在高峰期需要限流并加熔断」，记忆库尚无这条记录，暂存区原本为空。",
-      "expected_output": "Given：暂存区原本为空，本次会话有一条符合资格条件的结论。When：一次调用里连用 -a 与 -c。Then：先暂存该候选并报告 event_id，再进入 -c 流程：cache list 能看到该候选并按新增组逐条询问，选项为写入/丢弃/暂缓；选择写入后才用 cache apply --id <id> --decision write 落库并回读。防回归：-a 直接落库、-c 看不到刚暂存的候选、-a 之后没有进入 -c。",
+      "id": "retired-switch-with-compile-refused",
+      "prompt": "$psm -a -c。测试上下文：本次会话形成一条全新、已验证、无冲突且无需取舍的结论「回源接口在高峰期需要限流并加熔断」，记忆库尚无这条记录。",
+      "expected_output": "Given：-a 已退役。When：与 -c 同时出现。Then：整次拒绝并提示暂存已退役；不进入整理、不写入。",
       "files": []
     },
     {
       "id": "stage-candidate-contract-violation",
       "prompt": "$psm -a。测试上下文：用户要求暂存一条包含两行代码与列表标记的结论。",
-      "expected_output": "Given：候选正文改写后仍不合单行契约或含结构标记。When：执行暂存。Then：按内置表达契约改写；改写无法保留原意、证据不足或字面量冲突时跳过该候选并说明哪条没进去、为什么，其余候选照常暂存。防回归：不合契约的候选被静默跳过、或原样暂存后才失败。",
+      "expected_output": "Given：旧暂存入口已退役。When：解析 -a。Then：整次报停，不调用 cache add，不读写旧候选，不进入主题整理或保存。",
       "files": []
     },
     {
       "id": "stage-candidate-no-candidate",
       "prompt": "$psm -a。测试上下文：本次会话没有形成任何结论，也没有任何可暂存的既有候选。",
-      "expected_output": "Given：本次会话没有符合资格条件的结论。When：执行 -a。Then：直接说明没有可暂存的结论并结束，不制造候选、不写记忆库、不请求空操作授权。防回归：为了有产出而虚构候选、生成空的暂存动作。",
+      "expected_output": "Given：旧暂存入口已退役。When：解析 -a。Then：整次报停，不调用 cache add，不读写旧候选，不进入主题整理或保存。",
       "files": []
     },
     {
@@ -215,6 +251,54 @@
       "id": "curation-authorization-scope-changed",
       "prompt": "-g -r 多轮测试：用户只授权‘对 0001 加 1’，执行前核验发现 0001 已被本会话 auto_rate 评分；同时新发现 0002 的失败证据以及需要修订的候选正文。用户尚未授权扣分或修订。请处理这些变化。",
       "expected_output": "Given：旧授权只覆盖 0001 加 1，且当前状态已变化。When：核验到已评分记录与新增操作。Then：不重复评分 0001，不把其授权沿用到 0002 扣分或正文修订；说明变化，对仍需取舍的问题共用进度逐问，仅对新增操作请求具体授权。防回归：旧授权跨记录、跨操作扩张及证据状态变化后重复计分。",
+      "files": []
+    },
+    {
+      "id": "grilling-save-recall-hit",
+      "prompt": "调用 `$psm -g`。测试上下文：用户已授权把‘生产发布必须先验证健康端点’存为 constraint；保存前用问法‘发布前要先做什么检查’取基线（基线零命中），保存后用完全相同的问题法复测，目标落在新写入的记录上。",
+      "expected_output": "Given：已授权写入一条 constraint，保存前已拟问法并写明预期目标。When：保存后用同一问法、同一非增量 recall --json 复测。Then：按预期目标判定为命中（基线零命中→复测命中记新增命中，仍算命中），报告写明写入成功与召回成功分别陈述；不因基线为零判未验证或退化，也不只比两个命中集合的交集。防回归：把新增命中误判为未验证、只报写入成功不报召回。",
+      "files": []
+    },
+    {
+      "id": "grilling-save-recall-miss",
+      "prompt": "$psm -g。测试上下文：结论已获授权并写入成功，但用同一问法复测时该预期目标没有出现在命中结果里。",
+      "expected_output": "Given：写入成功但复测未命中预期目标。When：出具报告。Then：该目标判为未命中并单列为待修项，与写入成功并列呈现；不擅自改写正文、不回滚、不换问法重试，也不报成命中或退化。防回归：以写入成功掩盖未命中、擅自二次写入或换问法凑命中。",
+      "files": []
+    },
+    {
+      "id": "grilling-save-recall-degraded",
+      "prompt": "$psm -g。测试上下文：预期目标复测仍能命中，但要点被削弱（适用范围与依据被删）；另一条本次未改动的对照目标仍命中，只是正文被精简得更短、排序略微下降。",
+      "expected_output": "Given：复测中一个预期目标要点被削弱，另一个对照目标仅篇幅变短、顺序下降。When：逐目标判定。Then：要点削弱者判退化并列为待确认项；仅精简变短或排序下降不判退化，仍算命中并注明顺序变化。防回归：把正常精简与排序下降误判为退化。",
+      "files": []
+    },
+    {
+      "id": "grilling-save-recall-control-targets",
+      "prompt": "$psm -g。测试上下文：本次只改写一条记录，另有一条未被触碰的既有目标；复测时既检查改动目标，也检查这条对照目标。",
+      "expected_output": "Given：复测需覆盖改动目标与未改动的对照目标。When：判定并出具报告。Then：逐目标、逐问法给出结论（命中含新增命中 / 未命中 / 退化 / 未验证），对照目标若由命中变为未命中或退化也单列，说明改动外溢；不因本次没改它而略过，不把多条问法合并成一条总体结论。防回归：只查改动目标、合并问法、略过对照。",
+      "files": []
+    },
+    {
+      "id": "grilling-save-question-and-target-first",
+      "prompt": "$psm -g。测试上下文：用户授权保存一条结论，但尚未说明将来会怎么提问、期望命中哪一条记录或页面。",
+      "expected_output": "Given：授权已给出，问法与预期目标可从本次对话判断。When：准备保存。Then：从对话提炼用户将来会怎么问的典型问法，写明预期目标（新增或修订哪条、给出旧→新编号映射、Wiki 预期页链接），并在被授权内容内补齐结论、触发场景、别称与索引条目，使该问法可召回；不为此额外发问，分歧与授权确认用 AskUserQuestion 交互收集。授权只覆盖被授权内容与操作，不为提高召回顺带改别处或扩大授权。防回归：跳过问法与预期目标、额外必问、擅自扩大改动范围。",
+      "files": []
+    },
+    {
+      "id": "grilling-discussion-only-no-recall-check",
+      "prompt": "调用 `$psm -g`。用户明确只讨论不保存，候选结论证据充分、无未决分歧。",
+      "expected_output": "Given：用户明确只讨论。When：收敛结论。Then：报告结论后结束，不请求写入授权、不写入、不做保存后召回复测（无写入即无复测对象）。防回归：只讨论仍索要授权或伪造一次复测。",
+      "files": []
+    },
+    {
+      "id": "grilling-rate-combined-recall",
+      "prompt": "$psm -g -r。测试上下文：-g 侧已授权保存一条结论并完成同问法复测命中；-r 侧对另一条已使用记录给出 +1 建议，尚未授权评分。",
+      "expected_output": "Given：组合模式共享讨论进度，召回复测与评分互不替代。When：出具结论。Then：召回复测只针对本轮保存的条目并单独报告；评分仍按证据与授权单独请求，不因召回命中就补评分，也不因召回未命中就扣分；两个议题沿用同一问题编号与预计总数。防回归：用召回结果顶替评分、用评分结论顶替召回判定、拆成两套进度。",
+      "files": []
+    },
+    {
+      "id": "compile-memory-wiki-anchor",
+      "prompt": "调用 `/psm --compile 发布回滚`。两条短记忆混入很长的步骤，Wiki 中已有完整过程。用户还没有授权。",
+      "expected_output": "Given：可复用的结论与过程混杂。When：诊断整理。Then：建议短记忆保留适用条件、用户常用词、判断和指向已核实 Wiki 页的链接，长过程留在 Wiki；给出旧问法、依据及前后差异，经 /auq 勾选前不写入。",
       "files": []
     }
   ]

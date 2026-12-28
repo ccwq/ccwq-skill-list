@@ -81,7 +81,7 @@ npx -y skills add https://github.com/ccwq/ccwq-skill-list --agent claude-code --
 | `pro-grilling` | 手动逐层厘清复杂决策，在共同理解前保持只读 | [速查](#pro-grilling) · [SKILL](skills/pro-grilling/SKILL.md) |
 | `progressive-doc` | 用渐进式披露结构创建、改写或审查中文技术文章 | [速查](#progressive-doc) · [SKILL](skills/progressive-doc/SKILL.md) |
 | `prompt-refine` | 仅显式调用的提示词优化器：语义去重、分层归并、结构重构与深度文言凝练，默认保义，支持 `--l1/--l2/--l3/--l-full` 分级输出 | [速查](#prompt-refine) · [SKILL](skills/prompt-refine/SKILL.md) |
-| `psm` | 用单文件 CLI 维护项目结论与固定根 Wiki；裸 `recall` 输出正文纯文本（`--json` 出旧契约、`--list` 出候选简表），轻量入口按需加载，`NEXT_KNOWN` 仅回传增量，Wiki 按需定向读取；附 Web 预览与离线手册 | [速查](#psm) · [README](skills/psm/README.md) · [手册](skills/psm/manual.html) |
+| `psm` | 用单文件 CLI 维护项目结论与固定根 Wiki；裸 `recall` 输出正文纯文本（`--json` 出旧契约、`--list` 出候选简表），轻量入口按需加载，`NEXT_KNOWN` 仅回传增量，Wiki 按需定向读取；`-c` 主题整理按主题盘点、授权后实施并用同一问法复测召回；附 Web 预览与离线手册 | [速查](#psm) · [README](skills/psm/README.md) · [手册](skills/psm/manual.html) |
 | `rd-mode` | 远程开发模式规则，统一通过 `abc` 命令操作 host 浏览器 | [速查](#rd-mode) · [README](skills/rd-mode/README.md) |
 | `reptlite` | 显式调用的轻量任务简报：周期简报、立即简报与状态查询，含耗时与子 Agent 状态 | [速查](#reptlite) · [SKILL](skills/reptlite/SKILL.md) |
 | `skill-to-prompt` | 把技能源文提炼为文言式执行提示词，删除低频分支并以 `agent-skill` 标签封装 | [速查](#skill-to-prompt) · [SKILL](skills/skill-to-prompt/SKILL.md) |
@@ -1013,6 +1013,8 @@ $progressive-doc 审查这篇事故复盘，标出证据缺口和未核验论断
 
 ```text
 $psm --setup
+$psm -c
+$psm -c 升级失败后怎么回滚
 $psm -g
 $psm -r
 $psm -t
@@ -1051,7 +1053,8 @@ CLI 按任务正文排序，支持中文与技术标识符连写（如 `zgo-prox
 |------|------|--------|
 | `/psm`（无参数或只有空白） | 精炼介绍能力、参数和用法；可只读检查库；缺库提示 `/psm --setup` | 不召回、不启动任务 |
 | `--setup` | 显式接入：只读预检，确认后建库验证、补缺库内 README 与 `.psm/.gitignore`、写根规则 | 必须单用，不带正文；带其他开关或正文时整次拒绝 |
-| `-g` / `--grilling` | 逐问盘点新增、修订、合并、冲突和迁移候选 | 单用，不带正文 |
+| `-c` / `--compile` | 主题整理：盘点全库或指定主题，先诊断、只对分歧提问、最后一次列明变更供多选，按批准项实施后用同一问法复测召回 | 单独使用；可附自由文本主题（`-c <主题>` 或 `-c -- <主题>`），不带主题即全库；主题无匹配即停止，不扩大范围 |
+| `-g` / `--grilling` | 逐问盘点新增、修订、合并、冲突和迁移候选；保存前先定典型问法与预期目标，取基线后写入，再按同一问法复测召回 | 单用，不带正文 |
 | `-r` / `--rate` | 讨论本会话实际使用、有结果且尚未评分的记录 | 单用，不带正文；每条每会话最多评分一次 |
 | `-t` / `--trim` | 清理负分占优的记录；可保留、修订、设为 review/disabled 或删除 | 单用，不带正文；只处理 `positive - negative < 0` 或 `negative >= 3 && negative >= positive` |
 | `-g -r` / `-r -g` | 组合策展与评分，共享讨论进度 | 唯一允许的维护组合，顺序不限 |
@@ -1062,7 +1065,9 @@ CLI 按任务正文排序，支持中文与技术标识符连写（如 `zgo-prox
 
 npm 客户端的 `--view-memory` 等同 `preview`。其他命令与下方单文件 CLI 一致。
 
-已退役的暂存入口：`-a` / `--stage-candidate`、`-c` / `--cache-write`（含旧组合 `-a -c`）在选项位置出现即整次报停；CLI 的 `cache add`/`cache apply`/`cache discard`/`cache prune` 一并退役。旧项目遗留的 `cache.jsonl` 保持原状，用户点名才用 `cache list`/`cache show` 只读复核。
+已退役的暂存入口：`-a` / `--stage-candidate`、`--cache-write`（含旧组合 `-a -c`）在选项位置出现即整次报停；CLI 的 `cache add`/`cache apply`/`cache discard`/`cache prune` 一并退役。旧项目遗留的 `cache.jsonl` 保持原状，用户点名才用 `cache list`/`cache show` 只读复核。短名 `-c` 已复用为主题盘点 `-c` / `--compile`（长写法 `--cache-write` 仍拒绝）。
+
+`-c` 的完整流程（诊断项、提问与授权、受控写入、召回复测）见 [主题整理](skills/psm/references/compile.md)；`-g` 的保存前后流程见 [人工策展](skills/psm/references/curation.md#-g-保存前后流程)；召回判定口径（命中 / 未命中 / 退化 / 未验证）见 [召回验收规则](skills/psm/references/recall-acceptance.md)。基线与复测用同一条非增量 `recall --json -- "<问法>"`：短记忆取 `selectionAudit.selected_ids`，Wiki 取 `wiki.pages[].link` / `wiki.judgments[].link`，`wiki.candidates[].link` 只是候选线索且零命中回退时的索引兜底不计命中；基线未命中而复测命中记为新增命中，仍算命中。
 
 讨论量默认预计约 3 轮、复杂时可展开；以结论和具体操作授权为准，详见 [讨论轮次与结束条件](skills/psm/references/curation.md#讨论轮次与结束条件)。
 
@@ -1115,7 +1120,7 @@ node <skill-path>/runtime-dist/psm-cli.js tags set 0001 --add component:api --re
 | `init` / `validate` / `diagnose` | 初始化、严格校验、输出库健康摘要 | 当前项目根目录 |
 | `library-status` | 只读输出库状态：缺库 / 待迁移 / 有效库 / 半初始化 / 核心损坏，含失败点与接入方法 | 缺库或空目录时只说明未使用项目记忆，不建库 |
 | `recall [--wiki-need <mode>] [--wiki-page <link>] [--json] [--lean] [--list] [--incremental] [--known <id@version,...>] -- <query>` | 按任务召回；默认输出正文纯文本，`--json` 出完整旧契约，`--lean` 为裸命令同义别名，`--list` 出候选简表，`--incremental`/`--known` 做增量召回；需要正文时以相同查询和模式读取候选页 | 默认 `short`；`procedure` 查步骤，`major-change` 核对重大变更；`--json` 与 `--lean` 互斥；`--list` 与 `--json`/`--lean`/`--wiki-page` 互斥；`--incremental`/`--known` 与 `--json`/`--list`/`--wiki-page` 互斥；只读 |
-| `wiki save --proposal-file <file> [--apply <revision>]` | 预览显式 Wiki 写入；用户授权后以同份提案和预览版本写页及索引 | 默认只读预览，不覆盖不同正文 |
+| `wiki save --proposal-file <file> [--apply <revision>]` | 默认 `create` 不覆盖不同正文；`op: "update"` 修订已有页。用 `indexUpdates` 补索引、`indexRemovals` 精确去重或移除授权行 | 默认只读预览；授权后以同份提案和预览版本应用，不删除页面 |
 | `read` / `catalog` / `inspect` | 人读的 active 经验、分类目录、维护 JSON | `read` 仅 active；`catalog` 默认返回旧分组数组；无 group 时向 stderr 提示 `catalog --by tag` |
 | `tags show` / `tags suggest` / `tags stats` | 只读查看分类标准、生成前缀与词频提案、统计覆盖率 | 不联网、不自动采纳提案 |
 | `tags apply --plan-file <file>` | 显式应用完整 taxonomy JSON（取提案的 `taxonomy` 对象，不是整个提案） | 用户授权后加锁、原子替换 |

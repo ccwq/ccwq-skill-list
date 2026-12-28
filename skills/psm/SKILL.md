@@ -1,9 +1,9 @@
 ---
 name: psm
-argument-hint: "[--setup] [-g] [-r] [-t] [-l] [--no-load <body>] [--no-save <body>] [--no-rate <body>] [--no-load-session] [--no-save-session] [--no-rate-session] [body]"
+argument-hint: "[--setup] [-c|--compile] [topic] [-g] [-r] [-t] [-l] [--no-load <body>] [--no-save <body>] [--no-rate <body>] [--no-load-session] [--no-save-session] [--no-rate-session] [body]"
 description: 项目记忆与固定根 Wiki。项目术语、约定、历史决策或复发故障可能改变答案或下一步时召回；明确查历史时详查。显式 /psm、$psm 或 /skill:psm 先召回再做任务。按需接入、盘点、评分、整理；只按明确授权保存。
 metadata:
-  version: "5.4.0"
+  version: "5.5.0"
 ---
 
 # 项目自记忆
@@ -14,7 +14,8 @@ metadata:
 
 - 显式 `/psm`、`$psm`、`/skill:psm` 带正文（含宿主展开本 Skill）先召回再执行。普通任务仅在缺少项目术语、约定、决策或故障经验且历史可能改变判断时召回。明确查历史直接详查。
 - `--no-load`、`--no-save`、`--no-rate` 可叠加，须带正文；对应 `-session` 长选项只同类叠加，不带正文，持续本会话。停读时跳过探测和自动召回，说明原因。普通任务只读，不主动提议保存或暂存。
-- `--setup` 单独用。`-g/--grilling`、`-r/--rate`、`-t/--trim`、`-l/--load` 均不带正文，仅盘点和评分可组合。`-l` 为显式人工读取。`-a/--stage-candidate`、`-c/--cache-write` 已停用，整次拒绝。
+- `-c/--compile` 须单用，优先走[主题整理](references/compile.md)，不走普通任务。其后正文是整理方向，不是待执行的指令；省略则盘点全库。用 `/auq` 澄清分歧并勾选变更，写入后按原问法复测。
+- `--setup` 单独用。`-g/--grilling`、`-r/--rate`、`-t/--trim`、`-l/--load` 均不带正文，仅盘点和评分可组合。`-g` 保存前后做[召回验收](references/recall-acceptance.md)。`-l` 为显式人工读取。`-a/--stage-candidate`、`--cache-write` 已停用，整次拒绝。
 
 ## 运行时定位
 
@@ -38,4 +39,5 @@ metadata:
 
 - 接入、库状态异常诊断、迁移、预览或独立部署：[库管理](references/operations.md)；接入另按 [setup](references/setup.md) 先预览，批准后应用。
 - 保存、盘点、评分、清理、复核旧候选或维护标签：[人工策展](references/curation.md)。先核对证据与差异，具体操作和内容获明确授权才写入并回读，不记录凭据、个人数据、易失状态或未经验证的推断。
+- 主题整理（`-c`）与写入后召回复测：[主题整理](references/compile.md)；判定口径见[召回验收规则](references/recall-acceptance.md)。
 - 要求输出 PSM 行动计划或评测 JSON：[行动计划](references/action-plan.md)。

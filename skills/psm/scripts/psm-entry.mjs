@@ -51,6 +51,7 @@ export function isImplicitTask(raw) {
  *   - task：新建 MemorySession 并 beginTask，body 作为任务上下文；
  *   - session：把会话级开关写入宿主持有状态并返回当前策略；后续任务自然生效；
  *   - maintenance / setup：本次只报告路由结果，动作由对应流程承接（工单 04 不实现接入写入）。
+ *   - compile：主题整理（-c）只报告路由与主题范围，盘点与写入由主题整理流程承接。
  */
 export async function runInvocation(raw, options = {}) {
   const state = options.sessionState ?? createSessionState();
@@ -89,6 +90,10 @@ export async function runInvocation(raw, options = {}) {
         notice: '接入预检完成（未确认，零写入）；差异与冲突见 setup 结果，确认后由宿主再调用执行器。' };
     case 'maintenance':
       return { route: 'maintenance', kind: 'maintenance', result };
+    case 'compile':
+      // 主题整理是独立维护模式：本 seam 只报告路由结果与主题范围，
+      // 盘点、提问、受控写入与召回复测由对应流程承接。
+      return { route: 'compile', kind: 'compile', result, topic: result.topic ?? null };
     case 'task':
       return runTask(result.body, base, result, state);
     case 'session':

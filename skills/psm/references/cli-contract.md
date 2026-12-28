@@ -53,7 +53,20 @@ npm 客户端的 `--view-memory` 等同 `preview`。其参数见[根 README](../
 
 `read` 仍是显式读取，不受任务的相关性筛选限制。CLI 每次独立运行，不累计会话级 token 提醒。
 
-`wiki save` 接受 UTF-8 JSON 提案：`{"path":"procedure.md","content":"# 已验证步骤\n…","evidence":"可核验的来源","indexUpdates":[{"path":"index.md","snippet":"- [步骤](procedure.md) — 适用环境"}]}`。页路径相对固定 Wiki 根，索引只允许追加到 `index.md`。预览零写入；`ready` 返回提案和 `revision`，`already-done` 无需再写，`conflict` 不覆盖不同正文。获得具体授权后，以同份提案和 `revision` 显式应用；失配拒绝，正文已写但索引未完成时报告 `partial-failure`，不得当作保存成功。写入不改变短记忆或证据账本。
+`wiki save` 接受 UTF-8 JSON 提案：`{"path":"procedure.md","content":"# 已验证步骤\n…","evidence":"可核验的来源","indexUpdates":[{"path":"index.md","snippet":"- [步骤](procedure.md) — 适用环境"}]}`。页路径相对固定 Wiki 根，索引只允许操作 `index.md`。`indexUpdates` 按整行追加缺失条目，兼容多行片段。预览零写入；`ready` 返回提案和 `revision`，`already-done` 无需再写，`conflict` 不覆盖不同正文。获得具体授权后，以同份提案和 `revision` 显式应用；失配拒绝，正文已写但索引未完成时报告 `partial-failure`，不得当作保存成功。写入不改变短记忆或证据账本。
+
+提案可另带两个字段（主题整理用）：
+
+- `op`：`create`（默认，新建页）或 `update`（定点更新既有页正文，用于修旧引用、补正文）。`update` 的目标必须已存在，否则预览报 `conflict`；不支持物理删除，去重与清理走「改写正文 + 索引定点修补」。
+- `indexRemovals`：数组，元素是 `{"snippet":"- [步骤](procedure.md)","keep":1}`；`snippet` 也可以直接写成字符串（等价于 `keep: 1`）。按**整行**判定（去首尾空白后完全相同），不按子串：同前缀但用途不同的行、片段之外的行一律保留。`keep` 是该整行保留的份数，必须是非负整数：`keep: 1` 仅对字面相同的重复行去重（保留第一份）。若只是语义相近而标点等不同，核实用途后仅对获准移除的变体指定 `keep: 0`。`keep: 0` 用于把旧引用条目整行移除（该行全部移除）。片段必须是单行非空字符串。
+
+`update` 与 `indexRemovals` 同样受预览与版本保护：
+
+- `revision` 绑定提案与现场正文；提案动索引时另绑现场索引全文——预览到应用之间索引被改过即 `PSM_CONFLICT`，不按旧现场删行。没有索引动作时索引不参与绑定，也一个字节都不动（不重排、不补末尾换行）。
+- 一次提案只做**一次原子提交**：授权的追加与定点修补同批落盘（临时文件 + rename），写后回读核对。索引总体积上限 64 KiB，超限整次拒绝，索引保持原样。
+- 索引写入前预检：`index.md` 不是符号链接（不得经链接绕写真页），页目标同样不是链接；读取索引只有「确实不存在」算不存在，其它读取错误整次拒绝，不在读不出来的内容上覆盖。
+- 提案自相矛盾时在预览就拒绝：同一索引行既要追加、又要 `keep: 0` 整行移除，执行结果取决于顺序，不猜顺序。
+- 索引追加对 `create` 必填，对 `update` 可选（只补索引时不重写正文）。
 
 ## 库状态与门禁
 
@@ -85,7 +98,7 @@ npm 客户端的 `--view-memory` 等同 `preview`。其参数见[根 README](../
 
 ## cache 旧候选只读复核（暂存已退役）
 
-暂存流程已整体退役（spec §6）：`cache add`、`cache apply`、`cache discard`、`cache prune` 一律退出 1，输出 `PSM_ERROR:` 报停并给出新版用法（收尾确认直写与只读复核指引）；报停发生在任何读库、取锁、写盘之前，旧候选文件字节不变。skill 层 `-a`/`--stage-candidate`、`-c`/`--cache-write` 在选项位置整次报停（见入口分流），不转换成直接写入或任务。
+暂存流程已整体退役（spec §6）：`cache add`、`cache apply`、`cache discard`、`cache prune` 一律退出 1，输出 `PSM_ERROR:` 报停并给出新版用法（收尾确认直写与只读复核指引）；报停发生在任何读库、取锁、写盘之前，旧候选文件字节不变。skill 层 `-a`/`--stage-candidate`、`--cache-write` 在选项位置整次报停（见入口分流），不转换成直接写入或任务；短名 `-c` 已复用为主题盘点 `-c/--compile`。
 
 保留的只读命令（旧项目遗留 `cache.jsonl` 的复核入口，用户点名才用）：
 

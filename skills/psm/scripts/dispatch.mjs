@@ -9,15 +9,18 @@ const SHORT_TO_LONG = {
   '-t': '--trim',
   '-l': '--load',
   '-a': '--stage-candidate',
-  '-c': '--cache-write',
+  '-c': '--compile',
 };
 
 // 已停用的旧暂存入口（含长写法）：在选项位置出现即整次报停。
+// --cache-write 仍拒绝；短名 -c 已复用为主题盘点（--compile），不再指向暂存。
 const REMOVED = new Set(['--stage-candidate', '--cache-write']);
 const MAINTENANCE = new Set(['--grilling', '--rate', '--trim', '--load']);
+// 主题盘点：独立维护模式，可带可选自由文本主题，不与其它开关混用。
+const COMPILE = '--compile';
 const TASK_FLAGS = new Set(['--no-load', '--no-save', '--no-rate']);
 const SESSION_FLAGS = new Set(['--no-load-session', '--no-save-session', '--no-rate-session']);
-const KNOWN = new Set(['--setup', ...MAINTENANCE, ...TASK_FLAGS, ...SESSION_FLAGS]);
+const KNOWN = new Set(['--setup', ...MAINTENANCE, ...TASK_FLAGS, ...SESSION_FLAGS, COMPILE]);
 
 const REFUSE_MESSAGES = {
   'unknown-switch': (name) => `未知开关 ${name}；连字符开头的正文请用 -- 传入`,
@@ -28,7 +31,8 @@ const REFUSE_MESSAGES = {
   'task-needs-body': () => '任务级关闭开关必须接任务正文',
   'session-with-body': () => '会话级开关不带正文，持续至会话结束',
   'mixed-scope': () => '任务级与会话级作用期不混用，请分开调用',
-  'bad-combination': () => '非法开关组合；只有盘点（-g）与评分（-r）可以组合',
+  'bad-combination': () => '非法开关组合；只有盘点（-g）与评分（-r）可以组合，主题盘点（-c）须单用',
+  'compile-with-extra': () => '主题盘点（-c）是独立维护模式，须单用；主题用自由文本跟在开关后或用 -- 传入',
 };
 
 const refuse = (code, name) => {
@@ -52,6 +56,19 @@ function collect(seen) {
   const session = [...SESSION_FLAGS].filter((name) => seen.has(name));
   const maintenance = [...MAINTENANCE].filter((name) => seen.has(name));
   return { setup: seen.has('--setup'), flags, session, maintenance };
+}
+
+/**
+ * 主题盘点分流：独立维护模式，可带可选主题（自由文本）。
+ * 主题不限开关、不限正文；只与自身同用，其它开关一律拒绝，避免盘点
+ * 顺带触发接入、评分、任务或会话级开关。
+ */
+function toCompile(topic, seen) {
+  const others = [...seen].filter((name) => name !== COMPILE);
+  if (others.length) return refuse('compile-with-extra');
+  const text = topic === null || topic === undefined ? null : String(topic).trim();
+  if (text !== null && text === '') return refuse('missing-body');
+  return { kind: 'compile', topic: text };
 }
 
 /** 首个普通词起均为任务正文；校验已见开关与任务路径的兼容性。 */
@@ -104,9 +121,13 @@ export function parseInvocation(raw = '') {
     if (token.text === '--') {
       const rest = raw.slice(token.start + 2).trim();
       if (rest === '') return refuse('missing-body');
+      if (seen.has(COMPILE)) return toCompile(rest, seen);
       return toTask(rest, collect(seen));
     }
-    if (!token.text.startsWith('-')) return toTask(raw.slice(token.start), collect(seen));
+    if (!token.text.startsWith('-')) {
+      if (seen.has(COMPILE)) return toCompile(raw.slice(token.start), seen);
+      return toTask(raw.slice(token.start), collect(seen));
+    }
 
     const long = SHORT_TO_LONG[token.text] ?? token.text;
     if (REMOVED.has(long)) return refuse('removed-switch', long);
@@ -114,5 +135,6 @@ export function parseInvocation(raw = '') {
     if (seen.has(long)) return refuse('bad-combination');
     seen.add(long);
   }
+  if (seen.has(COMPILE)) return toCompile(null, seen);
   return toSwitchOnly(collect(seen));
 }
