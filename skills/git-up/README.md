@@ -31,6 +31,9 @@ npx -y skills add https://github.com/ccwq/ccwq-skill-list --agent claude-code --
 ```text
 $git-up -p                         # 只生成 YAML 提交计划
 $git-up -pc                        # 规划后立即提交
+$git-up -pcb                       # 规划、提交，再合回本地主分支
+$git-up -pcbP                      # 规划、提交、合回，再推送主分支
+$git-up -bP                        # 不提交，只合回并推送主分支
 $git-up -s 仅提交 skills/git-up    # 完全委派一个子智能体规划并提交
 $git-up -i                         # 增量维护 .gitignore
 $git-up -iv                        # 校验并取消跟踪被 .gitignore 命中的已跟踪路径
@@ -69,6 +72,32 @@ Grilling 的审查范围、提问轮次与停止条件见 [references/grilling.m
 
 规划加提交可在符合条件时使用快车道。默认轻量规划放宽文件数与跨模块的规划质量检查，但保留 Git 安全检查；deep 不放宽。具体路由、兼容性与执行约束见 [SKILL.md](SKILL.md)，参数速查见[根 README](../../README.md#git-up)。
 
+## 组合模式：提交 → 合回 → 推送
+
+组合模式把三个动作接成一条链，顺序固定为提交 → 本地合回主分支 → 可选推送。
+
+```text
+$git-up -pcb              # 规划、提交，再合回本地主分支
+$git-up -pcbP             # 规划、提交、合回，再推送主分支
+$git-up -bP               # 不提交，只合回并推送主分支
+```
+
+`-cb`、`-cbP` 用本会话最近的计划，省去重新规划；`-bP` 不读计划、不提交未提交内容。
+
+`-bP` 在工作区干净时直接合回并推送；工作区有未提交改动时，先问「原样携带，再推送」还是「停止，保持原状」。选择携带时，改动会先存进本地 Git 对象做恢复点，合并完成后再按原样还原并逐路径校验内容与文件模式；还原受阻就停下，不推送、不回滚、不删恢复点。携带路线还原后工作区预期仍是脏的——被携带的改动已经原样带回。
+
+`-bP` 的只读预检顺序固定：先 `carry inspect` 判定工作区状态，再 `push_main inspect` 绑定推送目标。工作区脏时绑定凭据加 `--require-restore`，这样恢复失败后工作区即使暂时看起来干净，缺有效恢复结果的推送仍会被拒绝。
+
+`-pcb`、`-pcbP` 提交后若还有未提交的残留改动，停在合回之前，提示可以单独用 `-bP` 完成合回与推送。
+
+完整阶段链、停止条件与推送契约见 [references/composition.md](references/composition.md)。
+
+## 合回提示
+
+提交成功后，如果当前还在功能分支、且这个分支确有未合入主分支的提交，工具会在汇报末尾给一次建议：「可用 git-up -b 将当前功能分支合回 <主分支>」。只建议，不会自动执行。
+
+不提示的情况：只规划、本次没有提交或提交全部失败、主分支不明、没有待合入的提交，以及已经带 `-b` 的组合（含 `-pcb`、`-pcbP`、`-cb`、`-cbP`、`-bP`）。带 push 时若推送失败，先报告失败，再给这条建议。委派任务由最终汇报方给一次，执行提交的子智能体不重复提示。
+
 ## 回到主分支
 
 Back 会保留原功能分支。能快进时直接快进，两边各有提交时保留 merge commit；已合入时只切回主分支。工作区有改动时，先按组确认：提交到功能分支、保留并带到主分支，或另存 stash。遇合并冲突会停下，不自动选边。
@@ -101,6 +130,14 @@ node skills/git-up/scripts/inspect_fast_path.mjs --cwd . --ez-fast
 node skills/git-up/scripts/split_patch.mjs --diff .scratch/git-up/full.patch --out .scratch/git-up/patches
 node skills/git-up/scripts/gitignore_manager.mjs --cwd . --dry-run
 node skills/git-up/scripts/ignore_verify.mjs scan --cwd .
+```
+
+组合模式另有三个执行器：`back.mjs` 负责合回，`carry.mjs` 负责 `-bP` 的原样携带与校验，`push_main.mjs` 负责绑定推送目标并推送合回后的主分支。推送凭据在任何提交或合并之前取得；携带路线的凭据用 `--require-restore` 绑定恢复结果，携带的恢复结果用 `--out` 落盘，绑定 `merged_head` 与 `previous_target`，推送时原样带回。
+
+```powershell
+node skills/git-up/scripts/back.mjs inspect --cwd .
+node skills/git-up/scripts/carry.mjs inspect --cwd .
+node skills/git-up/scripts/push_main.mjs inspect --cwd . --out .scratch/git-up/push-credential.json
 ```
 
 `plan_context.mjs` 一次返回规划所需的全部输入：改动文件清单（已跟踪与未跟踪分组）、工作区与暂存区的 diff 统计、当前分支、以及最近若干条提交标题。提交信息惯例从 `recent_subjects` 推断，不必再单独翻 `git log`。

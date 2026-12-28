@@ -260,6 +260,7 @@ test('检查 index 中被隐藏的路径', (t) => {
 test('技能文档声明独立模式和非阻断提醒', () => {
   const contents = fs.readFileSync(skill, 'utf8');
   assert.match(contents, /argument-hint:[^\r\n]*\[-b\|--back\]/);
-  assert.match(contents, /back\.mjs branch[^\r\n]*先告知[^\r\n]*然后继续/);
+  // 提醒只陈述事实且明确不打断流程；措辞允许「先告知…」或「告知…这两项事实」。
+  assert.match(contents, /back\.mjs branch[^\r\n]*告知[^\r\n]*然后继续/);
   assert.match(contents, /`-b` \/ `--back` 是独立模式[^\r\n]*references\/back\.md/);
 });

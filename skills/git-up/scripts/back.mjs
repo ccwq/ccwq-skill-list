@@ -49,6 +49,12 @@ function targetBranch(explicit) {
     : { source: 'conventional', reason: candidates.length ? 'ambiguous' : 'unknown' };
 }
 
+/**
+ * 分支现状。
+ *
+ * repoRoot 是仓库标识：合并证据带上它，下游（推送阶段）才能确认这份证据
+ * 出自当前这个仓库，而不是同历史的另一份 clone。
+ */
 function branchInfo(explicit) {
   const ref = git(['symbolic-ref', '-q', 'HEAD'], [0, 1]).out.trim();
   const current = ref.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : null;
@@ -56,7 +62,7 @@ function branchInfo(explicit) {
   const target = targetBranch(explicit);
   const notice = !current ? 'detached' : !sourceOid ? 'unborn' : !target.name ? 'unknown_main'
     : current === target.name ? null : 'not_main';
-  return { current, sourceOid, target, notice };
+  return { repoRoot: cwd, current, sourceOid, target, notice };
 }
 
 function readChanges() {

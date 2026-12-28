@@ -70,7 +70,7 @@ npx -y skills add https://github.com/ccwq/ccwq-skill-list --agent claude-code --
 | `ffmpeg-video-processing` | 用 ffmpeg / ffprobe 压缩、转码、裁剪、抽取音频与检查媒体 | [速查](#ffmpeg-video-processing) · [SKILL](skills/ffmpeg-video-processing/SKILL.md) |
 | `gemin-mirror` | Gemini 兼容镜像站的账号探针、账号切换与安全会话删除 | [速查](#gemin-mirror) · [README](skills/gemin-mirror/README.md) |
 | `git-history-cleaner` | 清理 Git 历史中的特定文件或目录 | [速查](#git-history-cleaner) · [SKILL](skills/git-history-cleaner/SKILL.md) |
-| `git-up` | Git 提交与 `.gitignore` 维护；默认按文件规划，`-r` 可限定范围并在同会话校验后提交原计划，`-d/--deep` 增强语义拆分，支持计划审查、合回主分支、委派与受控 push | [速查](#git-up) · [README](skills/git-up/README.md) |
+| `git-up` | Git 提交与 `.gitignore` 维护；默认按文件规划，`-r` 可限定范围并在同会话校验后提交原计划，`-d/--deep` 增强语义拆分，支持计划审查、合回主分支、委派与受控 push；`-pcb`/`-pcbP`/`-cb`/`-cbP`/`-bP` 组合提交、合回与推送 | [速查](#git-up) · [README](skills/git-up/README.md) |
 | `handoff-portable` | 把当前任务交接给普通聊天 AI，生成可粘贴的单个 Markdown 文件并做结构校验与语义体检 | [速查](#handoff-portable) · [SKILL](skills/handoff-portable/SKILL.md) |
 | `cc-hud-cfg` | 导出与导入 claude-hud 状态栏配置：主配置、覆盖层与 statusLine 段打包成 zip，或从 zip 恢复并备份原文件 | [速查](#cc-hud-cfg) · [SKILL](skills/cc-hud-cfg/SKILL.md) |
 | `lite-team` | 轻量多 Agent 协作，用协作板在不同 Agent / session 间手动交接 | [速查](#lite-team) · [README](skills/lite-team/README.md) |
@@ -641,6 +641,11 @@ $git-history-cleaner --repo /path/to/repo --path "*.log" --auto
 /git-up -i               # 增量维护 .gitignore
 /git-up -iv              # 校验并取消跟踪被 .gitignore 命中的已跟踪路径
 /git-up -b               # 回到本地主分支，并合入当前功能分支的提交
+/git-up -pcb             # 规划、提交，再合回本地主分支
+/git-up -pcbP            # 规划、提交、合回，再推送主分支
+/git-up -cb              # 用本会话最近的计划提交，再合回本地主分支
+/git-up -cbP             # 用本会话最近的计划提交、合回，再推送主分支
+/git-up -bP              # 不提交，只合回并推送主分支
 /git-up -l en -p         # 使用英文输出
 /git-up -zp              # 兼容写法，等价 -p
 /git-up                  # 只生成一条 commit message
@@ -671,6 +676,11 @@ $git-history-cleaner --repo /path/to/repo --path "*.log" --auto
 | `-i` | `--ignore` | 维护 `.gitignore` |
 | `-iv` | `--ignore-verify` | 找出被仓库内 `.gitignore` 命中但仍被跟踪的路径，确认后只从索引取消跟踪 |
 | `-b` | `--back` | 独立主模式：回到本地主分支，并合入当前功能分支已提交的改动 |
+| `-pcb` | `--plan --commit --back` | 组合模式：规划、提交，再合回本地主分支 |
+| `-pcbP` | `--plan --commit --back --push` | 组合模式：规划、提交、合回，再推送主分支 |
+| `-cb` | `--commit --back` | 组合模式：用本会话最近的计划提交，再合回本地主分支 |
+| `-cbP` | `--commit --back --push` | 组合模式：用本会话最近的计划提交、合回，再推送主分支 |
+| `-bP` | `--back --push` | 组合模式：不提交，只合回并推送主分支 |
 | `-l <zh\|en>` | `--lang` | 控制输出语言，默认 `zh` |
 
 - 明确的自然语言范围可代替并覆盖 `-r`；没有明确范围且本会话有多项独立任务时先选任务。仅规划或提交归属明确、可独立交付的整文件；混合文件和归属不明项原样保留并报告。`-c` 带新范围（包括 `-c -r`）不支持；限定计划不用于 deep、审查、修改、委派、push、合回或 ignore。
@@ -682,10 +692,12 @@ $git-history-cleaner --repo /path/to/repo --path "*.log" --auto
 - `-d` 与 `-z` 冲突；`-i` 不与规划、执行、委派、讨论或深度修饰组合。纯规划不能带 `-P`，`-zP` 同样拒绝。
 - `-iv` / `--ignore-verify` 是独立主模式，不解释为 `-i -v`。候选只取仓库内各级 `.gitignore` 命中的已跟踪路径，排除 `.git/info/exclude` 与全局 `core.excludesFile`。普通候选一次批量确认，风险候选（有工作区或暂存修改）逐文件确认，submodule 只提示不取消跟踪。未经确认索引零变化；只改索引，工作区文件保留；不提交、不 push。`-f` 只用于已逐文件确认且确有必要的单个风险文件。
 - `-b` 只可搭配语言修饰。工作区干净时直接切回并合并；有未提交改动时先确认「提交／忽略／stash」。只在本地操作，保留来源分支。主分支配置、冲突处理和恢复方式见 [Back 流程](skills/git-up/references/back.md)。
-- `-p`、`-c` 及两者的组合在非主分支上只提醒一次，仍在当前分支继续；在主分支上不提醒。
+- 组合模式 `-pcb`、`-pcbP`、`-cb`、`-cbP`、`-bP` 的阶段顺序固定为提交 → 本地合回 → 可选推送，不按字母先后。`-cb`、`-cbP` 的计划来源与深度继承等同普通 `-c`；限定计划仍只允许裸 `-c` 复用。`-pb`、`-pP`、裸 `-P` 非法。`-bP` 工作区脏时先问「原样携带，再推送」还是「停止，保持原状」，选携带时先做本地恢复点，合回后按原样还原并逐路径校验内容与模式，还原受阻即停下且不推送；还原后工作区预期仍是脏的。`-bP` 的只读预检顺序是先 `carry inspect` 判定状态、再 `push_main inspect` 绑定推送目标，脏时绑定凭据加 `--require-restore`，恢复失败后工作区即使暂时干净也仍需有效恢复结果。组合模式的推送只推合回后的主分支，目标由推送前的只读预检绑定、推送时比对，推送凭据在任何提交或合并之前取得，显式单一 ref，每轮 2 次共 2 轮，轮内间隔 10 秒、轮间间隔 25 秒，只对网络与传输类失败重试。完整契约见 [组合模式](skills/git-up/references/composition.md)。
+- `-p`、`-c` 及两者的组合在执行前只读检查一次分支：非主分支上告知当前分支与主分支，仍在当前分支继续；在主分支上不提醒，执行前不提 `-b`。
 - 默认文件级计划在 `parse`、`commit` 和快车道检查时传 `--ez-fast`；深度计划不传。`--deep` 是 Skill 参数，不是执行器 CLI 参数。
 - 默认模式沿用 `suppressed_split` 判据：尽力而为、允许为空、不保证完整。`-g/--grilling` / `--modify` 保留当前深度；无计划先按当前深度规划；只有显式 `-d/--deep` 才切换为深度模式。
 - Grilling 使用可用的 `AskUserQuestion` 给推荐选项，等待用户回答、不自答；旧 `--discuss` 与 `-g/--grilling` 等价，不再作为主入口。完整审查流程见 [grilling reference](skills/git-up/references/grilling.md)，无需安装特定外部 skill。
+- 提交成功后，若仍在同一已知非主分支、且该分支确有未合入主分支的提交，汇报末尾给一次「可用 git-up -b 将当前功能分支合回 <主分支>」。只建议不执行。只规划、无提交、主分支不明、无待合入提交，以及带 `-b` 的组合都不提示。详见 [SKILL.md](skills/git-up/SKILL.md#合回提示)。
 - `-i` 自动识别 Node.js/Python 项目。它只增量加入高置信度规则，并附中文用途说明。
 - `.env` 默认不纳入忽略规则。
 - 指定技术栈参数时，只维护对应技术栈的规则。
