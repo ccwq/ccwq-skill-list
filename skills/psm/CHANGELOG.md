@@ -2,6 +2,14 @@
 
 All notable changes to this skill will be documented in this file.
 
+## [5.5.2] - 2026-12-28
+
+### Fixed / 修复
+- npm 客户端将 CLI 总览、分级帮助和 `--` 正文哨兵交给同一份运行时处理，仅补充 `--view-memory` 与版本说明；新增 npm 包帮助回归覆盖，避免旧版帮助残留 MCP 入口。
+
+### Changed / 更改
+- 参考 `/ea` 的历史记录方法，将 Wiki 规则固化到 PSM 的保存、整理与接入流程，不调用或依赖其他 Skill。结论注明日期、来源及适用范围，代码记录关联仓库与提交，保留旧判断和取代关系。已接入项目重跑 `--setup` 时先展示旧规则差异，获批才替换。
+
 ## [5.5.1] - 2026-12-28
 
 ### Fixed / 修复

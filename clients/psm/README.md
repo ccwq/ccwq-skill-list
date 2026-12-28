@@ -3,7 +3,9 @@
 `@ccwq/psm` 提供 PSM 单文件 CLI 和本机 Memory 查看器。需要 Node.js 22+，不需要安装 Skill 或启动 MCP。
 
 ```sh
-npx @ccwq/psm read
+npx @ccwq/psm --help
+npx @ccwq/psm help recall
+npx @ccwq/psm read --ids 0001
 npx @ccwq/psm --view-memory
 ```
 
@@ -22,13 +24,17 @@ psm --view-memory
 裸 `recall` 默认输出正文纯文本；需要完整结构化数据时显式加 `--json`。`--lean` 是裸命令的同义别名，可与 `--wiki-page <link>` 同用。`--list` 只用于定位，与其他输出模式和 `--wiki-page` 互斥。
 
 ```sh
-psm recall -- "zgo的证书怎么续签"        # 默认：旧 JSON 契约（等价 --json）
+psm recall -- "zgo的证书怎么续签"        # 默认：正文纯文本
 psm recall --json -- "zgo的证书怎么续签"   # 旧 JSON 契约（显式写法）
 psm recall --lean -- "zgo的证书怎么续签"   # 精简纯文本
 psm recall --list -- "zgo的证书怎么续签"   # 候选简表
 ```
 
 存储格式、记忆内容与命令集合不变；本次只变更 `recall` 的输出接口。
+
+## 核对入口
+
+若帮助仍列出 `--mcp`，用 `npx @ccwq/psm --version` 核对实际版本。`npx` 可能命中全局旧版，即使在本仓库中运行也不等于执行工作树代码。要核对本地源码，请在 `clients/psm` 下运行 `node bin/psm.mjs --help`。
 
 ## 与 Skill 的关系
 
