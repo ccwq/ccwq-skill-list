@@ -13,7 +13,7 @@ const commandArg = (value) => process.platform === 'win32' ? `"${value}"` : valu
 
 // Given：没有 Skill 安装的隔离项目和专用 npm 缓存。
 // When：离线打包并通过本地 tarball 运行 npx；再用安装后的命令读取、召回并打开查看器服务。
-// Then：包只含 wrapper 与单文件运行时；裸召回保留旧 JSON，--lean 保留同一批正文但不输出包装，查看器读取同一库。
+// Then：包只含 wrapper 与单文件运行时；npx 帮助与核心一致，裸召回和 --lean 输出相同正文，查看器读取同一库。
 test('offline npm pack and installed PSM CLI work without a Skill installation', { timeout: 30000 }, async () => {
   const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'psm-npm-test-'));
   console.log(`PSM npm test fixture: ${fixture}`);
@@ -46,6 +46,12 @@ test('offline npm pack and installed PSM CLI work without a Skill installation',
     assert.equal(fs.existsSync(path.join(source, 'vendor')), false);
     const portableArgs = ['--offline', '--yes', '--package', commandArg(tarball), '--', 'psm'];
     assert.equal(npm('npx', [...portableArgs, '--version']).trim(), pack.version);
+    const overview = npm('npx', [...portableArgs, '--help']);
+    const core = (args) => packaged(path.join(skill, 'runtime-dist/psm-cli.js'), args);
+    assert.ok(overview.includes(core(['--help']).trimEnd()));
+    assert.match(overview, /--view-memory/);
+    assert.match(overview, /--version/);
+    assert.doesNotMatch(overview, /--mcp/);
     npm('npm', ['install', '--offline', '--ignore-scripts', '--no-package-lock', commandArg(tarball)]);
     const moduleRoot = path.join(fixture, 'node_modules/@ccwq/psm');
     const manifest = JSON.parse(fs.readFileSync(path.join(moduleRoot, 'package.json'), 'utf8'));
@@ -55,12 +61,19 @@ test('offline npm pack and installed PSM CLI work without a Skill installation',
     assert.ok(fs.existsSync(path.join(fixture, 'node_modules/.bin', native ? 'psm.cmd' : 'psm')));
     assert.deepEqual(fs.readFileSync(path.join(moduleRoot, 'vendor/runtime-dist/psm-cli.js')), fs.readFileSync(path.join(skill, 'runtime-dist/psm-cli.js')));
     const run = (args, opts) => packaged(bin, args, opts);
+    for (const args of [[], ['help'], ['-h'], ['--help']]) assert.equal(run(args), overview);
+    for (const args of [['help', 'recall'], ['wiki', 'save', '-h']]) assert.equal(run(args), core(args));
+    assert.equal(run(['--view-memory', '--help']), core(['preview', '--help']));
     assert.equal(JSON.parse(run(['library-status'])).state, 'missing');
     assert.equal(fs.existsSync(path.join(project, '.psm')), false);
     run(['init', '--no-gitignore']);
     run(['add', '--type', 'fact'], { input: 'npmfixture 是本地验收夹具。' });
     run(['add', '--type', 'fact'], { input: 'npmfixture 部署前核对环境。' });
     assert.match(run(['read']), /npmfixture/);
+    const readHelp = run(['read', '--help']);
+    assert.equal(readHelp, core(['read', '--help']));
+    assert.doesNotMatch(readHelp, /npmfixture/);
+    assert.doesNotMatch(run(['recall', '--', '--help']), /用法：/);
     const bare = run(['recall', '--', 'npmfixture有哪些历史经验']);
     // 裸命令默认输出正文文本，不再返回 JSON。
     assert.throws(() => JSON.parse(bare), '裸命令应为纯文本');

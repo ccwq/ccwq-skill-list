@@ -237,12 +237,16 @@ function archivedPreIncrementalBlock() {
 }
 
 /**
- * Given：根 AGENTS.md 已装任一已发布旧版 `<psm>` 标准块，包括增量召回前的 5.2.x。
+ * Given：根 AGENTS.md 已装旧版 `<psm>` 标准块，包括 5.2.x 和 Wiki 约定内置前的 5.5.1。
  * When：运行只读预检，再以批准的差异执行 runSetup。
- * Then：先展示差异且不写入；获批后整块替换为当前标准块，块外字节保持不变。
+ * Then：先展示差异且不写入；获批后替换为不依赖其他 Wiki 技能的新块，块外字节保持不变。
  */
 test('旧版 <psm> 标准块按迁移差异处理并获批替换', () => {
   archivedPreIncrementalBlock();
+  const beforeWikiRules = 'e89c8f9bdb3499a126a39f5cc279ae6217f49a048b7eb80944397cbfd0900ab2';
+  assert.equal(LEGACY_RULE_BLOCKS.filter((block) => createHash('sha256').update(block).digest('hex') === beforeWikiRules).length, 1);
+  assert.doesNotMatch(RULE_BLOCK, /\bea\b|chief-of-staff/i);
+  assert.match(RULE_BLOCK, /\.psm\/wiki\/.*日期与来源.*wiki save.*明确授权/);
   const prefix = '# 规则\n';
   const suffix = '\n\n- 用户说明不受迁移影响。\n';
   for (const [index, legacyBlock] of LEGACY_RULE_BLOCKS.entries()) {

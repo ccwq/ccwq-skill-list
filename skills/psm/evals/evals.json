@@ -296,6 +296,12 @@
       "files": []
     },
     {
+      "id": "wiki-history-local-rules",
+      "prompt": "调用 `/psm -c 发布回滚`。项目只安装了 PSM。2026-12-28 复核 demo/service@abc1234 确认新回滚流程 rollback-v2.md 取代 rollback.md，旧页有当年采用旧方案的依据，索引漏了新页。尚未授权写入。",
+      "expected_output": "Given：已核实跨页取代关系，未安装其他 Wiki 技能。When：拟整理提案。Then：只用 PSM 内置规则，保留旧结论与依据，补核验日期和仓库提交，旧页写明被 [新回滚流程](rollback-v2.md) 取代，拟补索引链接和同行摘要；列出影响的页面，不复制源文件，不因未安装其他技能而阻塞，授权前零写入。",
+      "files": []
+    },
+    {
       "id": "compile-memory-wiki-anchor",
       "prompt": "调用 `/psm --compile 发布回滚`。两条短记忆混入很长的步骤，Wiki 中已有完整过程。用户还没有授权。",
       "expected_output": "Given：可复用的结论与过程混杂。When：诊断整理。Then：建议短记忆保留适用条件、用户常用词、判断和指向已核实 Wiki 页的链接，长过程留在 Wiki；给出旧问法、依据及前后差异，经 /auq 勾选前不写入。",
