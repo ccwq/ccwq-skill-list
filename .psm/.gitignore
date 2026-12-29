@@ -1,0 +1,5 @@
+# PSM 运行时产物：锁与退役暂存区，不入版本库
+cache.jsonl
+cache.lock
+memory.lock
+evidence.lock
